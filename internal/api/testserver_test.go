@@ -1,0 +1,130 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/lsariol/plop/internal/auth"
+	"github.com/lsariol/plop/internal/config"
+	"github.com/lsariol/plop/internal/notify"
+	"github.com/lsariol/plop/internal/sse"
+	"github.com/lsariol/plop/internal/store"
+	"github.com/lsariol/plop/internal/testutil"
+)
+
+// testServer is a fully wired Handler behind the real route table, backed by
+// the database named in TEST_DATABASE_URL (tests skip when it is unset).
+type testServer struct {
+	*httptest.Server
+	store      *store.Store
+	hub        *notify.Hub
+	payloadDir string
+}
+
+func newTestServer(t *testing.T, mutate ...func(*config.Config)) *testServer {
+	t.Helper()
+	pool := testutil.NewTestDB(t)
+
+	payloadDir := t.TempDir()
+	cfg := config.Config{
+		PayloadDir:     payloadDir,
+		MaxUploadBytes: 5 << 20,
+		PayloadTTL:     time.Hour,
+	}
+	for _, m := range mutate {
+		m(&cfg)
+	}
+
+	s := store.New(pool, cfg.PayloadDir)
+	hub := notify.NewHub()
+	h := New(pool, hub, sse.NewHub(), s, cfg)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, h, ctx,
+		func(next http.Handler) http.Handler { return auth.RequireSession(pool, next) },
+		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(pool, next) },
+	)
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return &testServer{Server: srv, store: s, hub: hub, payloadDir: payloadDir}
+}
+
+// client returns an HTTP client with its own cookie jar. It does not follow
+// redirects, so tests can assert on the redirect itself.
+func (ts *testServer) client(t *testing.T) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("cookie jar: %v", err)
+	}
+	return &http.Client{
+		Jar: jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// createUser inserts a user directly through the store.
+func (ts *testServer) createUser(t *testing.T, username, password string) {
+	t.Helper()
+	if err := ts.store.CreateUser(context.Background(), username, password); err != nil {
+		t.Fatalf("create user %q: %v", username, err)
+	}
+}
+
+// loggedInClient creates a user and returns a client holding a valid session.
+func (ts *testServer) loggedInClient(t *testing.T, username, password string) *http.Client {
+	t.Helper()
+	ts.createUser(t, username, password)
+	c := ts.client(t)
+	resp, err := c.Post(ts.URL+"/auth/login", "application/json",
+		bytes.NewBufferString(`{"username":"`+username+`","password":"`+password+`"}`))
+	if err != nil {
+		t.Fatalf("login request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d, want 200", resp.StatusCode)
+	}
+	return c
+}
+
+type uploadFile struct {
+	name    string
+	content string
+}
+
+// uploadRequest builds a POST /upload request with the given text, tags and files.
+func (ts *testServer) uploadRequest(t *testing.T, text, tags string, files ...uploadFile) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	mw.WriteField("text", text)
+	mw.WriteField("tags", tags)
+	for _, f := range files {
+		fw, err := mw.CreateFormFile("files", f.name)
+		if err != nil {
+			t.Fatalf("create form file: %v", err)
+		}
+		fw.Write([]byte(f.content))
+	}
+	mw.Close()
+
+	req, err := http.NewRequest("POST", ts.URL+"/upload", &body)
+	if err != nil {
+		t.Fatalf("build upload request: %v", err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return req
+}

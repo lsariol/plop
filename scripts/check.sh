@@ -14,5 +14,5 @@ if [ -z "$TEST_DATABASE_URL" ]; then
 	echo "WARNING: TEST_DATABASE_URL not set - database tests will be skipped"
 fi
 
-echo "==> go test"
-go test ./...
+echo "==> go test (-p 1: DB tests share one database, so packages must not run in parallel)"
+go test -p 1 ./...
