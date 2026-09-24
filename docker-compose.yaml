@@ -17,6 +17,7 @@ services:
       LOG_LEVEL: info
       ALLOW_REGISTRATION: false
       TRUSTED_PROXY: true
+      PUBLIC_ORIGIN: https://plop.mobasity.com
     volumes:
       - payloads:/var/plop/payloads
     healthcheck:
