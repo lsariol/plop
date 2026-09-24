@@ -39,7 +39,7 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadProductionValues(t *testing.T) {
 	setEnv(t, map[string]string{
 		"DATABASE_URL": "postgres://x", "SERVER_PORT": "3110", "PAYLOAD_DIR": "/var/plop/payloads",
-		"PAYLOAD_TTL_HOURS": "24", "MAX_UPLOAD_MB": "50", "LOG_FORMAT": "json", "LOG_LEVEL": "info",
+		"PAYLOAD_TTL_HOURS": "24", "MAX_UPLOAD_MB": "95", "MAX_PENDING_MB": "1000", "LOG_FORMAT": "json", "LOG_LEVEL": "info",
 		"ALLOW_REGISTRATION": "false", "TRUSTED_PROXY": "true", "PUBLIC_ORIGIN": "https://plop.mobasity.com",
 	})
 	cfg, err := Load()
