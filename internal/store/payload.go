@@ -319,3 +319,20 @@ func writeFile(dst string, r io.Reader) (int64, error) {
 	defer f.Close()
 	return io.Copy(f, r)
 }
+
+// PendingUsage returns how many payloads a user currently has stored on the
+// server (delivered payloads are deleted, so these are undelivered ones) and
+// the total size in bytes of their files. Used to enforce per-user quotas.
+func (s *Store) PendingUsage(ctx context.Context, userID string) (count int, bytes int64, err error) {
+	err = s.pool.QueryRow(ctx,
+		`SELECT count(DISTINCT p.id), COALESCE(sum((f->>'size')::bigint), 0)
+         FROM payloads p
+         LEFT JOIN LATERAL jsonb_array_elements(p.files) AS f ON true
+         WHERE p.user_id = $1`,
+		userID,
+	).Scan(&count, &bytes)
+	if err != nil {
+		return 0, 0, fmt.Errorf("query pending usage: %w", err)
+	}
+	return count, bytes, nil
+}
