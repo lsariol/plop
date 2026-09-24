@@ -75,12 +75,8 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if ack.Success {
-				if err := h.store.AckPayload(r.Context(), ack.ID, userID); err != nil {
+				if err := h.markDelivered(r.Context(), ack.ID, userID); err != nil {
 					slog.Error("ack payload", "id", ack.ID, "error", err)
-				} else {
-					slog.Info("payload delivered", "id", ack.ID, "user", userID)
-					sseData, _ := json.Marshal(map[string]string{"id": ack.ID})
-					h.sseHub.Publish(userID, string(sseData))
 				}
 			} else {
 				slog.Warn("payload nacked", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
