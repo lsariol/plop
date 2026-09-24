@@ -14,6 +14,7 @@ type Store struct {
 }
 
 func New(pool *pgxpool.Pool, payloadDir string) *Store {
+	go dummyHash() // warm the lazily built hash so the first unknown-user login isn't slower
 	return &Store{
 		pool:       pool,
 		payloadDir: payloadDir,
