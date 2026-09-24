@@ -2,6 +2,8 @@ package api
 
 import (
 	"archive/zip"
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -61,7 +63,7 @@ func (h *Handler) AckPayload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	userID := desktopUserFromCtx(r)
 
-	if err := h.store.AckPayload(r.Context(), id, userID); err != nil {
+	if err := h.markDelivered(r.Context(), id, userID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, "payload not found", http.StatusNotFound)
 			return
@@ -71,7 +73,6 @@ func (h *Handler) AckPayload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.Info("payload acknowledged", "id", id)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -91,4 +92,17 @@ func addFileToZip(zw *zip.Writer, name, path string) error {
 
 	_, err = io.Copy(fw, f)
 	return err
+}
+
+// markDelivered records a successful delivery: it removes the payload and tells
+// the user's browser, which is waiting on the "delivered" event. The WebSocket
+// ack and the REST ack both go through here so they can't drift apart.
+func (h *Handler) markDelivered(ctx context.Context, id, userID string) error {
+	if err := h.store.AckPayload(ctx, id, userID); err != nil {
+		return err
+	}
+	slog.Info("payload delivered", "id", id, "user", userID)
+	data, _ := json.Marshal(map[string]string{"id": id})
+	h.sseHub.Publish(userID, string(data))
+	return nil
 }
