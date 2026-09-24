@@ -131,7 +131,8 @@ async function doChangePassword() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ current_password: current, new_password: next }),
         });
-        if (res.status === 401) { showStatus(statusEl, 'Current password is incorrect.', 'error'); return; }
+        if (res.status === 401) { window.location.href = '/login'; return; }
+        if (res.status === 403) { showStatus(statusEl, 'Current password is incorrect.', 'error'); return; }
         if (!res.ok) throw new Error(`Server error: ${res.status}`);
         document.getElementById('currentPassword').value = '';
         document.getElementById('newPassword').value = '';
@@ -180,7 +181,8 @@ async function doDeleteAccount() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ password }),
         });
-        if (res.status === 401) { showStatus(statusEl, 'Incorrect password.', 'error'); return; }
+        if (res.status === 401) { window.location.href = '/login'; return; }
+        if (res.status === 403) { showStatus(statusEl, 'Incorrect password.', 'error'); return; }
         if (!res.ok) throw new Error(`Server error: ${res.status}`);
         window.location.href = '/';
     } catch (err) {
