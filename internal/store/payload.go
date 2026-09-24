@@ -153,10 +153,10 @@ func (s *Store) GetPayload(ctx context.Context, id, userID string) (Payload, err
 	var p Payload
 	var filesJSON []byte
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, created_at, expires_at, text, tags, files, acked
+		`SELECT id, created_at, expires_at, user_id, text, tags, files, acked
          FROM payloads WHERE id = $1 AND user_id = $2`,
 		id, userID,
-	).Scan(&p.ID, &p.CreatedAt, &p.ExpiresAt, &p.Text, &p.Tags, &filesJSON, &p.Acked)
+	).Scan(&p.ID, &p.CreatedAt, &p.ExpiresAt, &p.UserID, &p.Text, &p.Tags, &filesJSON, &p.Acked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Payload{}, ErrNotFound
 	}

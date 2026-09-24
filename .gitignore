@@ -11,3 +11,10 @@ plop.exe
 
 # local notes
 notes.txt
+
+# project documentation / AI-assistant notes (kept locally, not deployed)
+CLAUDE.md
+PROJECT_CONTEXT.md
+PROJECT_RULES.md
+change_log.md
+.claude/

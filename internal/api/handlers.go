@@ -54,15 +54,21 @@ func desktopUserFromCtx(r *http.Request) string {
 }
 
 // clientIP returns the best-guess client IP. When TRUSTED_PROXY=true it reads
-// X-Real-IP first, then the leftmost entry of X-Forwarded-For. Both headers
-// must only be set by a trusted proxy — never enable this without one.
+// CF-Connecting-IP (set by Cloudflare's edge), then the rightmost entry of
+// X-Forwarded-For (the hop the proxy itself observed). X-Real-IP and the
+// leftmost X-Forwarded-For entry are client-controlled behind Cloudflare, so
+// they are ignored. Only enable this when the server is reachable solely
+// through the proxy.
 func (h *Handler) clientIP(r *http.Request) string {
 	if h.cfg.TrustedProxy {
-		if ip := r.Header.Get("X-Real-IP"); ip != "" {
-			return strings.TrimSpace(ip)
+		if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
+			return ip
 		}
 		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-			return strings.TrimSpace(strings.SplitN(fwd, ",", 2)[0])
+			parts := strings.Split(fwd, ",")
+			if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
+				return ip
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
