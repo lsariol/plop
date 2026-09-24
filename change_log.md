@@ -1,0 +1,11 @@
+v0.0.2 — Fix PWA icon (apple-touch-icon), extend session TTL to 30 days, remove all emojis, fix image preview CSP (blob: URLs), fix desktop revoke (SW caching + silent error), fix login form spacing.
+v0.0.3 — Ranked and expanded TODO list in PROJECT_CONTEXT.md with P0/P1/P2 tiers and v1 gap items.
+v0.0.4 — Added tray Settings fix, open downloads folder, delete account, and dark theme UI redesign to P1 todos.
+v0.0.5 — Added browser pending-delivery yellow toast to P1 todos.
+v0.0.6 — Added upload processing screen spec to P0 todos; supersedes the "block upload" and "pending toast" items.
+v0.0.7 — Added large-file streaming relay spec to P2 todos; updated to stream-first design with cache fallback.
+v0.1.0 — Implemented all v1 P0/P1 items: upload processing screen (5-step shimmer UI), desktop config editor (wizard HTTP server), password change + delete account endpoints and settings UI, rate-limited upload, tray fixes (Quit at top, downloads folder shortcut, Settings opens config editor), dark theme redesign across all pages.
+v0.1.1 — Fix upload processing screen layout (cards were rendering at bottom of viewport); fix Open downloads folder using wrong path (forward-slash explorer.exe bug); dark theme wizard pages (setup + config editor); download folder field in setup wizard; swap getlantern/systray for fyne.io/systray to fix tray menu direction on top taskbar; add overscroll-behavior: none to prevent PWA bounce scroll; fix migration runner crash on fresh/dropped schema (CREATE SCHEMA IF NOT EXISTS plop added before migration table creation).
+v0.1.2 — Fix upload endpoint mislabeling all multipart parse errors as 413; now distinguishes true size overruns (413) from timeouts (408) and malformed requests (400).
+v0.1.3 — Fix mobile PWA file uploads being truncated: service worker no longer re-fetches non-GET requests through respondWith(fetch(event.request)), which was corrupting streamed FormData bodies on WebKit/iOS Safari.
+v0.1.4 — Stage 0: registration off in prod, host port unpublished, client IP from CF-Connecting-IP (X-Real-IP no longer trusted), GetPayload now returns UserID, local check script + pre-push hook, httptest API harness with smoke tests, .dockerignore.
