@@ -13,19 +13,41 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// CreatePairingCode issues a new single-use code for the user and invalidates
+// any of their earlier unused codes, so only the most recent code works. A code
+// that collides with an existing one (any user's) is never overwritten; a fresh
+// one is generated instead.
 func (s *Store) CreatePairingCode(ctx context.Context, userID string) (string, error) {
-	code := generateCode(8)
-	expiresAt := time.Now().Add(15 * time.Minute)
-	_, err := s.pool.Exec(ctx,
-		`INSERT INTO pairing_codes (code, user_id, expires_at)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (code) DO UPDATE SET user_id = $2, expires_at = $3`,
-		code, userID, expiresAt,
-	)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return "", fmt.Errorf("insert pairing code: %w", err)
+		return "", fmt.Errorf("begin pairing code tx: %w", err)
 	}
-	return code, nil
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `DELETE FROM pairing_codes WHERE user_id = $1`, userID); err != nil {
+		return "", fmt.Errorf("revoke old pairing codes: %w", err)
+	}
+
+	expiresAt := time.Now().Add(15 * time.Minute)
+	for attempt := 0; attempt < 5; attempt++ {
+		code := generateCode(8)
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO pairing_codes (code, user_id, expires_at)
+			 VALUES ($1, $2, $3)
+			 ON CONFLICT (code) DO NOTHING`,
+			code, userID, expiresAt,
+		)
+		if err != nil {
+			return "", fmt.Errorf("insert pairing code: %w", err)
+		}
+		if tag.RowsAffected() == 1 {
+			if err := tx.Commit(ctx); err != nil {
+				return "", fmt.Errorf("commit pairing code: %w", err)
+			}
+			return code, nil
+		}
+	}
+	return "", errors.New("could not generate a unique pairing code")
 }
 
 func (s *Store) ConsumePairingCode(ctx context.Context, code string) (string, error) {
