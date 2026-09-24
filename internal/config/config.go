@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -20,6 +21,7 @@ type Config struct {
 	LogLevel           string
 	AllowRegistration  bool
 	TrustedProxy       bool
+	PublicOrigin       string // e.g. https://plop.example.com; used for the CSP and WebSocket origin check
 }
 
 func Load() (Config, error) {
@@ -41,6 +43,11 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("invalid MAX_PENDING_PAYLOADS: %w", err)
 	}
 
+	publicOrigin := strings.TrimRight(getEnv("PUBLIC_ORIGIN", ""), "/")
+	if publicOrigin != "" && !strings.HasPrefix(publicOrigin, "https://") && !strings.HasPrefix(publicOrigin, "http://") {
+		return Config{}, fmt.Errorf("invalid PUBLIC_ORIGIN %q: must start with http:// or https://", publicOrigin)
+	}
+
 	return Config{
 		ServerPort:         getEnv("SERVER_PORT", "8080"),
 		PayloadDir:         getEnv("PAYLOAD_DIR", "/var/plop/payloads"),
@@ -53,6 +60,7 @@ func Load() (Config, error) {
 		LogLevel:           getEnv("LOG_LEVEL", "info"),
 		AllowRegistration:  getEnv("ALLOW_REGISTRATION", "false") == "true",
 		TrustedProxy:       getEnv("TRUSTED_PROXY", "false") == "true",
+		PublicOrigin:       publicOrigin,
 	}, nil
 }
 

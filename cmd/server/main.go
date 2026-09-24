@@ -67,7 +67,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
-		Handler:           api.SecurityHeaders(api.RequestLogger(mux)),
+		Handler:           api.SecurityHeaders(cfg.PublicOrigin, api.RequestLogger(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      120 * time.Second,
