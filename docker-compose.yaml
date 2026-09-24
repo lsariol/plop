@@ -15,7 +15,7 @@ services:
       MAX_UPLOAD_MB: 50
       LOG_FORMAT: json
       LOG_LEVEL: info
-      ALLOW_REGISTRATION: true
+      ALLOW_REGISTRATION: false
       TRUSTED_PROXY: true
     volumes:
       - payloads:/var/plop/payloads
