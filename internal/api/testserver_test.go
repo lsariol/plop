@@ -25,6 +25,8 @@ type testServer struct {
 	store      *store.Store
 	hub        *notify.Hub
 	payloadDir string
+	cfg        config.Config
+	sse        *sse.Hub
 }
 
 func newTestServer(t *testing.T, mutate ...func(*config.Config)) *testServer {
@@ -49,7 +51,8 @@ func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...fun
 
 	s := store.New(pool, cfg.PayloadDir)
 	hub := notify.NewHub()
-	h := New(pool, hub, sse.NewHub(), s, cfg)
+	sseHub := sse.NewHub()
+	h := New(pool, hub, sseHub, s, cfg)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -66,7 +69,7 @@ func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...fun
 	}
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &testServer{Server: srv, store: s, hub: hub, payloadDir: payloadDir}
+	return &testServer{Server: srv, store: s, hub: hub, payloadDir: payloadDir, cfg: cfg, sse: sseHub}
 }
 
 // client returns an HTTP client with its own cookie jar. It does not follow
