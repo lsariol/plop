@@ -1,0 +1,15 @@
+# Keep secrets, VCS history and local artifacts out of the build context.
+.git
+.gitignore
+.gitattributes
+.githooks
+.vscode
+.env
+.env.*
+config.toml
+notes.txt
+plop
+plop.exe
+scripts
+*.md
+initdb.sql.example
