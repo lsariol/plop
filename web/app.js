@@ -219,7 +219,9 @@ async function handleSubmit(e) {
         }
         if (!res.ok) {
             const data = await res.json().catch(() => ({}));
-            setStep('step1', 'failed', data.error || `Upload failed (${res.status})`);
+            // Cloudflare answers an over-size body with its own HTML 413, which has no JSON error.
+            const tooBig = 'Too large to upload in one go — send fewer or smaller files at a time.';
+            setStep('step1', 'failed', data.error || (res.status === 413 ? tooBig : `Upload failed (${res.status})`));
             showReturnBtn();
             return;
         }
