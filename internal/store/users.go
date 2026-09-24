@@ -8,15 +8,38 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
+	"sync"
 )
 
 // ErrUserExists is returned by CreateUser when the username is already taken.
 var ErrUserExists = errors.New("username already taken")
 
+// dummyHash is compared against when a login names a user that does not exist,
+// so unknown and known usernames take the same time and can't be told apart.
+var dummyHash = sync.OnceValue(func() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("plop-dummy-password"), bcryptCost)
+	return h
+})
+
+const bcryptCost = 12
+
 func (s *Store) CreateUser(ctx context.Context, username, password string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
+	}
+
+	// Usernames are case-sensitive keys, so refuse ones that differ from an
+	// existing account only by case (Alice vs alice).
+	var taken bool
+	if err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM users WHERE lower(username) = lower($1))`,
+		username,
+	).Scan(&taken); err != nil {
+		return fmt.Errorf("check username: %w", err)
+	}
+	if taken {
+		return ErrUserExists
 	}
 
 	_, err = s.pool.Exec(ctx,
@@ -62,6 +85,7 @@ func (s *Store) Authenticate(ctx context.Context, username, password string) (bo
 		username,
 	).Scan(&hash)
 	if errors.Is(err, pgx.ErrNoRows) {
+		bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
 		return false, nil
 	}
 	if err != nil {
