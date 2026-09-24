@@ -71,62 +71,78 @@ func sanitizeName(raw string) string {
 	return name
 }
 
-func (s *Store) SavePayload(ctx context.Context, p Payload, uploads []UploadedFile) error {
-	dir := filepath.Join(s.payloadDir, p.ID, "files")
+// PayloadWriter writes a payload's files to disk incrementally, so a streaming
+// upload never has to hold a whole request in memory. Call Commit to record the
+// payload, or Abort to discard everything written so far.
+type PayloadWriter struct {
+	s     *Store
+	id    string
+	dir   string
+	used  map[string]struct{}
+	files []File
+}
+
+func (s *Store) NewPayloadWriter(id string) (*PayloadWriter, error) {
+	dir := filepath.Join(s.payloadDir, id, "files")
 	if err := os.MkdirAll(dir, 0750); err != nil {
-		return fmt.Errorf("create payload dir: %w", err)
+		return nil, fmt.Errorf("create payload dir: %w", err)
 	}
+	return &PayloadWriter{s: s, id: id, dir: dir, used: make(map[string]struct{})}, nil
+}
 
-	var files []File
-
-	// usedNames tracks filenames already written to detect and resolve collisions.
-	usedNames := make(map[string]struct{})
-
-	// Write message text as message.txt so it lands in the desktop ZIP
-	if p.Text != "" {
-		data := []byte(p.Text)
-		if err := os.WriteFile(filepath.Join(dir, "message.txt"), data, 0640); err != nil {
-			os.RemoveAll(filepath.Join(s.payloadDir, p.ID))
-			return fmt.Errorf("write message file: %w", err)
-		}
-		usedNames["message.txt"] = struct{}{}
-		files = append(files, File{
-			Name:     "message.txt",
-			MimeType: "text/plain; charset=utf-8",
-			Size:     int64(len(data)),
-		})
-	}
-
-	// Write each uploaded file to disk, collecting metadata as we go
-	for _, u := range uploads {
-		name := sanitizeName(u.Name)
-		// Deduplicate: if name is already taken append " (n)" before the extension.
-		if _, taken := usedNames[name]; taken {
-			ext := filepath.Ext(name)
-			base := name[:len(name)-len(ext)]
-			for i := 1; ; i++ {
-				candidate := fmt.Sprintf("%s (%d)%s", base, i, ext)
-				if _, taken := usedNames[candidate]; !taken {
-					name = candidate
-					break
-				}
+// uniqueName sanitizes name and, if it is already taken, appends " (n)" before
+// the extension.
+func (w *PayloadWriter) uniqueName(raw string) string {
+	name := sanitizeName(raw)
+	if _, taken := w.used[name]; taken {
+		ext := filepath.Ext(name)
+		base := name[:len(name)-len(ext)]
+		for i := 1; ; i++ {
+			candidate := fmt.Sprintf("%s (%d)%s", base, i, ext)
+			if _, taken := w.used[candidate]; !taken {
+				name = candidate
+				break
 			}
 		}
-		usedNames[name] = struct{}{}
-
-		dst := filepath.Join(dir, name)
-		n, err := writeFile(dst, u.Reader)
-		if err != nil {
-			os.RemoveAll(filepath.Join(s.payloadDir, p.ID))
-			return fmt.Errorf("write file %s: %w", name, err)
-		}
-		files = append(files, File{
-			Name:     name,
-			MimeType: u.MimeType,
-			Size:     n,
-		})
 	}
-	p.Files = files
+	w.used[name] = struct{}{}
+	return name
+}
+
+// SetText writes the message text as message.txt so it lands in the desktop ZIP.
+// An empty text writes nothing.
+func (w *PayloadWriter) SetText(text string) error {
+	if text == "" {
+		return nil
+	}
+	name := w.uniqueName("message.txt")
+	data := []byte(text)
+	if err := os.WriteFile(filepath.Join(w.dir, name), data, 0640); err != nil {
+		return fmt.Errorf("write message file: %w", err)
+	}
+	w.files = append(w.files, File{
+		Name:     name,
+		MimeType: "text/plain; charset=utf-8",
+		Size:     int64(len(data)),
+	})
+	return nil
+}
+
+// AddFile streams r to disk under a sanitized, de-duplicated name.
+func (w *PayloadWriter) AddFile(name, mimeType string, r io.Reader) error {
+	name = w.uniqueName(name)
+	n, err := writeFile(filepath.Join(w.dir, name), r)
+	if err != nil {
+		return fmt.Errorf("write file %s: %w", name, err)
+	}
+	w.files = append(w.files, File{Name: name, MimeType: mimeType, Size: n})
+	return nil
+}
+
+// Commit records the payload row. On failure everything written is removed.
+func (w *PayloadWriter) Commit(ctx context.Context, p Payload) error {
+	p.ID = w.id
+	p.Files = w.files
 
 	// tags is NOT NULL in the schema — coerce nil to an empty array
 	if p.Tags == nil {
@@ -135,18 +151,42 @@ func (s *Store) SavePayload(ctx context.Context, p Payload, uploads []UploadedFi
 
 	filesJSON, err := json.Marshal(p.Files)
 	if err != nil {
+		w.Abort()
 		return fmt.Errorf("marshal files: %w", err)
 	}
-	_, err = s.pool.Exec(ctx,
+	_, err = w.s.pool.Exec(ctx,
 		`INSERT INTO payloads (id, expires_at, text, tags, files, user_id)
          VALUES ($1, $2, $3, $4, $5, $6)`,
 		p.ID, p.ExpiresAt, p.Text, p.Tags, filesJSON, p.UserID,
 	)
 	if err != nil {
-		os.RemoveAll(filepath.Join(s.payloadDir, p.ID))
+		w.Abort()
 		return fmt.Errorf("insert payload: %w", err)
 	}
 	return nil
+}
+
+// Abort removes the payload directory and everything written to it.
+func (w *PayloadWriter) Abort() {
+	os.RemoveAll(filepath.Join(w.s.payloadDir, w.id))
+}
+
+func (s *Store) SavePayload(ctx context.Context, p Payload, uploads []UploadedFile) error {
+	w, err := s.NewPayloadWriter(p.ID)
+	if err != nil {
+		return err
+	}
+	if err := w.SetText(p.Text); err != nil {
+		w.Abort()
+		return err
+	}
+	for _, u := range uploads {
+		if err := w.AddFile(u.Name, u.MimeType, u.Reader); err != nil {
+			w.Abort()
+			return err
+		}
+	}
+	return w.Commit(ctx, p)
 }
 
 func (s *Store) GetPayload(ctx context.Context, id, userID string) (Payload, error) {
