@@ -40,6 +40,11 @@ func (h *Handler) PairDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(body.MachineName) > maxMachineNameLen {
+		writeError(w, "machine_name is too long", http.StatusBadRequest)
+		return
+	}
+
 	userID, err := h.store.ConsumePairingCode(r.Context(), body.PairingCode)
 	if errors.Is(err, store.ErrNotFound) {
 		slog.Warn("invalid pairing code", "machine", body.MachineName, "ip", h.clientIP(r))
@@ -63,3 +68,5 @@ func (h *Handler) PairDesktop(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"desktop_token": token})
 }
+
+const maxMachineNameLen = 100
