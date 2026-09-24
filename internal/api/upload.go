@@ -27,6 +27,8 @@ const (
 	maxTags      = 20
 	maxTagLen    = 50
 	maxFiles     = 20
+
+	errQuotaFull = "too many undelivered items are waiting on the server; they will clear once your desktop receives them"
 )
 
 // errReader remembers the first error returned by the wrapped reader so a
@@ -47,8 +49,44 @@ func (e *errReader) Read(p []byte) (int, error) {
 // Upload streams the multipart body straight to disk: parts are handled in
 // the order they arrive and no file is ever held in memory.
 func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
-	if r.ContentLength > h.cfg.MaxUploadBytes {
-		writeError(w, "payload too large", http.StatusRequestEntityTooLarge)
+	userID := usernameFromCtx(r)
+
+	// limit is the most body bytes this request may carry: the per-upload cap,
+	// lowered to whatever room is left in the user's pending-storage quota.
+	limit := h.cfg.MaxUploadBytes
+	quotaBound := false
+	if h.cfg.MaxPendingPayloads > 0 || h.cfg.MaxPendingBytes > 0 {
+		count, used, err := h.store.PendingUsage(r.Context(), userID)
+		if err != nil {
+			slog.Error("pending usage", "user", userID, "error", err)
+			writeError(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if h.cfg.MaxPendingPayloads > 0 && count >= h.cfg.MaxPendingPayloads {
+			slog.Warn("upload rejected: pending payload quota", "user", userID, "pending", count)
+			writeError(w, errQuotaFull, http.StatusTooManyRequests)
+			return
+		}
+		if h.cfg.MaxPendingBytes > 0 {
+			remaining := h.cfg.MaxPendingBytes - used
+			if remaining <= 0 {
+				slog.Warn("upload rejected: pending bytes quota", "user", userID, "pending_bytes", used)
+				writeError(w, errQuotaFull, http.StatusTooManyRequests)
+				return
+			}
+			if remaining < limit {
+				limit = remaining
+				quotaBound = true
+			}
+		}
+	}
+
+	if r.ContentLength > limit {
+		if quotaBound {
+			writeError(w, errQuotaFull, http.StatusTooManyRequests)
+		} else {
+			writeError(w, "payload too large", http.StatusRequestEntityTooLarge)
+		}
 		return
 	}
 
@@ -61,7 +99,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		slog.Debug("upload: could not extend write deadline", "error", err)
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, h.cfg.MaxUploadBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		writeError(w, "invalid upload", http.StatusBadRequest)
@@ -94,7 +132,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if err != nil {
-			h.writeUploadFailure(w, err)
+			h.writeUploadFailure(w, err, quotaBound)
 			return
 		}
 
@@ -107,7 +145,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			textSeen = true
 			b, err := io.ReadAll(io.LimitReader(part, maxTextBytes+1))
 			if err != nil {
-				h.writeUploadFailure(w, err)
+				h.writeUploadFailure(w, err, quotaBound)
 				return
 			}
 			if len(b) > maxTextBytes {
@@ -124,7 +162,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		case "tags":
 			b, err := io.ReadAll(io.LimitReader(part, maxTagsBytes+1))
 			if err != nil {
-				h.writeUploadFailure(w, err)
+				h.writeUploadFailure(w, err, quotaBound)
 				return
 			}
 			if len(b) > maxTagsBytes {
@@ -149,7 +187,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			src := &errReader{r: part}
 			if err := pw.AddFile(part.FileName(), part.Header.Get("Content-Type"), src); err != nil {
 				if src.err != nil {
-					h.writeUploadFailure(w, src.err)
+					h.writeUploadFailure(w, src.err, quotaBound)
 					return
 				}
 				slog.Error("write upload", "id", id, "error", err)
@@ -168,7 +206,6 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID := usernameFromCtx(r)
 	payload := store.Payload{
 		ID:        id,
 		ExpiresAt: time.Now().Add(h.cfg.PayloadTTL),
@@ -206,12 +243,16 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 
 // writeUploadFailure maps an error from reading the request body to a status:
 // 413 for an oversized body, 408 for a timeout, 400 for anything malformed.
-func (h *Handler) writeUploadFailure(w http.ResponseWriter, err error) {
+func (h *Handler) writeUploadFailure(w http.ResponseWriter, err error, quotaBound bool) {
 	var maxBytesErr *http.MaxBytesError
 	var netErr net.Error
 	switch {
 	case errors.As(err, &maxBytesErr):
-		writeError(w, "payload too large", http.StatusRequestEntityTooLarge)
+		if quotaBound {
+			writeError(w, errQuotaFull, http.StatusTooManyRequests)
+		} else {
+			writeError(w, "payload too large", http.StatusRequestEntityTooLarge)
+		}
 	case errors.As(err, &netErr) && netErr.Timeout():
 		writeError(w, "upload timed out", http.StatusRequestTimeout)
 	default:

@@ -9,15 +9,17 @@ import (
 )
 
 type Config struct {
-	ServerPort        string
-	PayloadDir        string
-	MaxUploadBytes    int64
-	PayloadTTL        time.Duration
-	DatabaseURL       string
-	LogFormat         string
-	LogLevel          string
-	AllowRegistration bool
-	TrustedProxy      bool
+	ServerPort         string
+	PayloadDir         string
+	MaxUploadBytes     int64
+	MaxPendingBytes    int64 // per-user cap on undelivered file bytes; 0 disables
+	MaxPendingPayloads int   // per-user cap on undelivered payloads; 0 disables
+	PayloadTTL         time.Duration
+	DatabaseURL        string
+	LogFormat          string
+	LogLevel           string
+	AllowRegistration  bool
+	TrustedProxy       bool
 }
 
 func Load() (Config, error) {
@@ -30,16 +32,27 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("invalid MAX_UPLOAD_MB: %w", err)
 	}
 
+	pendingMB, err := strconv.ParseInt(getEnv("MAX_PENDING_MB", "500"), 10, 64)
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid MAX_PENDING_MB: %w", err)
+	}
+	pendingCount, err := strconv.Atoi(getEnv("MAX_PENDING_PAYLOADS", "50"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid MAX_PENDING_PAYLOADS: %w", err)
+	}
+
 	return Config{
-		ServerPort:        getEnv("SERVER_PORT", "8080"),
-		PayloadDir:        getEnv("PAYLOAD_DIR", "/var/plop/payloads"),
-		MaxUploadBytes:    maxMB * 1024 * 1024,
-		PayloadTTL:        time.Duration(ttlHours) * time.Hour,
-		DatabaseURL:       requireEnv("DATABASE_URL"),
-		LogFormat:         getEnv("LOG_FORMAT", "text"),
-		LogLevel:          getEnv("LOG_LEVEL", "info"),
-		AllowRegistration: getEnv("ALLOW_REGISTRATION", "false") == "true",
-		TrustedProxy:      getEnv("TRUSTED_PROXY", "false") == "true",
+		ServerPort:         getEnv("SERVER_PORT", "8080"),
+		PayloadDir:         getEnv("PAYLOAD_DIR", "/var/plop/payloads"),
+		MaxUploadBytes:     maxMB * 1024 * 1024,
+		MaxPendingBytes:    pendingMB * 1024 * 1024,
+		MaxPendingPayloads: pendingCount,
+		PayloadTTL:         time.Duration(ttlHours) * time.Hour,
+		DatabaseURL:        requireEnv("DATABASE_URL"),
+		LogFormat:          getEnv("LOG_FORMAT", "text"),
+		LogLevel:           getEnv("LOG_LEVEL", "info"),
+		AllowRegistration:  getEnv("ALLOW_REGISTRATION", "false") == "true",
+		TrustedProxy:       getEnv("TRUSTED_PROXY", "false") == "true",
 	}, nil
 }
 
