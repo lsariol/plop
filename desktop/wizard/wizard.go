@@ -68,6 +68,10 @@ func Run(exeDir string) error {
 			writeWizardError(w, "server URL, machine name, and pairing code are required", http.StatusBadRequest)
 			return
 		}
+		if err := config.ValidateServerURL(body.ServerURL); err != nil {
+			writeWizardError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 
 		token, err := callPair(body.ServerURL, body.MachineName, body.PairingCode)
 		if err != nil {
@@ -104,7 +108,7 @@ func Run(exeDir string) error {
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: localOnly(port, mux)}
 	go srv.Serve(listener)
 
 	url := fmt.Sprintf("http://127.0.0.1:%d", port)
@@ -189,7 +193,7 @@ func StartConfigServer(exeDir string) (int, error) {
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: localOnly(port, mux)}
 	go srv.Serve(listener)
 
 	slog.Info("config server running", "port", port)
@@ -228,7 +232,9 @@ func callPair(serverURL, machineName, pairingCode string) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		var e struct{ Error string `json:"error"` }
+		var e struct {
+			Error string `json:"error"`
+		}
 		json.NewDecoder(resp.Body).Decode(&e)
 		return "", fmt.Errorf("%s", e.Error)
 	}
