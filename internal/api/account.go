@@ -38,7 +38,7 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		writeError(w, "current password is incorrect", http.StatusUnauthorized)
+		writeError(w, "current password is incorrect", http.StatusForbidden)
 		return
 	}
 
@@ -82,7 +82,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		writeError(w, "incorrect password", http.StatusUnauthorized)
+		writeError(w, "incorrect password", http.StatusForbidden)
 		return
 	}
 
