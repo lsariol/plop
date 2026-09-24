@@ -6,22 +6,34 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/lsariol/plop/desktop/config"
-	"github.com/lsariol/plop/desktop/receiver"
 	"github.com/lsariol/plop/internal/notify"
 	"github.com/lsariol/plop/internal/store"
 )
 
+// readTimeout is how long the connection may go without hearing from the server
+// (the server pings every 30s). A connection that has gone silent, for example
+// after the laptop slept or the network changed, is dropped and re-established.
+var readTimeout = 90 * time.Second
+
+// payloadReceiver downloads and saves one payload.
+type payloadReceiver interface {
+	Receive(store.PayloadReadyMsg) error
+}
+
 // Run blocks forever, reconnecting to the server whenever the connection drops.
 // statusCh receives human-readable status strings ("Connected", "Disconnected")
 // for display in the system tray; pass nil if not needed.
-func Run(cfg config.Config, desktopToken string, recv *receiver.Receiver, statusCh chan<- string) {
+func Run(cfg config.Config, desktopToken string, recv payloadReceiver, statusCh chan<- string) {
+	d := newDispatcher(cfg, desktopToken, recv)
+
 	backoff := 2 * time.Second
 	for {
-		connected, err := connect(cfg, desktopToken, recv, statusCh)
+		connected, err := connect(cfg, desktopToken, d, statusCh)
 		if connected {
 			backoff = 2 * time.Second
 		}
@@ -34,7 +46,7 @@ func Run(cfg config.Config, desktopToken string, recv *receiver.Receiver, status
 	}
 }
 
-func connect(cfg config.Config, desktopToken string, recv *receiver.Receiver, statusCh chan<- string) (connected bool, err error) {
+func connect(cfg config.Config, desktopToken string, d *dispatcher, statusCh chan<- string) (connected bool, err error) {
 	wsURL, err := toWSURL(cfg.ServerURL)
 	if err != nil {
 		return false, err
@@ -51,17 +63,32 @@ func connect(cfg config.Config, desktopToken string, recv *receiver.Receiver, st
 	defer conn.Close()
 	connected = true
 
-	if err := conn.WriteJSON(notify.WSMessage{Type: "hello"}); err != nil {
+	// Any traffic from the server, including its pings, proves the connection is
+	// alive. The default ping handler is replaced only to extend the deadline.
+	conn.SetReadDeadline(time.Now().Add(readTimeout))
+	conn.SetPingHandler(func(appData string) error {
+		conn.SetReadDeadline(time.Now().Add(readTimeout))
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+	})
+
+	w := &wsConn{c: conn}
+	if err := w.writeJSON(notify.WSMessage{Type: "hello"}); err != nil {
 		return connected, fmt.Errorf("send hello: %w", err)
 	}
+	d.setConn(w)
+	defer d.clearConn(w)
 	sendStatus(statusCh, "Connected")
 	log.Printf("connected to %s", cfg.ServerURL)
 
+	// This loop must never block on a download: while it isn't reading, the
+	// client can't answer the server's pings and the connection gets dropped.
+	// Payloads are handed to the dispatcher's worker instead.
 	for {
 		var msg notify.WSMessage
 		if err := conn.ReadJSON(&msg); err != nil {
 			return connected, err
 		}
+		conn.SetReadDeadline(time.Now().Add(readTimeout))
 
 		switch msg.Type {
 		case "pending":
@@ -71,7 +98,7 @@ func connect(cfg config.Config, desktopToken string, recv *receiver.Receiver, st
 				continue
 			}
 			for _, p := range pm.Payloads {
-				sendAck(conn, p.ID, recv.Receive(p))
+				d.enqueue(p)
 			}
 
 		case "payload_ready":
@@ -80,24 +107,22 @@ func connect(cfg config.Config, desktopToken string, recv *receiver.Receiver, st
 				log.Printf("bad payload_ready message: %v", err)
 				continue
 			}
-			sendAck(conn, p.ID, recv.Receive(p))
+			d.enqueue(p)
 		}
 	}
 }
 
-func sendAck(conn *websocket.Conn, id string, err error) {
-	ack := store.AckMsg{ID: id, Success: err == nil}
-	if err != nil {
-		ack.Error = err.Error()
-		log.Printf("payload %s failed: %v", id[:8], err)
-	}
-	ackJSON, _ := json.Marshal(ack)
-	if writeErr := conn.WriteJSON(notify.WSMessage{
-		Type:    "ack",
-		Payload: ackJSON,
-	}); writeErr != nil {
-		log.Printf("send ack for %s: %v", id[:8], writeErr)
-	}
+// wsConn serialises writes: gorilla/websocket allows only one writer at a time,
+// and both the read loop (hello) and the download worker (acks) write.
+type wsConn struct {
+	mu sync.Mutex
+	c  *websocket.Conn
+}
+
+func (w *wsConn) writeJSON(v any) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.c.WriteJSON(v)
 }
 
 func sendStatus(ch chan<- string, status string) {
