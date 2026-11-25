@@ -55,7 +55,7 @@ func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if !write("event: delivered\ndata: %s\n\n", data) {
+			if !write("event: status\ndata: %s\n\n", data) {
 				return
 			}
 		case <-heartbeat.C:

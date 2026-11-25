@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/lsariol/plop/internal/auth"
 	"github.com/lsariol/plop/internal/config"
 	"github.com/lsariol/plop/internal/notify"
@@ -28,6 +30,7 @@ type testServer struct {
 	payloadDir string
 	cfg        config.Config
 	sse        *sse.Hub
+	pool       *pgxpool.Pool
 }
 
 func newTestServer(t *testing.T, mutate ...func(*config.Config)) *testServer {
@@ -70,7 +73,7 @@ func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...fun
 	}
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &testServer{Server: srv, store: s, hub: hub, payloadDir: payloadDir, cfg: cfg, sse: sseHub}
+	return &testServer{Server: srv, store: s, hub: hub, payloadDir: payloadDir, cfg: cfg, sse: sseHub, pool: pool}
 }
 
 // client returns an HTTP client with its own cookie jar. It does not follow

@@ -123,7 +123,6 @@ func (h *Handler) markDelivered(ctx context.Context, id string, d store.Desktop)
 		return err
 	}
 	h.log.Info("payload delivered", "id", id, "user", d.UserID, "desktop_id", d.ID)
-	data, _ := json.Marshal(map[string]string{"id": id})
-	h.sseHub.Publish(d.UserID, string(data))
+	h.publishStatus(d.UserID, id, "delivered", "")
 	return nil
 }

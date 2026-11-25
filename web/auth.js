@@ -1,4 +1,5 @@
 function initAuth() {
+    showRegisterLinks();
     const loginForm = document.getElementById('loginForm');
     const createForm = document.getElementById('createForm');
 
@@ -19,7 +20,7 @@ async function handleLoginSubmit(event) {
 
     const formData = new FormData(form);
     const username = formData.get('username')?.trim();
-    const password = formData.get('password')?.trim();
+    const password = formData.get('password') || '';
 
     if (!username || !password) {
         showAuthStatus(status, 'Please enter both username and password.', 'error');
@@ -55,7 +56,7 @@ async function handleCreateSubmit(event) {
 
     const formData = new FormData(form);
     const username = formData.get('username')?.trim();
-    const password = formData.get('password')?.trim();
+    const password = formData.get('password') || '';
 
     if (!username || !password) {
         showAuthStatus(status, 'Please fill in all fields.', 'error');
@@ -103,3 +104,14 @@ function showAuthStatus(container, message, type) {
 }
 
 document.addEventListener('DOMContentLoaded', initAuth);
+
+// showRegisterLinks reveals the sign-up links only when the server accepts sign-ups.
+async function showRegisterLinks() {
+    const links = document.querySelectorAll('[data-register]');
+    if (links.length === 0) return;
+    try {
+        const res = await fetch('/auth/registration');
+        const { open } = await res.json();
+        if (open) links.forEach((el) => { el.hidden = false; });
+    } catch (_) { /* stay hidden */ }
+}

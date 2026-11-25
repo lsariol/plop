@@ -233,7 +233,7 @@ func (s *Store) DeleteDesktop(ctx context.Context, desktopID, userID string) err
 	defer tx.Rollback(ctx)
 
 	if _, err := tx.Exec(ctx,
-		`UPDATE payloads SET status = 'canceled', acked = true, finished_at = now(), last_error = 'desktop revoked'
+		`UPDATE payloads SET status = 'canceled', acked = true, finished_at = now(), text = '', last_error = 'desktop revoked'
          WHERE desktop_id = $1 AND user_id = $2 AND status = 'queued'`,
 		desktopID, userID,
 	); err != nil {

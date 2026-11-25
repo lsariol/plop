@@ -125,6 +125,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		tags      []string
 		uploaded  int
 		desktopID string
+		key       string
 	)
 	for {
 		part, err := mr.NextPart()
@@ -174,6 +175,14 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 				writeError(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+
+		case "idempotency_key":
+			b, err := io.ReadAll(io.LimitReader(part, 100))
+			if err != nil {
+				h.writeUploadFailure(w, err, quotaBound)
+				return
+			}
+			key = strings.TrimSpace(string(b))
 
 		case "desktop_id":
 			b, err := io.ReadAll(io.LimitReader(part, 100))
@@ -226,8 +235,17 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		Text:      text,
 		Tags:      tags,
 		DesktopID: desktopID,
+
+		IdempotencyKey: key,
 	}
-	if err := pw.Commit(r.Context(), payload); err != nil {
+	err = pw.Commit(r.Context(), payload)
+	if errors.Is(err, store.ErrDuplicate) {
+		// A retry of a send that already arrived: answer as the first time.
+		committed = true
+		h.replyDuplicate(w, r, userID, key)
+		return
+	}
+	if err != nil {
 		h.log.Error("save payload", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
@@ -260,6 +278,23 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		"id":                id,
 		"desktop_id":        desktopID,
 		"desktop_connected": connected,
+	})
+}
+
+// replyDuplicate answers a retried upload with the transfer the first attempt made.
+func (h *Handler) replyDuplicate(w http.ResponseWriter, r *http.Request, userID, key string) {
+	t, err := h.store.TransferByKey(r.Context(), key, userID)
+	if err != nil {
+		h.log.Error("find repeated upload", "user", userID, "err", err)
+		writeError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	h.log.Info("upload repeated", "user", userID, "id", t.ID)
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"id":                t.ID,
+		"desktop_id":        t.DesktopID,
+		"desktop_connected": t.DesktopID != "" && h.hub.IsDesktopConnected(t.DesktopID),
+		"repeated":          true,
 	})
 }
 

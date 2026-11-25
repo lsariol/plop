@@ -33,45 +33,77 @@ async function loadDesktops() {
 function buildDesktopRow(desktop) {
     const row = document.createElement('div');
     row.id = 'desktop-' + desktop.id;
-    row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; padding: 0.75rem 0; border-bottom: 1px solid var(--border);';
+    row.className = 'desktop-row';
 
     const info = document.createElement('div');
     const name = document.createElement('div');
-    name.style.cssText = 'font-weight: 600; color: var(--text);';
+    name.className = 'desktop-name';
     name.textContent = desktop.name;
-    const date = document.createElement('div');
-    date.className = 'helper-text';
-    date.style.textAlign = 'left';
-    date.textContent = 'Paired ' + formatRelativeDate(desktop.created_at);
-    info.appendChild(name);
-    info.appendChild(date);
+    if (desktop.is_default) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'DEFAULT';
+        name.appendChild(badge);
+    }
+    const detail = document.createElement('div');
+    detail.className = 'helper-text';
+    detail.style.textAlign = 'left';
+    const seen = desktop.online ? 'online now'
+        : desktop.last_seen_at ? 'last seen ' + formatRelativeDate(desktop.last_seen_at) : 'not connected yet';
+    detail.textContent = 'Paired ' + formatRelativeDate(desktop.created_at) + ' · ' + seen;
+    info.append(name, detail);
 
+    const actions = document.createElement('div');
+    actions.className = 'desktop-actions';
+    if (!desktop.is_default) {
+        const makeDefault = document.createElement('button');
+        makeDefault.type = 'button';
+        makeDefault.className = 'btn btn-outline btn-small';
+        makeDefault.textContent = 'Make default';
+        makeDefault.setAttribute('aria-label', 'Make ' + desktop.name + ' the default');
+        makeDefault.addEventListener('click', () => setDefaultDesktop(desktop.id, makeDefault));
+        actions.appendChild(makeDefault);
+    }
     const revokeBtn = document.createElement('button');
     revokeBtn.type = 'button';
-    revokeBtn.className = 'btn btn-outline';
-    revokeBtn.style.cssText = 'padding: 0.4rem 0.9rem; font-size: 0.85rem; color: var(--error); border-color: var(--error);';
+    revokeBtn.className = 'btn btn-outline btn-small';
+    revokeBtn.style.cssText = 'color: var(--error); border-color: var(--error);';
     revokeBtn.textContent = 'Revoke';
-    revokeBtn.addEventListener('click', () => revokeDesktop(desktop.id, revokeBtn));
+    revokeBtn.setAttribute('aria-label', 'Revoke ' + desktop.name);
+    revokeBtn.addEventListener('click', () => revokeDesktop(desktop, revokeBtn));
+    actions.appendChild(revokeBtn);
 
-    row.appendChild(info);
-    row.appendChild(revokeBtn);
+    row.append(info, actions);
     return row;
 }
 
-async function revokeDesktop(id, btn) {
+async function setDefaultDesktop(id, btn) {
+    btn.disabled = true;
+    try {
+        const res = await fetch('/desktops/' + encodeURIComponent(id) + '/default', { method: 'PUT', credentials: 'include' });
+        if (res.status === 401) { window.location.href = '/login'; return; }
+        if (!res.ok) throw new Error(`Server error: ${res.status}`);
+    } catch (err) {
+        btn.disabled = false;
+        return;
+    }
+    loadDesktops();
+}
+
+async function revokeDesktop(desktop, btn) {
+    if (!confirm(`Revoke ${desktop.name}? It stops receiving at once, and anything still waiting for it is canceled.`)) {
+        return;
+    }
     btn.disabled = true;
     btn.textContent = 'Revoking…';
     try {
-        const res = await fetch('/desktops/' + id, {
+        const res = await fetch('/desktops/' + encodeURIComponent(desktop.id), {
             method: 'DELETE',
             credentials: 'include',
         });
+        if (res.status === 401) { window.location.href = '/login'; return; }
         if (!res.ok) throw new Error(`Server error: ${res.status}`);
-        document.getElementById('desktop-' + id)?.remove();
-        const list = document.getElementById('desktopList');
-        if (!list.hasChildNodes() || list.innerHTML.trim() === '') {
-            list.innerHTML = '<p class="helper-text" style="text-align:left;">No desktops paired yet.</p>';
-        }
+        loadDesktops();
     } catch (err) {
         btn.disabled = false;
         btn.textContent = 'Revoke';
@@ -133,10 +165,15 @@ async function doChangePassword() {
         });
         if (res.status === 401) { window.location.href = '/login'; return; }
         if (res.status === 403) { showStatus(statusEl, 'Current password is incorrect.', 'error'); return; }
-        if (!res.ok) throw new Error(`Server error: ${res.status}`);
+        if (res.status === 429) { showStatus(statusEl, 'Too many attempts. Wait a minute and try again.', 'error'); return; }
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            showStatus(statusEl, data.error || 'Failed to change password — try again.', 'error');
+            return;
+        }
         document.getElementById('currentPassword').value = '';
         document.getElementById('newPassword').value = '';
-        showStatus(statusEl, 'Password changed successfully.', 'success');
+        showStatus(statusEl, 'Password changed. Your other devices are signed out.', 'success');
     } catch (err) {
         showStatus(statusEl, 'Failed to change password — try again.', 'error');
     } finally {
@@ -183,10 +220,13 @@ async function doDeleteAccount() {
         });
         if (res.status === 401) { window.location.href = '/login'; return; }
         if (res.status === 403) { showStatus(statusEl, 'Incorrect password.', 'error'); return; }
+        if (res.status === 429) { showStatus(statusEl, 'Too many attempts. Wait a minute and try again.', 'error'); return; }
         if (!res.ok) throw new Error(`Server error: ${res.status}`);
         window.location.href = '/';
+        return;
     } catch (err) {
         showStatus(statusEl, 'Failed to delete account — try again.', 'error');
+    } finally {
         btn.disabled = false;
         btn.textContent = 'Yes, delete my account';
     }
