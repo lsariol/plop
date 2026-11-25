@@ -2,10 +2,12 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,7 +172,16 @@ func TestUploadOutlivesServerReadTimeout(t *testing.T) {
 		s.ReadTimeout = 400 * time.Millisecond
 		s.WriteTimeout = 400 * time.Millisecond
 	})
-	c := ts.loggedInClient(t, "alice", "correct-horse")
+	// Signed in through the store: a login over HTTP is itself slower than these
+	// timeouts under the race detector.
+	ts.createUser(t, "alice", "correct-horse")
+	token, err := ts.store.CreateSession(context.Background(), "alice", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := ts.client(t)
+	u, _ := url.Parse(ts.URL)
+	c.Jar.SetCookies(u, []*http.Cookie{{Name: "session", Value: token}})
 
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
