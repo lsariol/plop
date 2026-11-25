@@ -20,7 +20,7 @@ var iconBytes []byte
 type State struct {
 	LastFolderCh  <-chan string // receiver sends the folder path after each delivery
 	StatusCh      <-chan string // ws client sends "Connected" / "Disconnected"
-	DefaultFolder string        // default download folder from config.toml, opened by "Open downloads folder"
+	DefaultFolder func() string // default download folder, opened by "Open downloads folder"
 	WizardPort    int           // local port of the config editor HTTP server
 }
 
@@ -48,7 +48,7 @@ func onReady(s *State) {
 	mOpenFolder.Disable()
 
 	mOpenDownloads := systray.AddMenuItem("Open downloads folder", "Open the default download folder")
-	if s.DefaultFolder == "" {
+	if s.DefaultFolder() == "" {
 		mOpenDownloads.Disable()
 	}
 
@@ -89,8 +89,8 @@ func onReady(s *State) {
 
 	go func() {
 		for range mOpenDownloads.ClickedCh {
-			if s.DefaultFolder != "" {
-				exec.Command("explorer.exe", filepath.FromSlash(s.DefaultFolder)).Start()
+			if folder := s.DefaultFolder(); folder != "" {
+				exec.Command("explorer.exe", filepath.FromSlash(folder)).Start()
 			}
 		}
 	}()

@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "embed"
@@ -45,6 +46,10 @@ func Run(exeDir string) error {
 	}
 
 	done := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(done) })
+	// One setup at a time: two submissions must not both pair or both finish.
+	var setupMu sync.Mutex
+	paired := false
 
 	mux := http.NewServeMux()
 
@@ -54,6 +59,12 @@ func Run(exeDir string) error {
 	})
 
 	mux.HandleFunc("POST /setup", func(w http.ResponseWriter, r *http.Request) {
+		setupMu.Lock()
+		defer setupMu.Unlock()
+		if paired {
+			writeWizardError(w, "this PC is already set up", http.StatusConflict)
+			return
+		}
 		var body struct {
 			ServerURL     string `json:"server_url"`
 			MachineName   string `json:"machine_name"`
@@ -73,24 +84,31 @@ func Run(exeDir string) error {
 			return
 		}
 
+		cfg := config.Config{ServerURL: body.ServerURL, MachineName: body.MachineName,
+			Tags: config.Tags{DefaultFolder: body.DefaultFolder}}
+		if cfg.Tags.DefaultFolder == "" {
+			home, _ := os.UserHomeDir()
+			cfg.Tags.DefaultFolder = filepath.Join(home, "Desktop", "Plop")
+		}
+		if err := config.ValidateTags(cfg.Tags); err != nil {
+			writeWizardError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
 		token, err := callPair(body.ServerURL, body.MachineName, body.PairingCode)
 		if err != nil {
 			writeWizardError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-
-		// Write config.toml
-		if err := writeConfig(exeDir, body.ServerURL, body.MachineName, body.DefaultFolder); err != nil {
+		if err := config.Save(filepath.Join(exeDir, "config.toml"), cfg); err != nil {
 			writeWizardError(w, "could not write config: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-
-		// Save desktop token
-		tokenPath := filepath.Join(exeDir, ".desktop_token")
-		if err := os.WriteFile(tokenPath, []byte(token), 0600); err != nil {
+		if err := config.WriteFileAtomic(filepath.Join(exeDir, ".desktop_token"), []byte(token), 0600); err != nil {
 			writeWizardError(w, "could not save token: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
+		paired = true
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -98,7 +116,7 @@ func Run(exeDir string) error {
 		// Signal completion after response is flushed
 		go func() {
 			time.Sleep(150 * time.Millisecond)
-			close(done)
+			finish()
 		}()
 	})
 
@@ -123,9 +141,10 @@ func Run(exeDir string) error {
 }
 
 // StartConfigServer starts a persistent HTTP server that serves the config editor
-// at GET /config and saves changes at POST /config. It returns immediately with
-// the local port number. The server runs until the process exits.
-func StartConfigServer(exeDir string) (int, error) {
+// at GET /config and saves changes at POST /config, then calls onSave with the
+// new folder routing so it applies at once. It returns immediately with the local
+// port number. The server runs until the process exits.
+func StartConfigServer(exeDir string, onSave func(config.Tags)) (int, error) {
 	tmpl, err := template.New("config").Parse(configEditorHTML)
 	if err != nil {
 		return 0, fmt.Errorf("parse config template: %w", err)
@@ -170,16 +189,27 @@ func StartConfigServer(exeDir string) (int, error) {
 		}
 
 		// Load current config to preserve server_url and machine_name.
-		cur, _ := config.Load(cfgPath)
+		cur, err := config.Load(cfgPath)
+		if err != nil {
+			writeWizardError(w, "could not read the current config: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 
 		rules := make([]config.TagRule, 0, len(body.Rules))
 		for _, r := range body.Rules {
-			rules = append(rules, config.TagRule{Tag: r.Tag, Folder: r.Folder})
+			rules = append(rules, config.TagRule{Tag: strings.TrimSpace(r.Tag), Folder: strings.TrimSpace(r.Folder)})
 		}
-
-		if err := writeFullConfig(cfgPath, cur.ServerURL, cur.MachineName, body.DefaultFolder, rules); err != nil {
+		cur.Tags = config.Tags{DefaultFolder: strings.TrimSpace(body.DefaultFolder), Rules: rules}
+		if err := config.ValidateTags(cur.Tags); err != nil {
+			writeWizardError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := config.Save(cfgPath, cur); err != nil {
 			writeWizardError(w, "could not write config: "+err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if onSave != nil {
+			onSave(cur.Tags)
 		}
 
 		slog.Info("config updated via editor")
@@ -198,20 +228,6 @@ func StartConfigServer(exeDir string) (int, error) {
 
 	slog.Info("config server running", "port", port)
 	return port, nil
-}
-
-func writeFullConfig(cfgPath, serverURL, machineName, defaultFolder string, rules []config.TagRule) error {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "server_url   = %q\n", serverURL)
-	fmt.Fprintf(&sb, "machine_name = %q\n", machineName)
-	sb.WriteString("\n[tags]\n")
-	fmt.Fprintf(&sb, "default_folder = %q\n", defaultFolder)
-	for _, r := range rules {
-		sb.WriteString("\n[[tags.rules]]\n")
-		fmt.Fprintf(&sb, "tag    = %q\n", r.Tag)
-		fmt.Fprintf(&sb, "folder = %q\n", r.Folder)
-	}
-	return os.WriteFile(cfgPath, []byte(sb.String()), 0644)
 }
 
 func writeWizardError(w http.ResponseWriter, msg string, status int) {
@@ -246,14 +262,4 @@ func callPair(serverURL, machineName, pairingCode string) (string, error) {
 		return "", fmt.Errorf("server returned empty token")
 	}
 	return result.DesktopToken, nil
-}
-
-func writeConfig(exeDir, serverURL, machineName, defaultFolder string) error {
-	if defaultFolder == "" {
-		home, _ := os.UserHomeDir()
-		defaultFolder = filepath.ToSlash(filepath.Join(home, "Desktop", "Plop"))
-	}
-	content := fmt.Sprintf("server_url   = %q\nmachine_name = %q\n\n[tags]\ndefault_folder = %q\n",
-		serverURL, machineName, defaultFolder)
-	return os.WriteFile(filepath.Join(exeDir, "config.toml"), []byte(content), 0644)
 }
