@@ -1,3 +1,4 @@
+-- +goose Up
 CREATE TABLE plop.desktops (
     id         TEXT        PRIMARY KEY,
     user_id    TEXT        NOT NULL REFERENCES plop.users(username) ON DELETE CASCADE,
@@ -14,3 +15,4 @@ CREATE TABLE plop.pairing_codes (
 
 ALTER TABLE plop.payloads ADD COLUMN user_id TEXT REFERENCES plop.users(username);
 CREATE INDEX idx_payloads_user_id ON payloads (user_id) WHERE acked = false;
+

@@ -18,6 +18,7 @@ services:
       com.mobasity.public-url: https://plop.mobasity.com
     environment:
       DATABASE_URL: ${PLOP_DATABASE_URL}
+      DATABASE_MIGRATOR_URL: ${PLOP_DATABASE_MIGRATOR_URL}
       SERVER_PORT: 3110
       PAYLOAD_DIR: /var/plop/payloads
       PAYLOAD_TTL_HOURS: 24

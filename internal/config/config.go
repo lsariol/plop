@@ -17,6 +17,7 @@ type Config struct {
 	MaxPendingPayloads int   // per-user cap on undelivered payloads; 0 disables
 	PayloadTTL         time.Duration
 	DatabaseURL        string
+	MigratorURL        string // runs migrations; DATABASE_MIGRATOR_URL, else DatabaseURL
 	LogFormat          string
 	LogLevel           string
 	AllowRegistration  bool
@@ -35,6 +36,7 @@ func Load() (Config, error) {
 	if dbURL == "" {
 		fail(errors.New("required environment variable DATABASE_URL is not set"))
 	}
+	migratorURL := getEnv("DATABASE_MIGRATOR_URL", dbURL)
 
 	port := getEnv("SERVER_PORT", "8080")
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
@@ -79,6 +81,7 @@ func Load() (Config, error) {
 		MaxPendingPayloads: pendingCount,
 		PayloadTTL:         time.Duration(ttlHours) * time.Hour,
 		DatabaseURL:        dbURL,
+		MigratorURL:        migratorURL,
 		LogFormat:          logFormat,
 		LogLevel:           logLevel,
 		AllowRegistration:  allowRegistration,

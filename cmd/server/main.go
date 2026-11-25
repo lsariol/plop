@@ -41,17 +41,17 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	if err := db.Migrate(ctx, cfg.MigratorURL); err != nil {
+		slog.Error("migrations", "error", err)
+		os.Exit(1)
+	}
+
 	pool, err := db.New(ctx, cfg.DatabaseURL)
 	if err != nil {
 		slog.Error("db connect", "error", err)
 		os.Exit(1)
 	}
 	defer pool.Close()
-
-	if err := db.RunMigrations(ctx, pool); err != nil {
-		slog.Error("migrations", "error", err)
-		os.Exit(1)
-	}
 
 	s := store.New(pool, cfg.PayloadDir)
 	s.StartCleanup(ctx, 5*time.Minute)
