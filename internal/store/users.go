@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -67,13 +69,45 @@ func (s *Store) UpdatePassword(ctx context.Context, username, newHash string) er
 	return nil
 }
 
+// DeleteUser deletes a user with their sessions, desktops, pairing codes and
+// payloads, then removes the payloads' files. Files it can't remove are left to
+// the orphan sweep.
 func (s *Store) DeleteUser(ctx context.Context, username string) error {
-	_, err := s.pool.Exec(ctx,
-		`DELETE FROM users WHERE username = $1`,
-		username,
-	)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("delete user: %w", err)
+		return fmt.Errorf("database: delete user: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, `DELETE FROM payloads WHERE user_id = $1 RETURNING id`, username)
+	if err != nil {
+		return fmt.Errorf("database: delete user's payloads: %w", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("database: delete user's payloads: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("database: delete user's payloads: %w", err)
+	}
+	// Payloads uploaded meanwhile go with the user: the foreign key cascades.
+	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE username = $1`, username); err != nil {
+		return fmt.Errorf("database: delete user: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("database: delete user: %w", err)
+	}
+
+	for _, id := range ids {
+		if err := os.RemoveAll(filepath.Join(s.payloadDir, id)); err != nil {
+			s.log.Warn("deleted user's payload files not removed, sweep will retry", "id", id, "err", fmt.Errorf("disk: %w", err))
+		}
 	}
 	return nil
 }

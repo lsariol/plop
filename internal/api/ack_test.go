@@ -29,11 +29,14 @@ func waitDelivered(events <-chan string, d time.Duration) string {
 	}
 }
 
-func payloadGone(t *testing.T, ts *testServer, id, user string) bool {
+// payloadDelivered reports whether a payload is recorded as delivered, can't be
+// downloaded again, and its files are gone.
+func payloadDelivered(t *testing.T, ts *testServer, id, user string) bool {
 	t.Helper()
 	_, err := ts.store.GetPayload(context.Background(), id, user)
+	status, _ := ts.store.PayloadStatus(context.Background(), id, user)
 	_, statErr := os.Stat(filepath.Join(ts.payloadDir, id))
-	return err == store.ErrNotFound && os.IsNotExist(statErr)
+	return err == store.ErrNotFound && status == "delivered" && os.IsNotExist(statErr)
 }
 
 func restAck(t *testing.T, ts *testServer, id, token string) int {
@@ -50,7 +53,7 @@ func restAck(t *testing.T, ts *testServer, id, token string) int {
 
 // The REST ack used to delete the payload without telling the browser, which
 // was left waiting for a "delivered" event that never came.
-func TestRESTAckDeletesPayloadAndNotifiesBrowser(t *testing.T) {
+func TestRESTAckDeliversPayloadAndNotifiesBrowser(t *testing.T) {
 	ts := newTestServer(t)
 	id, token := savePayloadFor(t, ts, "alice", "a.txt", "x")
 	events, unsubscribe := ts.sse.Subscribe("alice")
@@ -62,12 +65,15 @@ func TestRESTAckDeletesPayloadAndNotifiesBrowser(t *testing.T) {
 	if got := waitDelivered(events, 2*time.Second); got != id {
 		t.Errorf("delivered event id = %q, want %q", got, id)
 	}
-	if !payloadGone(t, ts, id, "alice") {
-		t.Error("payload row or files still present after ack")
+	if !payloadDelivered(t, ts, id, "alice") {
+		t.Error("payload not recorded as delivered, or its files are still present")
 	}
-	// Acking again (for example a retry) is a 404, not a second event.
-	if got := restAck(t, ts, id, token); got != http.StatusNotFound {
-		t.Errorf("second ack status = %d, want 404", got)
+	// Acking again (a retry after a lost response) succeeds without a second event.
+	if got := restAck(t, ts, id, token); got != http.StatusOK {
+		t.Errorf("second ack status = %d, want 200", got)
+	}
+	if got := waitDelivered(events, 300*time.Millisecond); got != "" {
+		t.Errorf("second ack sent another delivered event for %q", got)
 	}
 }
 
@@ -108,7 +114,7 @@ func sendAck(t *testing.T, conn *websocket.Conn, id string, success bool) {
 	}
 }
 
-func TestWSAckDeletesPayloadAndNotifiesBrowser(t *testing.T) {
+func TestWSAckDeliversPayloadAndNotifiesBrowser(t *testing.T) {
 	ts := newTestServer(t)
 	id, token := savePayloadFor(t, ts, "alice", "a.txt", "x")
 	events, unsubscribe := ts.sse.Subscribe("alice")
@@ -120,8 +126,8 @@ func TestWSAckDeletesPayloadAndNotifiesBrowser(t *testing.T) {
 	if got := waitDelivered(events, 2*time.Second); got != id {
 		t.Fatalf("delivered event id = %q, want %q", got, id)
 	}
-	if !payloadGone(t, ts, id, "alice") {
-		t.Error("payload row or files still present after ack")
+	if !payloadDelivered(t, ts, id, "alice") {
+		t.Error("payload not recorded as delivered, or its files are still present")
 	}
 }
 

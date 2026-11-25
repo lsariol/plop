@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -78,7 +79,16 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 					h.log.Error("ack payload", "id", ack.ID, "err", err)
 				}
 			} else {
-				h.log.Warn("payload nacked", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
+				status, err := h.store.RecordFailure(r.Context(), ack.ID, userID, ack.Error)
+				switch {
+				case errors.Is(err, store.ErrNotFound):
+				case err != nil:
+					h.log.Error("record failed delivery", "id", ack.ID, "err", err)
+				case status == "failed":
+					h.log.Warn("payload delivery given up", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
+				default:
+					h.log.Warn("payload delivery failed, will retry", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
+				}
 			}
 		}
 	}

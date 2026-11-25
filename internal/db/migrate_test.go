@@ -55,13 +55,27 @@ func appliedVersions(t *testing.T, pool *pgxpool.Pool) []int64 {
 	return out
 }
 
+// allVersions is every migration this build has, after goose's version 0.
+func allVersions(t *testing.T) string {
+	t.Helper()
+	names, err := fs.Glob(migrationsFS, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions := []int64{0}
+	for i := range names {
+		versions = append(versions, int64(i+1))
+	}
+	return fmt.Sprint(versions)
+}
+
 func TestMigrateFreshDatabase(t *testing.T) {
 	pool, dsn := freshSchema(t)
 	if err := Migrate(context.Background(), dsn, slog.Default()); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if got := fmt.Sprint(appliedVersions(t, pool)); got != "[0 1 2 3 4 5]" {
-		t.Errorf("applied versions = %s", got)
+	if got, want := fmt.Sprint(appliedVersions(t, pool)), allVersions(t); got != want {
+		t.Errorf("applied versions = %s, want %s", got, want)
 	}
 }
 
@@ -98,8 +112,8 @@ func TestMigrateAdoptsOldRunnerRecords(t *testing.T) {
 		}
 	}
 
-	if got := fmt.Sprint(appliedVersions(t, pool)); got != "[0 1 2 3 4 5]" {
-		t.Errorf("applied versions = %s", got)
+	if got, want := fmt.Sprint(appliedVersions(t, pool)), allVersions(t); got != want {
+		t.Errorf("applied versions = %s, want %s", got, want)
 	}
 	var users int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM plop.users`).Scan(&users); err != nil || users != 1 {
