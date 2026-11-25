@@ -63,10 +63,10 @@ func main() {
 	h := api.New(pool, hub, sseHub, s, cfg, log)
 
 	requireSession := func(next http.Handler) http.Handler {
-		return auth.RequireSession(pool, next)
+		return auth.RequireSession(s, next)
 	}
 	requireClient := func(next http.Handler) http.Handler {
-		return auth.RequireDesktopToken(pool, next)
+		return auth.RequireDesktopToken(s, next)
 	}
 
 	mux := http.NewServeMux()

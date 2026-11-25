@@ -44,21 +44,14 @@ func (h *Handler) PairDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, err := h.store.ConsumePairingCode(r.Context(), body.PairingCode)
+	userID, token, err := h.store.PairDesktop(r.Context(), body.PairingCode, body.MachineName)
 	if errors.Is(err, store.ErrNotFound) {
 		h.log.Warn("invalid pairing code", "machine", body.MachineName, "ip", h.clientIP(r))
 		writeError(w, "invalid or expired pairing code", http.StatusBadRequest)
 		return
 	}
 	if err != nil {
-		h.log.Error("consume pairing code", "err", err)
-		writeError(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-
-	token, err := h.store.CreateDesktop(r.Context(), userID, body.MachineName)
-	if err != nil {
-		h.log.Error("create desktop", "user", userID, "err", err)
+		h.log.Error("pair desktop", "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}

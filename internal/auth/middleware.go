@@ -8,8 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/lsariol/plop/internal/store"
 )
 
 // ctxKey is an unexported type for context keys in this package.
@@ -31,9 +30,9 @@ const DesktopIDKey ctxKey = "desktop_id"
 
 // RequireSession is middleware that protects a route behind a valid session cookie.
 // On success it stores the authenticated username in the request context under
-// UsernameKey before calling the next handler.
-// On failure it redirects to /login.
-func RequireSession(pool *pgxpool.Pool, next http.Handler) http.Handler {
+// UsernameKey before calling the next handler. Without one, page navigations are
+// redirected to /login and everything else gets a 401.
+func RequireSession(s *store.Store, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("session")
 		if err != nil {
@@ -44,13 +43,8 @@ func RequireSession(pool *pgxpool.Pool, next http.Handler) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 
-		var username string
-		err = pool.QueryRow(ctx,
-			`SELECT username FROM sessions
-			 WHERE token = $1 AND expires_at > now()`,
-			cookie.Value,
-		).Scan(&username)
-		if errors.Is(err, pgx.ErrNoRows) {
+		username, err := s.SessionUser(ctx, cookie.Value)
+		if errors.Is(err, store.ErrNotFound) {
 			denySession(w, r)
 			return
 		}
@@ -91,12 +85,12 @@ func isPageRequest(r *http.Request) bool {
 }
 
 // RequireDesktopToken is middleware that protects desktop routes (WS, payload download).
-// It looks up the Bearer token in the desktops table and stores the desktop's ID
-// and owning user ID in the request context.
-func RequireDesktopToken(pool *pgxpool.Pool, next http.Handler) http.Handler {
+// It looks up the Bearer token and stores the desktop's ID and owning user ID in
+// the request context.
+func RequireDesktopToken(s *store.Store, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || token == "" || strings.ContainsAny(token, " 	") {
+		if !ok || token == "" || strings.ContainsAny(token, " \t") {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -104,12 +98,8 @@ func RequireDesktopToken(pool *pgxpool.Pool, next http.Handler) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 
-		var desktopID, userID string
-		err := pool.QueryRow(ctx,
-			`SELECT id, user_id FROM desktops WHERE token = $1`,
-			token,
-		).Scan(&desktopID, &userID)
-		if errors.Is(err, pgx.ErrNoRows) {
+		d, err := s.AuthenticateDesktop(ctx, token)
+		if errors.Is(err, store.ErrNotFound) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -118,7 +108,7 @@ func RequireDesktopToken(pool *pgxpool.Pool, next http.Handler) http.Handler {
 			return
 		}
 
-		ctx = context.WithValue(r.Context(), DesktopUserKey, userID)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, DesktopIDKey, desktopID)))
+		reqCtx := context.WithValue(r.Context(), DesktopUserKey, d.UserID)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(reqCtx, DesktopIDKey, d.ID)))
 	})
 }

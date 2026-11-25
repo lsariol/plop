@@ -24,6 +24,8 @@ func RegisterRoutes(
 	registerLimiter := newIPLimiter(ctx, 3, time.Minute) // 3 registrations/min/IP
 	pairLimiter := newIPLimiter(ctx, 10, time.Minute)    // 10 pair attempts/min/IP
 	uploadLimiter := newIPLimiter(ctx, 30, time.Minute)  // 30 uploads/min/IP
+	passwordLimiter := newIPLimiter(ctx, 5, time.Minute) // password checks on change/delete
+	codeLimiter := newIPLimiter(ctx, 10, time.Minute)    // pairing codes issued
 
 	// Public routes
 	mux.Handle("GET /{$}", serveFileFS("home.html"))
@@ -42,9 +44,9 @@ func RegisterRoutes(
 	mux.Handle("GET /settings", requireSession(serveFileFS("settings.html")))
 	mux.Handle("POST /upload", requireSession(withRateLimit(uploadLimiter, h.clientIP)(http.HandlerFunc(h.Upload))))
 	mux.Handle("POST /auth/logout", requireSession(http.HandlerFunc(h.Logout)))
-	mux.Handle("PUT /auth/password", requireSession(http.HandlerFunc(h.ChangePassword)))
-	mux.Handle("DELETE /auth/account", requireSession(http.HandlerFunc(h.DeleteAccount)))
-	mux.Handle("POST /pairing-code", requireSession(http.HandlerFunc(h.GeneratePairingCode)))
+	mux.Handle("PUT /auth/password", requireSession(withRateLimit(passwordLimiter, h.clientIP)(http.HandlerFunc(h.ChangePassword))))
+	mux.Handle("DELETE /auth/account", requireSession(withRateLimit(passwordLimiter, h.clientIP)(http.HandlerFunc(h.DeleteAccount))))
+	mux.Handle("POST /pairing-code", requireSession(withRateLimit(codeLimiter, h.clientIP)(http.HandlerFunc(h.GeneratePairingCode))))
 	mux.Handle("GET /events", requireSession(http.HandlerFunc(h.Events)))
 	mux.Handle("GET /desktops", requireSession(http.HandlerFunc(h.GetDesktops)))
 	mux.Handle("DELETE /desktops/{id}", requireSession(http.HandlerFunc(h.DeleteDesktop)))

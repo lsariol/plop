@@ -27,7 +27,7 @@ func TestPairingCodeRoundTrip(t *testing.T) {
 		t.Errorf("want code length 8, got %d", len(code))
 	}
 
-	userID, err := s.ConsumePairingCode(ctx, code)
+	userID, err := pairUser(s.PairDesktop(ctx, code, "pc"))
 	if err != nil {
 		t.Fatalf("consume pairing code: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestPairingCodeExpiredOrWrong(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(pool, t.TempDir(), slog.Default())
 
-	_, err := s.ConsumePairingCode(ctx, "BADCODE")
+	_, err := pairUser(s.PairDesktop(ctx, "BADCODE", "pc"))
 	if err != store.ErrNotFound {
 		t.Errorf("want ErrNotFound, got %v", err)
 	}
@@ -57,10 +57,10 @@ func TestPairingCodeConsumedOnce(t *testing.T) {
 	}
 	code, _ := s.CreatePairingCode(ctx, "bob")
 
-	if _, err := s.ConsumePairingCode(ctx, code); err != nil {
+	if _, err := pairUser(s.PairDesktop(ctx, code, "pc")); err != nil {
 		t.Fatalf("first consume: %v", err)
 	}
-	if _, err := s.ConsumePairingCode(ctx, code); err != store.ErrNotFound {
+	if _, err := pairUser(s.PairDesktop(ctx, code, "pc")); err != store.ErrNotFound {
 		t.Errorf("second consume: want ErrNotFound, got %v", err)
 	}
 }
@@ -170,7 +170,7 @@ func TestPairingCodeCaseInsensitive(t *testing.T) {
 	code, _ := s.CreatePairingCode(ctx, "frank")
 
 	// Should work with lowercase and surrounding whitespace
-	userID, err := s.ConsumePairingCode(ctx, " "+code+" ")
+	userID, err := pairUser(s.PairDesktop(ctx, " "+code+" ", "pc"))
 	if err != nil {
 		t.Fatalf("consume with whitespace: %v", err)
 	}
@@ -201,13 +201,51 @@ func TestCreatePairingCodeRevokesPreviousCodes(t *testing.T) {
 		t.Fatalf("second code: %v", err)
 	}
 
-	if _, err := s.ConsumePairingCode(ctx, first); err != store.ErrNotFound {
+	if _, err := pairUser(s.PairDesktop(ctx, first, "pc")); err != store.ErrNotFound {
 		t.Errorf("consuming the revoked first code: err = %v, want ErrNotFound", err)
 	}
-	if user, err := s.ConsumePairingCode(ctx, second); err != nil || user != "alice" {
+	if user, err := pairUser(s.PairDesktop(ctx, second, "pc")); err != nil || user != "alice" {
 		t.Errorf("consuming the newest code: user=%q err=%v, want alice, nil", user, err)
 	}
-	if user, err := s.ConsumePairingCode(ctx, bobCode); err != nil || user != "bob" {
+	if user, err := pairUser(s.PairDesktop(ctx, bobCode, "pc")); err != nil || user != "bob" {
 		t.Errorf("bob's code was affected by alice's: user=%q err=%v", user, err)
+	}
+}
+
+// pairUser keeps PairDesktop's user and error, for tests that check who a code belonged to.
+func pairUser(userID, _ string, err error) (string, error) { return userID, err }
+
+// A code is spent only when the desktop is actually created.
+func TestPairDesktopFailureKeepsCode(t *testing.T) {
+	pool := testutil.NewTestDB(t)
+	ctx := context.Background()
+	s := store.New(pool, t.TempDir(), slog.Default())
+	seedUser(t, s, "alice")
+	code, _ := s.CreatePairingCode(ctx, "alice")
+
+	// A name the database refuses makes creating the desktop fail.
+	if _, _, err := s.PairDesktop(ctx, code, "bad\x00name"); err == nil {
+		t.Fatal("pairing with an invalid name succeeded")
+	}
+	if user, _, err := s.PairDesktop(ctx, code, "pc"); err != nil || user != "alice" {
+		t.Errorf("code unusable after a failed pairing: user=%q err=%v", user, err)
+	}
+}
+
+// Tokens are found by their hash; the stored hash isn't itself a usable token.
+func TestDesktopTokenLookupByHash(t *testing.T) {
+	pool := testutil.NewTestDB(t)
+	ctx := context.Background()
+	s := store.New(pool, t.TempDir(), slog.Default())
+	seedUser(t, s, "alice")
+	token, _ := s.CreateDesktop(ctx, "alice", "pc")
+
+	var hash string
+	pool.QueryRow(ctx, `SELECT token_hash FROM desktops WHERE user_id = 'alice'`).Scan(&hash)
+	if hash != store.HashToken(token) {
+		t.Fatalf("stored hash %q doesn't match the token", hash)
+	}
+	if _, err := s.AuthenticateDesktop(ctx, hash); err != store.ErrNotFound {
+		t.Errorf("the stored hash worked as a token: %v", err)
 	}
 }

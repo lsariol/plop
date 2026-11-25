@@ -52,6 +52,21 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Every other login ends; this browser gets a fresh session.
+	h.sseHub.CloseUser(username)
+	if err := h.store.DeleteUserSessions(r.Context(), username); err != nil {
+		h.log.Error("change password: end other sessions", "user", username, "err", err)
+		writeError(w, "your password was changed, but other devices are still signed in: sign out and in again", http.StatusInternalServerError)
+		return
+	}
+	token, err := h.store.CreateSession(r.Context(), username, sessionTTL)
+	if err != nil {
+		h.log.Error("change password: new session", "user", username, "err", err)
+		h.setSessionCookie(w, r, "")
+	} else {
+		h.setSessionCookie(w, r, token)
+	}
+
 	h.log.Info("password changed", "user", username, "ip", h.clientIP(r))
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -93,15 +108,6 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	h.sseHub.CloseUser(username)
 	h.log.Info("account deleted", "user", username, "ip", h.clientIP(r))
 
-	// Clear the session cookie.
-	http.SetCookie(w, &http.Cookie{
-		Name:     "session",
-		Value:    "",
-		HttpOnly: true,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
-		SameSite: http.SameSiteLaxMode,
-		Path:     "/",
-		MaxAge:   -1,
-	})
+	h.setSessionCookie(w, r, "")
 	w.WriteHeader(http.StatusNoContent)
 }
