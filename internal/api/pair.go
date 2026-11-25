@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/lsariol/plop/internal/store"
@@ -13,11 +12,11 @@ func (h *Handler) GeneratePairingCode(w http.ResponseWriter, r *http.Request) {
 	userID := usernameFromCtx(r)
 	code, err := h.store.CreatePairingCode(r.Context(), userID)
 	if err != nil {
-		slog.Error("generate pairing code", "user", userID, "error", err)
+		h.log.Error("generate pairing code", "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	slog.Info("pairing code generated", "user", userID)
+	h.log.Info("pairing code generated", "user", userID)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"code":       code,
@@ -47,24 +46,24 @@ func (h *Handler) PairDesktop(w http.ResponseWriter, r *http.Request) {
 
 	userID, err := h.store.ConsumePairingCode(r.Context(), body.PairingCode)
 	if errors.Is(err, store.ErrNotFound) {
-		slog.Warn("invalid pairing code", "machine", body.MachineName, "ip", h.clientIP(r))
+		h.log.Warn("invalid pairing code", "machine", body.MachineName, "ip", h.clientIP(r))
 		writeError(w, "invalid or expired pairing code", http.StatusBadRequest)
 		return
 	}
 	if err != nil {
-		slog.Error("consume pairing code", "error", err)
+		h.log.Error("consume pairing code", "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
 	token, err := h.store.CreateDesktop(r.Context(), userID, body.MachineName)
 	if err != nil {
-		slog.Error("create desktop", "user", userID, "error", err)
+		h.log.Error("create desktop", "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	slog.Info("desktop paired", "machine", body.MachineName, "user", userID)
+	h.log.Info("desktop paired", "machine", body.MachineName, "user", userID)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"desktop_token": token})
 }

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 
 	"github.com/lsariol/plop/internal/store"
@@ -11,7 +12,7 @@ import (
 func TestPairingCodeRoundTrip(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	// Create a user first (pairing codes reference users)
 	if err := s.CreateUser(ctx, "alice", "password123"); err != nil {
@@ -38,7 +39,7 @@ func TestPairingCodeRoundTrip(t *testing.T) {
 func TestPairingCodeExpiredOrWrong(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	_, err := s.ConsumePairingCode(ctx, "BADCODE")
 	if err != store.ErrNotFound {
@@ -49,7 +50,7 @@ func TestPairingCodeExpiredOrWrong(t *testing.T) {
 func TestPairingCodeConsumedOnce(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	if err := s.CreateUser(ctx, "bob", "password123"); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -67,7 +68,7 @@ func TestPairingCodeConsumedOnce(t *testing.T) {
 func TestCreateAndGetDesktop(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	if err := s.CreateUser(ctx, "carol", "password123"); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -93,7 +94,7 @@ func TestCreateAndGetDesktop(t *testing.T) {
 func TestGetDesktopUserNotFound(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	_, err := s.GetDesktopUser(ctx, "nonexistent-token")
 	if err != store.ErrNotFound {
@@ -104,7 +105,7 @@ func TestGetDesktopUserNotFound(t *testing.T) {
 func TestGetAndDeleteUserDesktops(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	if err := s.CreateUser(ctx, "dave", "password123"); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -140,7 +141,7 @@ func TestGetAndDeleteUserDesktops(t *testing.T) {
 func TestDeleteDesktopWrongUser(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	if err := s.CreateUser(ctx, "eve", "password123"); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -161,7 +162,7 @@ func TestDeleteDesktopWrongUser(t *testing.T) {
 func TestPairingCodeCaseInsensitive(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	if err := s.CreateUser(ctx, "frank", "password123"); err != nil {
 		t.Fatalf("create user: %v", err)
@@ -183,7 +184,7 @@ func TestPairingCodeCaseInsensitive(t *testing.T) {
 func TestCreatePairingCodeRevokesPreviousCodes(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 	seedUser(t, s, "alice")
 	seedUser(t, s, "bob")
 

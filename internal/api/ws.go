@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -23,17 +22,17 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	upgrader := websocket.Upgrader{CheckOrigin: h.checkWSOrigin}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		slog.Error("ws upgrade", "error", err)
+		h.log.Error("ws upgrade", "err", err)
 		return
 	}
 
 	clientID := uuid.New().String()
 	userID := desktopUserFromCtx(r)
 	h.hub.Register(clientID, userID, conn)
-	slog.Info("desktop connected", "client_id", clientID, "user", userID)
+	h.log.Info("desktop connected", "client_id", clientID, "user", userID)
 	defer func() {
 		h.hub.Unregister(clientID)
-		slog.Info("desktop disconnected", "client_id", clientID, "user", userID)
+		h.log.Info("desktop disconnected", "client_id", clientID, "user", userID)
 	}()
 
 	// Pings are sent by writePump's ticker. Reset the read deadline on each pong.
@@ -47,7 +46,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		var msg notify.WSMessage
 		if err := conn.ReadJSON(&msg); err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway) {
-				slog.Warn("ws unexpected close", "client_id", clientID, "error", err)
+				h.log.Warn("ws unexpected close", "client_id", clientID, "err", err)
 			}
 			return
 		}
@@ -56,7 +55,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		case "hello":
 			payloads, err := h.store.PendingPayloads(r.Context(), userID)
 			if err != nil {
-				slog.Error("pending payloads", "client_id", clientID, "error", err)
+				h.log.Error("pending payloads", "client_id", clientID, "err", err)
 				continue
 			}
 			pendingJSON, _ := json.Marshal(store.PendingMsg{Payloads: payloads})
@@ -65,21 +64,21 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 				Payload: pendingJSON,
 			})
 			if len(payloads) > 0 {
-				slog.Info("sent pending payloads", "client_id", clientID, "count", len(payloads))
+				h.log.Info("sent pending payloads", "client_id", clientID, "count", len(payloads))
 			}
 
 		case "ack":
 			var ack store.AckMsg
 			if err := json.Unmarshal(msg.Payload, &ack); err != nil {
-				slog.Warn("bad ack", "client_id", clientID, "error", err)
+				h.log.Warn("bad ack", "client_id", clientID, "err", err)
 				continue
 			}
 			if ack.Success {
 				if err := h.markDelivered(r.Context(), ack.ID, userID); err != nil {
-					slog.Error("ack payload", "id", ack.ID, "error", err)
+					h.log.Error("ack payload", "id", ack.ID, "err", err)
 				}
 			} else {
-				slog.Warn("payload nacked", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
+				h.log.Warn("payload nacked", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
 			}
 		}
 	}

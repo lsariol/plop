@@ -2,7 +2,6 @@ package api
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 )
@@ -24,7 +23,7 @@ func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
 	// Disable the server's global WriteTimeout for this long-lived connection.
 	rc := http.NewResponseController(w)
 	if err := rc.SetWriteDeadline(time.Time{}); err != nil {
-		slog.Warn("could not clear SSE write deadline", "error", err)
+		h.log.Warn("could not clear SSE write deadline", "err", err)
 	}
 
 	// Send an initial comment to establish the connection and flush headers.

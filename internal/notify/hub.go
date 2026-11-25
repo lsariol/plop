@@ -1,10 +1,8 @@
-// internal/notify/hub.go
-
 package notify
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -23,17 +21,20 @@ type Client struct {
 	userID string
 	conn   *websocket.Conn
 	send   chan WSMessage
+	log    *slog.Logger
 }
 
 // Hub manages all connected clients.
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[string]*Client
+	log     *slog.Logger
 }
 
-func NewHub() *Hub {
+func NewHub(log *slog.Logger) *Hub {
 	return &Hub{
 		clients: make(map[string]*Client),
+		log:     log,
 	}
 }
 
@@ -44,6 +45,7 @@ func (h *Hub) Register(id, userID string, conn *websocket.Conn) *Client {
 		userID: userID,
 		conn:   conn,
 		send:   make(chan WSMessage, 32), // buffered so Broadcast doesn't block
+		log:    h.log,
 	}
 	h.mu.Lock()
 	h.clients[id] = c
@@ -72,7 +74,7 @@ func (h *Hub) Broadcast(msg WSMessage) {
 		case c.send <- msg:
 		default:
 			// Channel full — client is too slow or stuck. Log and skip.
-			log.Printf("warn: send buffer full for client %s, dropping message", c.id)
+			h.log.Warn("send buffer full, message dropped", "client_id", c.id)
 		}
 	}
 }
@@ -100,7 +102,7 @@ func (h *Hub) SendToUser(userID string, msg WSMessage) {
 		select {
 		case c.send <- msg:
 		default:
-			log.Printf("warn: send buffer full for client %s, dropping message", c.id)
+			h.log.Warn("send buffer full, message dropped", "client_id", c.id)
 		}
 	}
 }
@@ -117,7 +119,7 @@ func (h *Hub) Send(clientID string, msg WSMessage) {
 	select {
 	case c.send <- msg:
 	default:
-		log.Printf("warn: send buffer full for client %s, dropping message", clientID)
+		h.log.Warn("send buffer full, message dropped", "client_id", clientID)
 	}
 }
 
@@ -133,7 +135,7 @@ func (c *Client) writePump() {
 				return
 			}
 			if err := c.conn.WriteJSON(msg); err != nil {
-				log.Printf("write to client %s: %v", c.id, err)
+				c.log.Info("desktop write failed", "client_id", c.id, "err", err)
 				return
 			}
 		case <-ticker.C:

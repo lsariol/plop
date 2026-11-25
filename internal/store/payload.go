@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -222,7 +221,7 @@ func (s *Store) AckPayload(ctx context.Context, id, userID string) error {
 	}
 	// Best-effort disk cleanup — don't fail the ack if removal fails.
 	if removeErr := os.RemoveAll(filepath.Join(s.payloadDir, id)); removeErr != nil {
-		slog.Warn("delete payload dir", "id", id, "error", removeErr)
+		s.log.Warn("delete payload dir", "id", id, "err", removeErr)
 	}
 	return nil
 }
@@ -303,7 +302,7 @@ func (s *Store) DeleteExpiredPayloads(ctx context.Context) error {
 			return fmt.Errorf("scan expired id: %w", err)
 		}
 		if err := os.RemoveAll(filepath.Join(s.payloadDir, id)); err != nil {
-			slog.Warn("failed to remove expired payload dir", "id", id, "error", err)
+			s.log.Warn("failed to remove expired payload dir", "id", id, "err", err)
 			// log and continue — don't let one bad directory block the rest
 		}
 	}

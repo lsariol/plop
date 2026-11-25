@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 // does, otherwise response time reveals which usernames are registered.
 func TestAuthenticateUnknownUserDoesBcryptWork(t *testing.T) {
 	pool := testutil.NewTestDB(t)
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	start := time.Now()
 	ok, err := s.Authenticate(context.Background(), "nobody", "whatever-password")
@@ -30,7 +31,7 @@ func TestAuthenticateUnknownUserDoesBcryptWork(t *testing.T) {
 
 func TestCreateUserRejectsCaseInsensitiveDuplicate(t *testing.T) {
 	pool := testutil.NewTestDB(t)
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 	ctx := context.Background()
 
 	if err := s.CreateUser(ctx, "Alice", "password123"); err != nil {

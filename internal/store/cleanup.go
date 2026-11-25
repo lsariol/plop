@@ -4,7 +4,6 @@ package store
 
 import (
 	"context"
-	"log/slog"
 	"time"
 )
 
@@ -15,18 +14,18 @@ func (s *Store) StartCleanup(ctx context.Context, interval time.Duration) {
 		for {
 			select {
 			case <-ctx.Done():
-				slog.Info("cleanup stopped")
+				s.log.Info("cleanup stopped")
 				return
 			case <-ticker.C:
 				bg := context.Background()
 				if err := s.DeleteExpiredPayloads(bg); err != nil {
-					slog.Error("payload cleanup", "error", err)
+					s.log.Error("payload cleanup", "err", err)
 				}
 				if err := s.DeleteExpiredSessions(bg); err != nil {
-					slog.Error("session cleanup", "error", err)
+					s.log.Error("session cleanup", "err", err)
 				}
 				if err := s.DeleteExpiredPairingCodes(bg); err != nil {
-					slog.Error("pairing code cleanup", "error", err)
+					s.log.Error("pairing code cleanup", "err", err)
 				}
 			}
 		}
