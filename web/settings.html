@@ -26,7 +26,7 @@
       <div class="form-group" style="margin-bottom: 0;">
         <label>Paired Desktops</label>
         <p class="helper-text" style="text-align:left; margin-bottom: 1rem;">
-          These PCs are linked to your account and receive your uploads.
+          These PCs are linked to your account. Sends go to the default unless you pick another.
         </p>
         <div id="desktopList">
           <p class="helper-text" style="text-align:left;">Loading…</p>
@@ -39,8 +39,7 @@
       <div class="form-group" style="margin-bottom: 0;">
         <label>Pair a New Desktop</label>
         <p class="helper-text" style="text-align:left; margin-bottom: 1rem;">
-          Generate a one-time code, add it to <code>config.toml</code> as
-          <code>pairing_code</code>, and restart Plop on your PC.
+          Start Plop on the new PC and enter this one-time code in its setup page.
         </p>
         <button type="button" class="btn btn-outline" id="pairBtn">
           Generate Pairing Code
@@ -48,7 +47,7 @@
         <div id="pairResult" style="display:none; margin-top: 1.25rem; text-align: center;">
           <div id="pairCode" style="font-family: monospace; font-size: 2rem; font-weight: 700; letter-spacing: 0.15em; color: var(--primary); margin-bottom: 0.5rem;"></div>
           <p id="pairCountdown" class="helper-text" style="text-align:center; margin-bottom: 0.5rem;"></p>
-          <p class="helper-text" style="text-align:center;">Add to config.toml: <code>pairing_code = "XXXXXXXX"</code></p>
+          <p class="helper-text" style="text-align:center;">Or add it to the PC's config.toml as <code>pairing_code</code> and restart Plop.</p>
         </div>
       </div>
     </div>
@@ -58,7 +57,7 @@
       <div class="form-group" style="margin-bottom: 0;">
         <label>Change Password</label>
         <p class="helper-text" style="text-align:left; margin-bottom: 1rem;">
-          Update the password for your Plop account.
+          Update the password for your Plop account. Your other devices are signed out.
         </p>
         <div style="display:flex; flex-direction:column; gap:0.75rem; margin-bottom:1rem;">
           <input type="password" id="currentPassword" class="input"

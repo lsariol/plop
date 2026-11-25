@@ -1,18 +1,23 @@
 // Service Worker for Plop PWA
 // Registered at /sw.js (root scope) via a dedicated route in routes.go
 
-const CACHE_NAME = 'plop-__ASSET_HASH__';
+const CACHE_PREFIX = 'plop-';
+const CACHE_NAME = CACHE_PREFIX + '__ASSET_HASH__';
+const OFFLINE_PAGE = '/static/offline.html';
 
 const PRECACHE = [
+    OFFLINE_PAGE,
     '/static/style.css',
     '/static/app.js',
+    '/static/settings.js',
     '/static/auth.js',
     '/static/manifest.json',
     '/static/favicon.svg',
     '/static/icons/icon-192.png',
+    '/static/icons/plop1.png',
 ];
 
-// Install — precache app shell
+// Install — precache the static files and the offline page.
 self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE))
@@ -20,13 +25,13 @@ self.addEventListener('install', (event) => {
     self.skipWaiting();
 });
 
-// Activate — evict old caches
+// Activate — remove Plop's older caches, and only Plop's.
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys().then((keys) =>
             Promise.all(
                 keys
-                    .filter((k) => k !== CACHE_NAME)
+                    .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME)
                     .map((k) => caches.delete(k))
             )
         )
@@ -35,125 +40,40 @@ self.addEventListener('activate', (event) => {
 });
 
 // Fetch strategy:
-//   POST       → network only (uploads must reach the server)
-//   navigate   → network first so server session checks and redirects work
-//   GET static → cache-first, falling back to network; cache successful responses
+//   navigate         → network, so session checks and redirects work; the offline page if unreachable
+//   GET /static/...  → cache first, then network
+//   everything else  → not intercepted: the API always goes to the network
+//
+// Non-GET requests (uploads) must never be passed through respondWith: re-sending
+// a streamed body from the service worker truncated uploads on iOS Safari.
 self.addEventListener('fetch', (event) => {
-    if (event.request.mode === 'navigate') {
+    const req = event.request;
+    if (req.method !== 'GET') {
+        return;
+    }
+    if (req.mode === 'navigate') {
         event.respondWith(
-            fetch(event.request).catch(() =>
-                caches.match('/static/app.js')
-                    .then(() => caches.match(event.request))
-                    .catch(() => new Response('Offline', { status: 503 }))
+            fetch(req).catch(() =>
+                caches.match(OFFLINE_PAGE).then((page) => page || new Response('Offline', { status: 503 }))
             )
         );
         return;
     }
 
-    // Non-GET requests (uploads, etc.) are left alone entirely — not even
-    // passed through respondWith(fetch(event.request)). Re-fetching a
-    // streamed request body (e.g. FormData with a File) from inside the SW
-    // is known to truncate the body on WebKit/iOS Safari, so callers must
-    // rely on the network to handle these directly and their own try/catch
-    // for offline handling.
-    if (event.request.method !== 'GET') {
+    const url = new URL(req.url);
+    if (url.origin !== self.location.origin || !url.pathname.startsWith('/static/')) {
         return;
     }
-
-    // Only cache static assets — API responses must go to the network every time
-    // so the UI always reflects current server state (session, desktop list, etc.).
-    if (!event.request.url.includes('/static/')) {
-        event.respondWith(
-            fetch(event.request).catch(() =>
-                new Response(
-                    JSON.stringify({ error: 'Offline — cannot reach server' }),
-                    { status: 503, headers: { 'Content-Type': 'application/json' } }
-                )
-            )
-        );
-        return;
-    }
-
     event.respondWith(
-        caches.match(event.request).then((cached) => {
+        caches.match(req).then((cached) => {
             if (cached) return cached;
-
-            return fetch(event.request).then((response) => {
-                if (!response || response.status !== 200 || response.type === 'opaque') {
-                    return response;
+            return fetch(req).then((response) => {
+                if (response.ok && !response.redirected) {
+                    const copy = response.clone();
+                    caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
                 }
-                const clone = response.clone();
-                caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
                 return response;
-            }).catch(() => new Response('Offline', { status: 503 }));
+            });
         })
     );
 });
-
-// Background sync — retry pending sends
-self.addEventListener('sync', (event) => {
-    if (event.tag === 'sync-send') {
-        event.waitUntil(syncPendingMessages());
-    }
-});
-
-async function syncPendingMessages() {
-    try {
-        const db = await openDatabase();
-        const pending = await getPendingMessages(db);
-        for (const msg of pending) {
-            const res = await fetch('/upload', { method: 'POST', body: msg.data });
-            if (res.ok) await removePendingMessage(db, msg.id);
-        }
-    } catch (err) {
-        console.error('Background sync failed:', err);
-        throw err; // re-throw so the browser retries
-    }
-}
-
-// Notification click — open or focus the app
-self.addEventListener('notificationclick', (event) => {
-    event.notification.close();
-    event.waitUntil(
-        clients.matchAll({ type: 'window' }).then((list) => {
-            for (const client of list) {
-                if ('focus' in client) return client.focus();
-            }
-            if (clients.openWindow) return clients.openWindow('/app');
-        })
-    );
-});
-
-// ─── IndexedDB helpers for offline queue ─────────────────────────────────
-
-function openDatabase() {
-    return new Promise((resolve, reject) => {
-        const req = indexedDB.open('plop-db', 1);
-        req.onerror = () => reject(req.error);
-        req.onsuccess = () => resolve(req.result);
-        req.onupgradeneeded = (e) => {
-            const db = e.target.result;
-            if (!db.objectStoreNames.contains('pending-messages')) {
-                db.createObjectStore('pending-messages', { keyPath: 'id', autoIncrement: true });
-            }
-        };
-    });
-}
-
-function getPendingMessages(db) {
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('pending-messages', 'readonly');
-        const req = tx.objectStore('pending-messages').getAll();
-        req.onerror = () => reject(req.error);
-        req.onsuccess = () => resolve(req.result);
-    });
-}
-
-function removePendingMessage(db, id) {
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('pending-messages', 'readwrite');
-        const req = tx.objectStore('pending-messages').delete(id);
-        req.onerror = () => reject(req.error);
-        req.onsuccess = () => resolve();
-    });
-}

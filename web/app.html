@@ -22,7 +22,19 @@
   </header>
 
   <div class="page-wrapper">
-    <form id="sendForm" class="card">
+    <div id="onboarding" class="card onboarding" hidden>
+      <p><strong>No computer paired yet.</strong> What you send now waits on the server
+        until you pair one: open <a class="link" href="/settings">Settings</a> and generate a pairing code.</p>
+    </div>
+
+    <form id="sendForm" class="card" novalidate>
+
+      <!-- Destination -->
+      <div class="form-group target-row">
+        <label for="targetSelect">Send to</label>
+        <select id="targetSelect" class="input target-select" aria-describedby="targetState"></select>
+        <span id="targetState" class="target-state"></span>
+      </div>
 
       <!-- Message -->
       <div class="form-group">
@@ -30,108 +42,64 @@
         <textarea
           id="message"
           name="message"
-          placeholder="What do you want to send?"
-          aria-label="Message content"
+          placeholder="Type or paste something to send"
         ></textarea>
       </div>
 
       <!-- File attachments -->
       <div class="form-group">
-        <label>Attachments</label>
+        <label id="attachLabel">Attachments</label>
         <div
           class="upload-zone"
           id="uploadBox"
           role="button"
           tabindex="0"
-          aria-label="Tap to add photos or files"
+          aria-labelledby="attachLabel"
+          aria-describedby="limitHint"
         >
-          <div class="upload-zone-icon">+</div>
+          <div class="upload-zone-icon" aria-hidden="true">+</div>
           <div class="upload-zone-text">Add photos or files</div>
-          <div class="upload-zone-hint">Images, PDFs, or anything else</div>
+          <div class="upload-zone-hint" id="limitHint">Or paste or drop them here</div>
         </div>
-        <input
-          type="file"
-          id="fileInput"
-          name="files"
-          multiple
-          style="display:none"
-          aria-label="File upload input"
-        >
-        <div
-          id="previewGrid"
-          class="preview-grid"
-          aria-live="polite"
-          aria-label="Attached files"
-        ></div>
-      </div>
-
-      <!-- Description (optional) -->
-      <div class="form-group">
-        <label for="description">
-          Description
-          <span style="font-weight:400; text-transform:none; letter-spacing:0; font-size:0.78rem; color:var(--text-muted);">(optional)</span>
-        </label>
-        <textarea
-          id="description"
-          name="description"
-          placeholder="Any extra context or notes…"
-          style="min-height: 80px;"
-          aria-label="Optional description"
-        ></textarea>
+        <input type="file" id="fileInput" name="files" multiple hidden>
+        <div id="previewGrid" class="preview-grid" aria-label="Attached files" hidden></div>
+        <p id="attachSummary" class="helper-text attach-summary" hidden></p>
       </div>
 
       <!-- Tags (optional) -->
       <div class="form-group">
         <label for="tagsInput">
-          Tags
-          <span style="font-weight:400; text-transform:none; letter-spacing:0; font-size:0.78rem; color:var(--text-muted);">(optional)</span>
+          Tags <span class="label-optional">(optional, picks the folder on your PC)</span>
         </label>
         <input
           type="text"
           id="tagsInput"
           name="tags"
-          placeholder="receipt, idea, photo — press Enter to add"
-          aria-label="Add tags for organisation"
+          class="input"
+          placeholder="receipt, work — press Enter to add"
+          autocomplete="off"
         >
         <div class="tags-container" id="tagsContainer"></div>
-        <p class="helper-text" style="text-align:left;">Press Enter or comma to add a tag</p>
       </div>
 
-      <!-- Status -->
+      <!-- Progress and result -->
+      <div id="sendProgress" class="send-progress" hidden>
+        <progress id="progressBar" max="100" value="0" aria-label="Upload progress"></progress>
+        <span id="progressText" class="helper-text"></span>
+      </div>
       <div id="statusMessage" class="status" role="status" aria-live="polite"></div>
 
       <!-- Submit -->
-      <button type="submit" class="btn" id="sendBtn">
-        Send to Desktop
-      </button>
-
+      <button type="submit" class="btn" id="sendBtn">Send</button>
     </form>
 
-    <div id="progressSection" class="progress-section" aria-live="polite">
-    <div id="step1" class="step-card pending">
-      <span class="step-icon"></span>
-      <span class="step-label">Uploading to server</span>
+    <div class="card">
+      <div class="form-group recent-group">
+        <label id="recentLabel">Recent</label>
+        <ul id="transferList" class="transfer-list" aria-labelledby="recentLabel" aria-live="polite"></ul>
+        <p id="transferEmpty" class="helper-text" hidden>Nothing sent yet.</p>
+      </div>
     </div>
-    <div id="step2" class="step-card pending">
-      <span class="step-icon"></span>
-      <span class="step-label">Upload complete</span>
-    </div>
-    <div id="step3" class="step-card pending">
-      <span class="step-icon"></span>
-      <span class="step-label">Sending to desktop</span>
-      <span class="step-error-text" id="step3Error"></span>
-    </div>
-    <div id="step4" class="step-card pending">
-      <span class="step-icon"></span>
-      <span class="step-label">Desktop transfer complete</span>
-    </div>
-    <div id="step5" class="step-card pending">
-      <span class="step-icon"></span>
-      <span class="step-label">Plop completed</span>
-    </div>
-    <button id="returnBtn" class="btn return-btn">Send another</button>
-    </div>
-
   </div>
 
   <script src="/static/app.js"></script>

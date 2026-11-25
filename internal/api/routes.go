@@ -30,7 +30,8 @@ func RegisterRoutes(
 	// Public routes
 	mux.Handle("GET /{$}", serveFileFS("home.html"))
 	mux.HandleFunc("GET /login", h.ServeLogin)
-	mux.Handle("GET /create-account", serveFileFS("createaccount.html"))
+	mux.HandleFunc("GET /create-account", h.ServeCreateAccount)
+	mux.HandleFunc("GET /auth/registration", h.RegistrationOpen)
 	mux.HandleFunc("GET /health", h.Health)
 	mux.Handle("POST /auth/login", withRateLimit(loginLimiter, h.clientIP)(http.HandlerFunc(h.Login)))
 	mux.Handle("POST /auth/register", withRateLimit(registerLimiter, h.clientIP)(http.HandlerFunc(h.Register)))

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -109,5 +110,37 @@ func TestChangePasswordRejectsOverlongNewPassword(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", resp.StatusCode)
+	}
+}
+
+// The sign-up page and links follow ALLOW_REGISTRATION.
+func TestRegistrationPageFollowsSetting(t *testing.T) {
+	for _, open := range []bool{false, true} {
+		ts := newTestServer(t, func(c *config.Config) { c.AllowRegistration = open })
+		client := ts.client(t)
+
+		resp, err := client.Get(ts.URL + "/create-account")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		want := http.StatusFound
+		if open {
+			want = http.StatusOK
+		}
+		if resp.StatusCode != want {
+			t.Errorf("open=%v: /create-account status = %d, want %d", open, resp.StatusCode, want)
+		}
+
+		var body struct{ Open bool }
+		resp, err = client.Get(ts.URL + "/auth/registration")
+		if err != nil {
+			t.Fatal(err)
+		}
+		json.NewDecoder(resp.Body).Decode(&body)
+		resp.Body.Close()
+		if body.Open != open {
+			t.Errorf("/auth/registration open = %v, want %v", body.Open, open)
+		}
 	}
 }
