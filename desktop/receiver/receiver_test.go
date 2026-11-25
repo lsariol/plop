@@ -14,9 +14,9 @@ func TestResolveFolder(t *testing.T) {
 	const def = "C:/Default"
 
 	tests := []struct {
-		name   string
-		tags   []string
-		want   string
+		name string
+		tags []string
+		want string
 	}{
 		{"exact match first rule", []string{"work"}, "C:/Work"},
 		{"exact match second rule", []string{"photos"}, "C:/Pictures"},

@@ -149,7 +149,9 @@ func doPairing(serverURL, machineName, pairingCode string) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		var e struct{ Error string `json:"error"` }
+		var e struct {
+			Error string `json:"error"`
+		}
 		json.NewDecoder(resp.Body).Decode(&e)
 		return "", fmt.Errorf("server returned %d: %s", resp.StatusCode, e.Error)
 	}

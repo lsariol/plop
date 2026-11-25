@@ -117,4 +117,3 @@ func RequireDesktopToken(pool *pgxpool.Pool, next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), DesktopUserKey, userID)))
 	})
 }
-

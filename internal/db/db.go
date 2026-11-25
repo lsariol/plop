@@ -14,7 +14,6 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
-
 func New(ctx context.Context, dbURL string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dbURL)
 	if err != nil {
@@ -40,7 +39,6 @@ func New(ctx context.Context, dbURL string) (*pgxpool.Pool, error) {
 
 	return pool, nil
 }
-
 
 func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 	// Ensure the schema exists before anything else (handles fresh DB or DROP SCHEMA).

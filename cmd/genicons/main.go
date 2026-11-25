@@ -92,8 +92,8 @@ func writeICO(path string, images []image.Image) error {
 	var out bytes.Buffer
 
 	// ICONDIR header
-	writeU16(&out, 0)                   // reserved
-	writeU16(&out, 1)                   // type: 1 = ICO
+	writeU16(&out, 0)                    // reserved
+	writeU16(&out, 1)                    // type: 1 = ICO
 	writeU16(&out, uint16(len(entries))) // image count
 
 	// Offset to first image data: 6 (header) + N*16 (directory entries)
@@ -107,14 +107,14 @@ func writeICO(path string, images []image.Image) error {
 		if e.h >= 256 {
 			h = 0
 		}
-		out.WriteByte(w)                  // width (0 = 256)
-		out.WriteByte(h)                  // height (0 = 256)
-		out.WriteByte(0)                  // color count (0 = no palette)
-		out.WriteByte(0)                  // reserved
-		writeU16(&out, 1)                 // color planes
-		writeU16(&out, 32)                // bits per pixel
+		out.WriteByte(w)                    // width (0 = 256)
+		out.WriteByte(h)                    // height (0 = 256)
+		out.WriteByte(0)                    // color count (0 = no palette)
+		out.WriteByte(0)                    // reserved
+		writeU16(&out, 1)                   // color planes
+		writeU16(&out, 32)                  // bits per pixel
 		writeU32(&out, uint32(len(e.data))) // size of image data
-		writeU32(&out, offset)            // offset of image data
+		writeU32(&out, offset)              // offset of image data
 		offset += uint32(len(e.data))
 	}
 	for _, e := range entries {
