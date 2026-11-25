@@ -2,6 +2,50 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
+## v0.2.0 (2026-11-25)
+
+Sends now go to one chosen computer, are checked file by file before they're saved, and can be followed until they arrive. Large uploads stream to disk, and the server is hardened throughout.
+
+### Breaking
+
+- The server runs as user 10001 with a read-only root filesystem: an existing payload volume must be made writable by that user before upgrading.
+- Migrations run as a separate role, `DATABASE_MIGRATOR_URL` (it defaults to `DATABASE_URL`); `scripts/db/setup.sql` creates the owner, migrator, app and reader roles and hands an existing schema to the owner.
+- Behind `TRUSTED_PROXY`, the client's address comes only from `CF-Connecting-IP`; `X-Forwarded-For` is ignored.
+- `LOG_FORMAT` now defaults to `json`; set `APP_ENV=dev` for readable logs.
+
+### Added
+
+- Choose which computer a send goes to; each user has a default computer, which Settings can change, and only the chosen computer receives the send.
+- Recent sends on the send page, with live status (waiting, delivered, failed, expired, canceled), and canceling a send that's still waiting.
+- Upload progress, pasting screenshots and files, the size limit shown before sending, and a draft that survives a failed send.
+- Every delivery is checked against a manifest of its files, sizes and SHA-256 checksums; a missing, extra, changed or oversized file fails the delivery instead of being acknowledged.
+- A send retried after a lost response is recognised and not stored twice.
+- Settings shows which computers are online and when each was last seen.
+- `plop health`, used by the container's healthcheck, and a check at startup that the payload folder is writable.
+
+### Fixed
+
+- Deleting an account that still had sends waiting failed.
+- With several paired computers, every one was notified and the first to acknowledge deleted the send, so the others failed.
+- A revoked computer stayed connected and could keep receiving and acknowledging sends.
+- An expired send could still be downloaded until the next cleanup, and files whose removal failed were left on disk for good.
+- Uploads were held in memory and slow mobile uploads timed out; they now stream to disk with their own deadline, and per-user limits on waiting sends apply.
+- Large downloads timed out or were cut short and then acknowledged; the desktop client now streams them to a temporary file and stops only when no data arrives for a minute.
+- The desktop client stopped answering the server while downloading, was disconnected and received the same send again.
+- Received files could overwrite each other or use names Windows reserves; names are now made safe, and files appear in their folder all at once.
+- Changing the password didn't sign out other devices; it now does.
+- Expired sessions got the login page instead of an error from the API, and event streams stayed open after logout.
+- Folder changes in the desktop client's settings needed a restart, and two setup submissions at once could crash it.
+- A typed but unconfirmed tag was dropped, the message description was silently discarded, and outline buttons were drawn filled.
+
+### Changed
+
+- Delivered sends keep a 7-day record without their contents; the message text is removed once a send finishes.
+- Session and desktop tokens are looked up by their SHA-256.
+- Requests that change something are refused when a browser sends them from another site, and password checks and pairing codes are rate-limited.
+- The service worker shows an offline page and no longer touches other sites' caches.
+- Go 1.27.4; updated dependencies, including fixes for advisories in `golang.org/x/text` and `gorilla/websocket`.
+
 ## v0.1.4 (2026-09-24)
 
 ### Changed
