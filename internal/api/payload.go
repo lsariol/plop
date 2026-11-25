@@ -54,8 +54,30 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := zw.Close(); err != nil {
-		h.log.Warn("finish zip", "payload", id, "err", err)
+		h.log.Error("finish zip", "payload", id, "err", err)
+		panic(http.ErrAbortHandler)
 	}
+}
+
+// GetManifest lists the files a payload's download holds, with sizes and checksums.
+func (h *Handler) GetManifest(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	payload, err := h.store.GetPayload(r.Context(), id, desktopFromCtx(r))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, "payload not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		h.log.Error("get manifest", "id", id, "err", err)
+		writeError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	files := payload.Files
+	if files == nil {
+		files = []store.File{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(store.Manifest{Files: files})
 }
 
 func (h *Handler) AckPayload(w http.ResponseWriter, r *http.Request) {

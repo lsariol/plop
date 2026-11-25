@@ -110,7 +110,7 @@ func main() {
 
 	// ── Start WS client in background ────────────────────────────────────────
 
-	recv := receiver.New(cfg, desktopToken, func(folder string) {
+	recv := receiver.New(cfg, desktopToken, filepath.Join(exeDir, "delivered.log"), func(folder string) {
 		select {
 		case lastFolderCh <- folder:
 		default:
