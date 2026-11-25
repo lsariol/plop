@@ -1,9 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -88,4 +92,65 @@ func ValidateServerURL(raw string) error {
 		return fmt.Errorf("server_url must use https (http is only allowed for localhost): the pairing token would be sent unencrypted")
 	}
 	return fmt.Errorf("server_url must start with https://")
+}
+
+// Save writes cfg to path as TOML, replacing the file in one step so a crash
+// can't leave half a config. A one-time pairing code is never written back.
+func Save(path string, cfg Config) error {
+	cfg.PairingCode = ""
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	return WriteFileAtomic(path, buf.Bytes(), 0644)
+}
+
+// WriteFileAtomic writes data to a temporary file beside path and renames it
+// over path, so readers see the old file or the new one, never a partial one.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// windowsAbs matches a drive path (C:\ or C:/) or a network path (\\server\share).
+var windowsAbs = regexp.MustCompile(`^([A-Za-z]:[\\/]|\\\\[^\\]+\\)`)
+
+func isAbsFolder(p string) bool {
+	return filepath.IsAbs(p) || windowsAbs.MatchString(p)
+}
+
+// ValidateTags checks the folder routing: full folder paths, and each tag once.
+func ValidateTags(t Tags) error {
+	if !isAbsFolder(t.DefaultFolder) {
+		return fmt.Errorf("the default folder must be a full path, like C:\\Users\\You\\Desktop\\Plop")
+	}
+	seen := make(map[string]bool)
+	for _, r := range t.Rules {
+		tag := strings.ToLower(strings.TrimSpace(r.Tag))
+		if tag == "" {
+			return fmt.Errorf("every rule needs a tag")
+		}
+		if seen[tag] {
+			return fmt.Errorf("the tag %q has more than one rule", r.Tag)
+		}
+		seen[tag] = true
+		if !isAbsFolder(r.Folder) {
+			return fmt.Errorf("the folder for tag %q must be a full path", r.Tag)
+		}
+	}
+	return nil
 }

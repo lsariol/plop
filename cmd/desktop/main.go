@@ -91,11 +91,6 @@ func main() {
 
 	// ── Config editor server ──────────────────────────────────────────────────
 
-	wizardPort, err := wizard.StartConfigServer(exeDir)
-	if err != nil {
-		slog.Warn("config server failed to start", "error", err)
-	}
-
 	// ── Toast registration ────────────────────────────────────────────────────
 
 	iconPath := filepath.Join(exeDir, "plop1.png")
@@ -116,6 +111,12 @@ func main() {
 		default:
 		}
 	})
+
+	// Folder changes saved in the config editor apply without a restart.
+	wizardPort, err := wizard.StartConfigServer(exeDir, recv.SetTags)
+	if err != nil {
+		slog.Warn("config server failed to start", "error", err)
+	}
 	go client.Run(cfg, desktopToken, recv, statusCh)
 
 	// ── Run system tray (blocks on main goroutine) ────────────────────────────
@@ -124,7 +125,7 @@ func main() {
 	tray.Run(&tray.State{
 		LastFolderCh:  lastFolderCh,
 		StatusCh:      statusCh,
-		DefaultFolder: cfg.Tags.DefaultFolder,
+		DefaultFolder: recv.DefaultFolder,
 		WizardPort:    wizardPort,
 	})
 }

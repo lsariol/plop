@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,7 @@ const (
 )
 
 type Receiver struct {
+	mu           sync.RWMutex // guards cfg.Tags, which the config editor changes
 	cfg          config.Config
 	desktopToken string
 	client       *http.Client
@@ -95,7 +97,9 @@ func (r *Receiver) Receive(pm store.PayloadReadyMsg) error {
 	}
 	defer os.Remove(zipPath)
 
+	r.mu.RLock()
 	folder := resolveFolder(pm.Tags, r.cfg.Tags.Rules, r.cfg.Tags.DefaultFolder)
+	r.mu.RUnlock()
 	if err := os.MkdirAll(folder, 0755); err != nil {
 		return fmt.Errorf("create folder %s: %w", folder, err)
 	}
@@ -130,6 +134,20 @@ func (r *Receiver) Receive(pm store.PayloadReadyMsg) error {
 	}
 
 	return nil
+}
+
+// SetTags switches the folder routing for later deliveries.
+func (r *Receiver) SetTags(t config.Tags) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cfg.Tags = t
+}
+
+// DefaultFolder returns where untagged deliveries go.
+func (r *Receiver) DefaultFolder() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.cfg.Tags.DefaultFolder
 }
 
 // promote renames the finished staging folder to want, or to "want (n)" if a
