@@ -1,48 +1,49 @@
 # Plop
 
-A personal file-and-text transfer tool. Send files or messages from a browser (or mobile PWA) to a paired Windows desktop client. Files are routed to local folders based on tags and a Windows toast notification fires on delivery.
+**Send a file or a message from your phone or browser straight to your Windows PC.**
 
-## Components
+Plop is a personal file-and-text transfer tool. Upload from the web app (installable as a PWA on a phone), and a paired Windows desktop client receives it, files it into a local folder chosen by its tag, and shows a notification.
 
-| Component | Description |
-|-----------|-------------|
-| **Server** | Go HTTP server — handles auth, storage, and fan-out |
-| **PWA** | Installable browser app for uploading files and text |
-| **Desktop** | Windows tray app that receives and routes files |
+| Component | What it does |
+|---|---|
+| **Server** | Go HTTP server: accounts, storage, and delivery to paired desktops |
+| **PWA** | Installable browser app for sending files and text |
+| **Desktop** | Windows tray app that receives deliveries and routes them to folders |
 
-## Running locally
+- **Pairing, not passwords, on the desktop:** a one-time code from the web app's Settings page.
+- **Short-lived storage:** a payload is kept on the server only until it's delivered or expires.
+- **Behind Cloudflare:** no published port; reached through cloudflared.
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## Quick start
+
+### The server, locally (Go 1.25)
 
 ```bash
-# 1. Set up environment
-cp .env.exmaple .env
-# Add DATABASE_URL=postgres://user:pass@host:5432/plop_db
-# Optionally: ALLOW_REGISTRATION=true (to create your account)
-
-# 2. Start the server
-go run ./cmd/server 
+cp .env.exmaple .env      # set DATABASE_URL=postgres://user:pass@host:5432/plop_db
+                          # optionally ALLOW_REGISTRATION=true, to create your account
+go run ./cmd/server       # port 8080 (SERVER_PORT to change); migrations run at startup
 ```
 
-The server runs on port `8080` by default (`SERVER_PORT` to override). Migrations run automatically on startup — no separate DB setup step needed beyond creating the database and schema.
-
-## Building the desktop client (Windows)
+### The desktop client (Windows)
 
 ```bash
 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o plop.exe ./cmd/desktop
 ```
 
-On first launch the setup wizard opens automatically. Enter your server URL and a pairing code generated from the web app's Settings page.
+On first launch the setup wizard opens: enter the server's address and a pairing code from the web app's Settings page.
 
-## Utilities
+### Deployment
+
+`docker-compose.yaml` is written for [Lighthouse](https://github.com/lsariol/lighthouse). It expects an external Docker network named `spark` and reads `PLOP_DATABASE_URL` from the environment.
+
+### Utilities
 
 ```bash
-go run ./cmd/hashpw <password>  # bcrypt-hash a password for manual DB insertion
-go run ./cmd/genicons           # regenerate PWA icons from assets/icons/plop1.png
+go run ./cmd/hashpw <password>  # bcrypt-hash a password, for adding a user by hand
+go run ./cmd/genicons           # regenerate the PWA icons from assets/icons/plop1.png
+scripts/check.sh                # vet and tests, as the pre-push hook runs them
 ```
-
-## Deployment
-
-Deployed via [LightHouse](https://github.com/LSariol/LightHouse) CI/CD. Requires:
-- `DATABASE_URL` secret stored in [Cove](https://github.com/LSariol/Cove)
-- `spark` external Docker network on the host
-- Deployable code on `main`
-
