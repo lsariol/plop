@@ -99,6 +99,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 					h.log.Error("record failed delivery", "id", ack.ID, "err", err)
 				case status == "failed":
 					h.log.Warn("payload delivery given up", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
+					h.publishStatus(userID, ack.ID, "failed", ack.Error)
 				default:
 					h.log.Warn("payload delivery failed, will retry", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
 				}

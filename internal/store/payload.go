@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // UploadedFile represents a single file coming in from a multipart upload.
@@ -50,7 +51,12 @@ type Payload struct {
 	Files     []File
 	Acked     bool
 	DesktopID string // the desktop it's for; "" lets any of the user's desktops take it
+	// IdempotencyKey makes a retried upload return the payload it already made.
+	IdempotencyKey string
 }
+
+// ErrDuplicate means an upload's idempotency key was already used; nothing new was stored.
+var ErrDuplicate = errors.New("upload already received")
 
 type PendingMsg struct {
 	Payloads []PayloadReadyMsg `json:"payloads"`
@@ -165,13 +171,17 @@ func (w *PayloadWriter) Commit(ctx context.Context, p Payload) error {
 		return fmt.Errorf("marshal files: %w", err)
 	}
 	_, err = w.s.pool.Exec(ctx,
-		`INSERT INTO payloads (id, expires_at, text, tags, files, user_id, desktop_id)
-         VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))`,
-		p.ID, p.ExpiresAt, p.Text, p.Tags, filesJSON, p.UserID, p.DesktopID,
+		`INSERT INTO payloads (id, expires_at, text, tags, files, user_id, desktop_id, idempotency_key)
+         VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''))`,
+		p.ID, p.ExpiresAt, p.Text, p.Tags, filesJSON, p.UserID, p.DesktopID, p.IdempotencyKey,
 	)
 	if err != nil {
 		w.Abort()
-		return fmt.Errorf("insert payload: %w", err)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "idx_payloads_idempotency" {
+			return ErrDuplicate
+		}
+		return fmt.Errorf("database: insert payload: %w", err)
 	}
 	return nil
 }
@@ -254,7 +264,7 @@ func (s *Store) PayloadStatus(ctx context.Context, id, userID string) (string, e
 func (s *Store) MarkDelivered(ctx context.Context, id string, d Desktop) (newly bool, err error) {
 	userID := d.UserID
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE payloads SET status = 'delivered', acked = true, finished_at = now(), desktop_id = $3
+		`UPDATE payloads SET status = 'delivered', acked = true, finished_at = now(), text = '', desktop_id = $3
          WHERE id = $1 AND `+forDesktop+` AND status = 'queued' AND `+stillPaired,
 		id, d.UserID, d.ID,
 	)
@@ -290,7 +300,8 @@ func (s *Store) RecordFailure(ctx context.Context, id string, d Desktop, reason 
              last_error = $4,
              status = CASE WHEN attempts + 1 >= $5 THEN 'failed' ELSE status END,
              acked = attempts + 1 >= $5,
-             finished_at = CASE WHEN attempts + 1 >= $5 THEN now() END
+             finished_at = CASE WHEN attempts + 1 >= $5 THEN now() END,
+             text = CASE WHEN attempts + 1 >= $5 THEN '' ELSE text END
          WHERE id = $1 AND `+forDesktop+` AND status = 'queued' AND `+stillPaired+`
          RETURNING status`,
 		id, d.UserID, d.ID, reason, maxAttempts,

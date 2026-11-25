@@ -67,7 +67,7 @@ func (s *Store) cleanupOnce(parent context.Context) {
 // for downloads in progress) as expired. Their files go in RemoveFinishedFiles.
 func (s *Store) ExpirePayloads(ctx context.Context) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE payloads SET status = 'expired', acked = true, finished_at = now()
+		`UPDATE payloads SET status = 'expired', acked = true, finished_at = now(), text = ''
          WHERE status = 'queued' AND expires_at < $1`,
 		time.Now().Add(-expiryGrace),
 	)
