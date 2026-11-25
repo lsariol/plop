@@ -60,8 +60,8 @@ func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...fun
 
 	mux := http.NewServeMux()
 	RegisterRoutes(mux, h, ctx,
-		func(next http.Handler) http.Handler { return auth.RequireSession(pool, next) },
-		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(pool, next) },
+		func(next http.Handler) http.Handler { return auth.RequireSession(s, next) },
+		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(s, next) },
 	)
 
 	srv := httptest.NewUnstartedServer(mux)

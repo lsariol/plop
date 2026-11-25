@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // CreatePairingCode issues a new single-use code for the user and invalidates
@@ -50,21 +51,34 @@ func (s *Store) CreatePairingCode(ctx context.Context, userID string) (string, e
 	return "", errors.New("could not generate a unique pairing code")
 }
 
-func (s *Store) ConsumePairingCode(ctx context.Context, code string) (string, error) {
-	var userID string
-	err := s.pool.QueryRow(ctx,
+// PairDesktop uses a pairing code to pair a desktop and returns the desktop's
+// user and token. The code is spent only if the desktop is created.
+func (s *Store) PairDesktop(ctx context.Context, code, name string) (userID, token string, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("database: pair desktop: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	err = tx.QueryRow(ctx,
 		`DELETE FROM pairing_codes
          WHERE code = $1 AND expires_at > now()
          RETURNING user_id`,
 		strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(code)), " ", ""),
 	).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotFound
+		return "", "", ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("consume pairing code: %w", err)
+		return "", "", fmt.Errorf("database: consume pairing code: %w", err)
 	}
-	return userID, nil
+	if token, err = createDesktop(ctx, tx, userID, name); err != nil {
+		return "", "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", "", fmt.Errorf("database: pair desktop: %w", err)
+	}
+	return userID, token, nil
 }
 
 // Desktop identifies a paired desktop and the user it belongs to.
@@ -76,13 +90,22 @@ type Desktop struct {
 // CreateDesktop pairs a desktop and returns its token. A user's first desktop
 // becomes their default.
 func (s *Store) CreateDesktop(ctx context.Context, userID, name string) (string, error) {
+	return createDesktop(ctx, s.pool, userID, name)
+}
+
+// execer is a pool or a transaction.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func createDesktop(ctx context.Context, db execer, userID, name string) (string, error) {
 	id := uuid.New().String()
 	token := generateToken(32)
-	_, err := s.pool.Exec(ctx,
-		`INSERT INTO desktops (id, user_id, name, token, is_default)
-         VALUES ($1, $2, $3, $4,
+	_, err := db.Exec(ctx,
+		`INSERT INTO desktops (id, user_id, name, token, token_hash, is_default)
+         VALUES ($1, $2, $3, $4, $5,
                  NOT EXISTS (SELECT 1 FROM desktops WHERE user_id = $2 AND is_default))`,
-		id, userID, name, token,
+		id, userID, name, token, HashToken(token),
 	)
 	if err != nil {
 		return "", fmt.Errorf("database: insert desktop: %w", err)
@@ -94,8 +117,8 @@ func (s *Store) CreateDesktop(ctx context.Context, userID, name string) (string,
 func (s *Store) AuthenticateDesktop(ctx context.Context, token string) (Desktop, error) {
 	var d Desktop
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, user_id FROM desktops WHERE token = $1`,
-		token,
+		`SELECT id, user_id FROM desktops WHERE token_hash = $1`,
+		HashToken(token),
 	).Scan(&d.ID, &d.UserID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Desktop{}, ErrNotFound

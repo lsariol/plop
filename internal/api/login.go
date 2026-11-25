@@ -36,7 +36,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := h.store.CreateSession(r.Context(), body.Username, 30*24*time.Hour)
+	token, err := h.store.CreateSession(r.Context(), body.Username, sessionTTL)
 	if err != nil {
 		h.log.Error("create session", "user", body.Username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
@@ -45,31 +45,41 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	h.log.Info("login", "user", body.Username, "ip", h.clientIP(r))
 
-	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	h.setSessionCookie(w, r, token)
+	w.WriteHeader(http.StatusOK)
+}
+
+// sessionTTL is how long a login lasts.
+const sessionTTL = 30 * 24 * time.Hour
+
+// setSessionCookie sets the session cookie; an empty token clears it.
+func (h *Handler) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+	maxAge := int(sessionTTL.Seconds())
+	if token == "" {
+		maxAge = -1
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
 		Value:    token,
 		HttpOnly: true,
-		Secure:   secure,
+		Secure:   h.isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		Path:     "/",
-		MaxAge:   int((30 * 24 * time.Hour).Seconds()),
+		MaxAge:   maxAge,
 	})
-	w.WriteHeader(http.StatusOK)
+}
+
+// isHTTPS reports whether the browser reached us over HTTPS. X-Forwarded-Proto
+// is believed only behind the trusted proxy; anyone can send it.
+func (h *Handler) isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || (h.cfg.TrustedProxy && r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
 func (h *Handler) ServeLogin(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie("session"); err == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-
-		var username string
-		err := h.pool.QueryRow(ctx,
-			`SELECT username FROM sessions
-             WHERE token = $1 AND expires_at > now()`,
-			cookie.Value,
-		).Scan(&username)
-		if err == nil {
+		if _, err := h.store.SessionUser(ctx, cookie.Value); err == nil {
 			http.Redirect(w, r, "/app", http.StatusFound)
 			return
 		}
@@ -91,15 +101,8 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.log.Info("logout", "user", usernameFromCtx(r), "ip", h.clientIP(r))
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     "session",
-		Value:    "",
-		HttpOnly: true,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
-		SameSite: http.SameSiteLaxMode,
-		Path:     "/",
-		MaxAge:   -1,
-	})
+	// Open event streams reconnect; the one from this browser is then refused.
+	h.sseHub.CloseUser(usernameFromCtx(r))
+	h.setSessionCookie(w, r, "")
 	w.WriteHeader(http.StatusOK)
 }
