@@ -112,11 +112,11 @@ func TestAckPayload(t *testing.T) {
 		t.Fatalf("save payload: %v", err)
 	}
 
-	if err := s.AckPayload(ctx, "ack-test-001", "jake"); err != nil {
+	if _, err := s.MarkDelivered(ctx, "ack-test-001", "jake"); err != nil {
 		t.Fatalf("ack payload: %v", err)
 	}
 
-	// Payload should be gone after ack
+	// A delivered payload can't be downloaded again
 	_, err := s.GetPayload(ctx, "ack-test-001", "jake")
 	if err != store.ErrNotFound {
 		t.Errorf("want ErrNotFound after ack, got %v", err)
@@ -128,7 +128,7 @@ func TestAckPayloadNotFound(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(pool, t.TempDir(), slog.Default())
 
-	err := s.AckPayload(ctx, "nonexistent-id", "anyone")
+	_, err := s.MarkDelivered(ctx, "nonexistent-id", "anyone")
 	if err != store.ErrNotFound {
 		t.Errorf("want ErrNotFound, got %v", err)
 	}
@@ -176,7 +176,7 @@ func TestCrossUserPayloadDenied(t *testing.T) {
 	}
 
 	// Bob must not be able to ack (delete) Alice's payload.
-	if err := s.AckPayload(ctx, "cross-user-001", "bob"); err != store.ErrNotFound {
+	if _, err := s.MarkDelivered(ctx, "cross-user-001", "bob"); err != store.ErrNotFound {
 		t.Errorf("AckPayload: want ErrNotFound for wrong user, got %v", err)
 	}
 

@@ -188,53 +188,124 @@ func (s *Store) SavePayload(ctx context.Context, p Payload, uploads []UploadedFi
 	return w.Commit(ctx, p)
 }
 
+// GetPayload returns a payload that can still be downloaded: queued and not expired.
 func (s *Store) GetPayload(ctx context.Context, id, userID string) (Payload, error) {
 	var p Payload
 	var filesJSON []byte
 	err := s.pool.QueryRow(ctx,
 		`SELECT id, created_at, expires_at, user_id, text, tags, files, acked
-         FROM payloads WHERE id = $1 AND user_id = $2`,
+         FROM payloads
+         WHERE id = $1 AND user_id = $2 AND status = 'queued' AND expires_at > now()`,
 		id, userID,
 	).Scan(&p.ID, &p.CreatedAt, &p.ExpiresAt, &p.UserID, &p.Text, &p.Tags, &filesJSON, &p.Acked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Payload{}, ErrNotFound
 	}
 	if err != nil {
-		return Payload{}, fmt.Errorf("query payload: %w", err)
+		return Payload{}, fmt.Errorf("database: query payload: %w", err)
 	}
 	if err := json.Unmarshal(filesJSON, &p.Files); err != nil {
-		return Payload{}, fmt.Errorf("unmarshal files: %w", err)
+		return Payload{}, fmt.Errorf("database: payload %s has unreadable files: %w", id, err)
 	}
 	return p, nil
 }
 
-func (s *Store) AckPayload(ctx context.Context, id, userID string) error {
+// PayloadStatus returns where a payload stands: queued, delivered, failed, expired or canceled.
+func (s *Store) PayloadStatus(ctx context.Context, id, userID string) (string, error) {
+	var status string
+	err := s.pool.QueryRow(ctx,
+		`SELECT status FROM payloads WHERE id = $1 AND user_id = $2`, id, userID,
+	).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("database: query payload status: %w", err)
+	}
+	return status, nil
+}
+
+// MarkDelivered records a delivery and removes the payload's files. It's safe to
+// repeat: newly is false when the payload was already delivered. A payload that
+// is missing, someone else's, expired, failed or canceled is ErrNotFound.
+func (s *Store) MarkDelivered(ctx context.Context, id, userID string) (newly bool, err error) {
 	tag, err := s.pool.Exec(ctx,
-		`DELETE FROM payloads WHERE id = $1 AND user_id = $2`,
+		`UPDATE payloads SET status = 'delivered', acked = true, finished_at = now()
+         WHERE id = $1 AND user_id = $2 AND status = 'queued'`,
 		id, userID,
 	)
 	if err != nil {
-		return fmt.Errorf("delete payload row: %w", err)
+		return false, fmt.Errorf("database: mark payload delivered: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+		status, err := s.PayloadStatus(ctx, id, userID)
+		if err != nil {
+			return false, err
+		}
+		if status != "delivered" {
+			return false, ErrNotFound
+		}
+		return false, nil
 	}
-	// Best-effort disk cleanup — don't fail the ack if removal fails.
-	if removeErr := os.RemoveAll(filepath.Join(s.payloadDir, id)); removeErr != nil {
-		s.log.Warn("delete payload dir", "id", id, "err", removeErr)
+	s.removeFiles(ctx, id)
+	return true, nil
+}
+
+// maxAttempts is how many failed deliveries a payload gets before it's given up on.
+const maxAttempts = 5
+
+// RecordFailure notes a failed delivery. After maxAttempts the payload is marked
+// failed and its files removed; until then it stays queued for another try.
+func (s *Store) RecordFailure(ctx context.Context, id, userID, reason string) (status string, err error) {
+	if len(reason) > 500 {
+		reason = reason[:500]
 	}
-	return nil
+	err = s.pool.QueryRow(ctx,
+		`UPDATE payloads SET
+             attempts = attempts + 1,
+             last_error = $3,
+             status = CASE WHEN attempts + 1 >= $4 THEN 'failed' ELSE status END,
+             acked = attempts + 1 >= $4,
+             finished_at = CASE WHEN attempts + 1 >= $4 THEN now() END
+         WHERE id = $1 AND user_id = $2 AND status = 'queued'
+         RETURNING status`,
+		id, userID, reason, maxAttempts,
+	).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("database: record failed delivery: %w", err)
+	}
+	if status == "failed" {
+		s.removeFiles(ctx, id)
+	}
+	return status, nil
+}
+
+// removeFiles deletes a finished payload's directory and records that it's gone.
+// A failure is left for the cleanup loop to retry.
+func (s *Store) removeFiles(ctx context.Context, id string) {
+	if err := os.RemoveAll(filepath.Join(s.payloadDir, id)); err != nil {
+		s.log.Warn("payload files not removed, will retry", "id", id, "err", fmt.Errorf("disk: %w", err))
+		return
+	}
+	if _, err := s.pool.Exec(ctx,
+		`UPDATE payloads SET files_removed_at = now() WHERE id = $1 AND files_removed_at IS NULL`, id,
+	); err != nil {
+		s.log.Warn("payload files removal not recorded, will retry", "id", id, "err", fmt.Errorf("database: %w", err))
+	}
 }
 
 func (s *Store) PendingPayloads(ctx context.Context, userID string) ([]PayloadReadyMsg, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, text, tags, files FROM payloads
-         WHERE acked = false AND expires_at > now() AND user_id = $1
+         WHERE status = 'queued' AND expires_at > now() AND user_id = $1
          ORDER BY created_at ASC`,
 		userID,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("query pending payloads: %w", err)
+		return nil, fmt.Errorf("database: query pending payloads: %w", err)
 	}
 	defer rows.Close()
 
@@ -247,11 +318,11 @@ func (s *Store) PendingPayloads(ctx context.Context, userID string) ([]PayloadRe
 			filesJSON []byte
 		)
 		if err := rows.Scan(&id, &text, &tags, &filesJSON); err != nil {
-			return nil, fmt.Errorf("scan pending payload: %w", err)
+			return nil, fmt.Errorf("database: scan pending payload: %w", err)
 		}
 		var files []File
 		if err := json.Unmarshal(filesJSON, &files); err != nil {
-			return nil, fmt.Errorf("unmarshal files: %w", err)
+			return nil, fmt.Errorf("database: payload %s has unreadable files: %w", id, err)
 		}
 		result = append(result, PayloadReadyMsg{
 			ID:        id,
@@ -261,52 +332,6 @@ func (s *Store) PendingPayloads(ctx context.Context, userID string) ([]PayloadRe
 		})
 	}
 	return result, rows.Err()
-}
-
-// UserPayloadIDs returns all payload IDs belonging to username regardless of ack state.
-// Used before deleting the user so their payload directories can be removed from disk.
-func (s *Store) UserPayloadIDs(ctx context.Context, username string) ([]string, error) {
-	rows, err := s.pool.Query(ctx,
-		`SELECT id FROM payloads WHERE user_id = $1`,
-		username,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("query user payloads: %w", err)
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan payload id: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
-func (s *Store) DeleteExpiredPayloads(ctx context.Context) error {
-	rows, err := s.pool.Query(ctx,
-		`DELETE FROM payloads
-         WHERE expires_at < now() AND acked = false
-         RETURNING id`,
-	)
-	if err != nil {
-		return fmt.Errorf("delete expired payloads: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return fmt.Errorf("scan expired id: %w", err)
-		}
-		if err := os.RemoveAll(filepath.Join(s.payloadDir, id)); err != nil {
-			s.log.Warn("failed to remove expired payload dir", "id", id, "err", err)
-			// log and continue — don't let one bad directory block the rest
-		}
-	}
-	return rows.Err()
 }
 
 // writeFile streams an io.Reader to disk
@@ -319,15 +344,14 @@ func writeFile(dst string, r io.Reader) (int64, error) {
 	return io.Copy(f, r)
 }
 
-// PendingUsage returns how many payloads a user currently has stored on the
-// server (delivered payloads are deleted, so these are undelivered ones) and
-// the total size in bytes of their files. Used to enforce per-user quotas.
+// PendingUsage returns how many undelivered payloads a user has and the total
+// size in bytes of their files. Used to enforce per-user quotas.
 func (s *Store) PendingUsage(ctx context.Context, userID string) (count int, bytes int64, err error) {
 	err = s.pool.QueryRow(ctx,
 		`SELECT count(DISTINCT p.id), COALESCE(sum((f->>'size')::bigint), 0)
          FROM payloads p
          LEFT JOIN LATERAL jsonb_array_elements(p.files) AS f ON true
-         WHERE p.user_id = $1`,
+         WHERE p.user_id = $1 AND p.status = 'queued'`,
 		userID,
 	).Scan(&count, &bytes)
 	if err != nil {

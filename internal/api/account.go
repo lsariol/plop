@@ -3,8 +3,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -85,26 +83,10 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Collect payload directories before the DB delete so we can clean up disk.
-	ids, err := h.store.UserPayloadIDs(r.Context(), username)
-	if err != nil {
-		h.log.Error("delete account: list payloads", "user", username, "err", err)
-		writeError(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-
-	// Delete the user — ON DELETE CASCADE removes sessions, desktops, pairing_codes, payloads.
 	if err := h.store.DeleteUser(r.Context(), username); err != nil {
 		h.log.Error("delete account: delete user", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
-	}
-
-	// Best-effort disk cleanup; log failures but don't fail the response.
-	for _, id := range ids {
-		if err := os.RemoveAll(filepath.Join(h.cfg.PayloadDir, id)); err != nil {
-			h.log.Warn("delete account: remove payload dir", "id", id, "err", err)
-		}
 	}
 
 	h.log.Info("account deleted", "user", username, "ip", h.clientIP(r))

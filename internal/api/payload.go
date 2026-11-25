@@ -93,11 +93,12 @@ func addFileToZip(zw *zip.Writer, name, path string) error {
 	return err
 }
 
-// markDelivered records a successful delivery: it removes the payload and tells
-// the user's browser, which is waiting on the "delivered" event. The WebSocket
-// ack and the REST ack both go through here so they can't drift apart.
+// markDelivered records a successful delivery and tells the user's browser, which
+// is waiting on the "delivered" event. Acking again is fine and sends no second
+// event. The WebSocket ack and the REST ack both go through here.
 func (h *Handler) markDelivered(ctx context.Context, id, userID string) error {
-	if err := h.store.AckPayload(ctx, id, userID); err != nil {
+	newly, err := h.store.MarkDelivered(ctx, id, userID)
+	if err != nil || !newly {
 		return err
 	}
 	h.log.Info("payload delivered", "id", id, "user", userID)
