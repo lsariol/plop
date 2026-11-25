@@ -20,10 +20,10 @@ func RegisterRoutes(
 	mux.Handle("/static/", http.StripPrefix("/static/", fileServer))
 
 	// Rate limiters — keyed by client IP, tied to server lifetime via ctx.
-	loginLimiter    := newIPLimiter(ctx, 5, time.Minute)  // 5 attempts/min/IP
-	registerLimiter := newIPLimiter(ctx, 3, time.Minute)  // 3 registrations/min/IP
-	pairLimiter     := newIPLimiter(ctx, 10, time.Minute) // 10 pair attempts/min/IP
-	uploadLimiter   := newIPLimiter(ctx, 30, time.Minute) // 30 uploads/min/IP
+	loginLimiter := newIPLimiter(ctx, 5, time.Minute)    // 5 attempts/min/IP
+	registerLimiter := newIPLimiter(ctx, 3, time.Minute) // 3 registrations/min/IP
+	pairLimiter := newIPLimiter(ctx, 10, time.Minute)    // 10 pair attempts/min/IP
+	uploadLimiter := newIPLimiter(ctx, 30, time.Minute)  // 30 uploads/min/IP
 
 	// Public routes
 	mux.Handle("GET /{$}", serveFileFS("home.html"))

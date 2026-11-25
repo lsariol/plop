@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -21,6 +22,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "health" {
+		os.Exit(runHealth())
+	}
+
 	if err := godotenv.Load(); err != nil {
 		// Not fatal — production runs on real env vars, not a .env file.
 	}
@@ -86,12 +91,32 @@ func main() {
 	stop()
 
 	slog.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown", "error", err)
 	}
 	slog.Info("shutdown complete")
+}
+
+// runHealth asks the server in this container; the compose healthcheck runs it.
+func runHealth() int {
+	port := os.Getenv("SERVER_PORT")
+	if port == "" {
+		port = "8080"
+	}
+	client := http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("http://localhost:" + port + "/health")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "✗ health: %v\n", err)
+		return 1
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(os.Stderr, "✗ health: the server answered %s\n", resp.Status)
+		return 1
+	}
+	return 0
 }
 
 func setupLogging(format, level string) {

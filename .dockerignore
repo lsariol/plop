@@ -13,3 +13,4 @@ plop.exe
 scripts
 *.md
 initdb.sql.example
+.dev

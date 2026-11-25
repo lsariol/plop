@@ -26,7 +26,6 @@ func (s *Store) CreateSession(ctx context.Context, username string, ttl time.Dur
 	return token, nil
 }
 
-
 func (s *Store) DeleteSession(ctx context.Context, token string) error {
 	_, err := s.pool.Exec(ctx,
 		`DELETE FROM sessions WHERE token = $1`,

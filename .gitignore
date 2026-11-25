@@ -6,15 +6,16 @@ config.toml
 plop
 plop.exe
 
+# local runs
+.dev/
+
 # editor
 .vscode/
 
 # local notes
 notes.txt
 
-# project documentation / AI-assistant notes (kept locally, not deployed)
-CLAUDE.md
+# local documentation, not tracked
 PROJECT_CONTEXT.md
 PROJECT_RULES.md
 change_log.md
-.claude/
