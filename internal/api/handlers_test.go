@@ -17,7 +17,8 @@ func TestClientIP(t *testing.T) {
 		{"untrusted ignores all headers", false, map[string]string{"CF-Connecting-IP": "1.1.1.1", "X-Real-IP": "2.2.2.2", "X-Forwarded-For": "3.3.3.3"}, "9.9.9.9"},
 		{"trusted prefers CF-Connecting-IP", true, map[string]string{"CF-Connecting-IP": "1.1.1.1", "X-Real-IP": "2.2.2.2", "X-Forwarded-For": "3.3.3.3"}, "1.1.1.1"},
 		{"trusted ignores spoofable X-Real-IP", true, map[string]string{"X-Real-IP": "2.2.2.2"}, "9.9.9.9"},
-		{"trusted uses rightmost X-Forwarded-For", true, map[string]string{"X-Forwarded-For": "6.6.6.6, 7.7.7.7"}, "7.7.7.7"},
+		{"trusted ignores X-Forwarded-For", true, map[string]string{"X-Forwarded-For": "6.6.6.6, 7.7.7.7"}, "9.9.9.9"},
+		{"trusted ignores a malformed CF-Connecting-IP", true, map[string]string{"CF-Connecting-IP": "not an ip"}, "9.9.9.9"},
 		{"trusted with no headers falls back to peer", true, nil, "9.9.9.9"},
 	}
 

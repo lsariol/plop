@@ -40,6 +40,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := checkPayloadDir(cfg.PayloadDir); err != nil {
+		log.Error("payload folder unusable", "err", err)
+		os.Exit(1)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -74,12 +79,18 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
-		Handler:           api.SecurityHeaders(cfg.PublicOrigin, api.RequestLogger(log, mux)),
+		Handler:           api.Middleware(cfg.PublicOrigin, log, mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+
+	// Shutdown doesn't wait for WebSockets (hijacked) or event streams; end them.
+	srv.RegisterOnShutdown(func() {
+		hub.CloseAll()
+		sseHub.CloseAll()
+	})
 
 	go func() {
 		log.Info("listening", "port", cfg.ServerPort)
@@ -99,6 +110,20 @@ func main() {
 		log.Warn("shutdown cut short", "err", fmt.Errorf("http: %w", err))
 	}
 	log.Info("shutdown complete")
+}
+
+// checkPayloadDir makes sure payloads can be written, so a bad volume fails at
+// startup rather than on the first upload.
+func checkPayloadDir(dir string) error {
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return fmt.Errorf("disk: %w: check PAYLOAD_DIR and the volume's owner", err)
+	}
+	f, err := os.CreateTemp(dir, ".write-check-*")
+	if err != nil {
+		return fmt.Errorf("disk: %s isn't writable: %w: check the volume's owner (the server runs as 10001)", dir, err)
+	}
+	f.Close()
+	return os.Remove(f.Name())
 }
 
 // runHealth asks the server in this container; the compose healthcheck runs it.

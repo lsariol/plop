@@ -6,12 +6,19 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lsariol/blackboxlog"
 )
+
+// Middleware wraps the routes in what every request passes through, outermost
+// first: security headers, request logging, the cross-origin check.
+func Middleware(publicOrigin string, log *slog.Logger, routes http.Handler) http.Handler {
+	return SecurityHeaders(publicOrigin, RequestLogger(log, RejectCrossOrigin(publicOrigin, routes)))
+}
 
 // RequestLogger logs every request except health checks, with a short request ID.
 func RequestLogger(log *slog.Logger, next http.Handler) http.Handler {
@@ -67,6 +74,37 @@ func (r *statusRecorder) Flush() {
 // Unwrap lets http.ResponseController traverse this wrapper to reach the real writer.
 func (r *statusRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
+}
+
+// RejectCrossOrigin refuses state-changing requests a browser sent from another
+// site, on top of the SameSite cookie: a foreign Origin, or Sec-Fetch-Site other
+// than same-origin. Requests without these headers (the desktop client, curl)
+// aren't browsers acting for a page and pass.
+func RejectCrossOrigin(publicOrigin string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+			return
+		}
+		site := r.Header.Get("Sec-Fetch-Site")
+		origin := r.Header.Get("Origin")
+		if (site != "" && site != "same-origin" && site != "none") || (origin != "" && !isOwnOrigin(origin, publicOrigin, r)) {
+			writeError(w, "cross-site request refused", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isOwnOrigin reports whether origin is this site: PUBLIC_ORIGIN when set,
+// otherwise the host the request was sent to.
+func isOwnOrigin(origin, publicOrigin string, r *http.Request) bool {
+	if publicOrigin != "" {
+		return origin == publicOrigin
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host
 }
 
 // SecurityHeaders sets the security response headers on every response.

@@ -98,6 +98,11 @@ func (h *Hub) closeWhere(match func(*Client) bool) {
 	}
 }
 
+// CloseAll disconnects every desktop, for shutdown.
+func (h *Hub) CloseAll() {
+	h.closeWhere(func(*Client) bool { return true })
+}
+
 // IsDesktopConnected reports whether the desktop has a live connection.
 func (h *Hub) IsDesktopConnected(desktopID string) bool {
 	h.mu.RLock()
