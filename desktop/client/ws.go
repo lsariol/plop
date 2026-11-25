@@ -18,7 +18,7 @@ import (
 // readTimeout is how long the connection may go without hearing from the server
 // (the server pings every 30s). A connection that has gone silent, for example
 // after the laptop slept or the network changed, is dropped and re-established.
-var readTimeout = 90 * time.Second
+const readTimeout = 90 * time.Second
 
 // payloadReceiver downloads and saves one payload.
 type payloadReceiver interface {
@@ -65,9 +65,9 @@ func connect(cfg config.Config, desktopToken string, d *dispatcher, statusCh cha
 
 	// Any traffic from the server, including its pings, proves the connection is
 	// alive. The default ping handler is replaced only to extend the deadline.
-	conn.SetReadDeadline(time.Now().Add(readTimeout))
+	conn.SetReadDeadline(time.Now().Add(d.readTimeout))
 	conn.SetPingHandler(func(appData string) error {
-		conn.SetReadDeadline(time.Now().Add(readTimeout))
+		conn.SetReadDeadline(time.Now().Add(d.readTimeout))
 		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
 	})
 
@@ -88,7 +88,7 @@ func connect(cfg config.Config, desktopToken string, d *dispatcher, statusCh cha
 		if err := conn.ReadJSON(&msg); err != nil {
 			return connected, err
 		}
-		conn.SetReadDeadline(time.Now().Add(readTimeout))
+		conn.SetReadDeadline(time.Now().Add(d.readTimeout))
 
 		switch msg.Type {
 		case "pending":

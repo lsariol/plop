@@ -373,11 +373,9 @@ func TestRESTAckTreatsNotFoundAsDelivered(t *testing.T) {
 // A connection that goes silent (laptop slept, network changed) is noticed and
 // dropped so the client can reconnect, instead of waiting forever.
 func TestSilentConnectionIsDropped(t *testing.T) {
-	readTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { readTimeout = 90 * time.Second })
-
 	f := newFakeServer(t) // never pings
 	d := newDispatcher(f.cfg(), "tok", newFakeReceiver())
+	d.readTimeout = 300 * time.Millisecond
 
 	start := time.Now()
 	done := startConnection(t, f, d)
@@ -395,11 +393,9 @@ func TestSilentConnectionIsDropped(t *testing.T) {
 }
 
 func TestServerPingsKeepConnectionAlive(t *testing.T) {
-	readTimeout = 400 * time.Millisecond
-	t.Cleanup(func() { readTimeout = 90 * time.Second })
-
 	f := newFakeServer(t)
 	d := newDispatcher(f.cfg(), "tok", newFakeReceiver())
+	d.readTimeout = 400 * time.Millisecond
 	done := startConnection(t, f, d)
 
 	for i := 0; i < 5; i++ { // 5 x 200ms = 1s, well past the 400ms timeout
