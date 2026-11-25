@@ -127,12 +127,14 @@ func (d *deadlineRecorder) SetWriteDeadline(t time.Time) error {
 // A payload can take far longer to send than the server-wide WriteTimeout.
 func TestDownloadExtendsWriteDeadline(t *testing.T) {
 	ts := newTestServer(t)
-	id, _ := savePayloadFor(t, ts, "alice", "a.txt", "x")
+	id, token := savePayloadFor(t, ts, "alice", "a.txt", "x")
 	h := &Handler{store: ts.store, cfg: ts.cfg}
+	desktop := ts.desktopOf(t, token)
 
 	req := httptest.NewRequest("GET", "/payload/"+id, nil)
 	req.SetPathValue("id", id)
-	req = req.WithContext(context.WithValue(req.Context(), auth.DesktopUserKey, "alice"))
+	ctx := context.WithValue(req.Context(), auth.DesktopUserKey, desktop.UserID)
+	req = req.WithContext(context.WithValue(ctx, auth.DesktopIDKey, desktop.ID))
 	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 	h.GetPayload(rec, req)
 

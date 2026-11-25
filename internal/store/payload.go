@@ -40,6 +40,7 @@ type Payload struct {
 	Tags      []string
 	Files     []File
 	Acked     bool
+	DesktopID string // the desktop it's for; "" lets any of the user's desktops take it
 }
 
 type PendingMsg struct {
@@ -154,9 +155,9 @@ func (w *PayloadWriter) Commit(ctx context.Context, p Payload) error {
 		return fmt.Errorf("marshal files: %w", err)
 	}
 	_, err = w.s.pool.Exec(ctx,
-		`INSERT INTO payloads (id, expires_at, text, tags, files, user_id)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-		p.ID, p.ExpiresAt, p.Text, p.Tags, filesJSON, p.UserID,
+		`INSERT INTO payloads (id, expires_at, text, tags, files, user_id, desktop_id)
+         VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))`,
+		p.ID, p.ExpiresAt, p.Text, p.Tags, filesJSON, p.UserID, p.DesktopID,
 	)
 	if err != nil {
 		w.Abort()
@@ -188,16 +189,27 @@ func (s *Store) SavePayload(ctx context.Context, p Payload, uploads []UploadedFi
 	return w.Commit(ctx, p)
 }
 
-// GetPayload returns a payload that can still be downloaded: queued and not expired.
-func (s *Store) GetPayload(ctx context.Context, id, userID string) (Payload, error) {
+// forDesktop matches payloads a desktop may take: its own, or untargeted ones of
+// its user. $2 is the user and $3 the desktop.
+const forDesktop = `user_id = $2 AND (desktop_id = $3 OR desktop_id IS NULL)`
+
+// stillPaired guards a desktop's writes against a revocation in flight.
+const stillPaired = `EXISTS (SELECT 1 FROM desktops WHERE id = $3 AND user_id = $2)`
+
+// GetPayload returns a payload the desktop can still download: queued and not expired.
+func (s *Store) GetPayload(ctx context.Context, id string, d Desktop) (Payload, error) {
 	var p Payload
 	var filesJSON []byte
+	var desktopID *string
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, created_at, expires_at, user_id, text, tags, files, acked
+		`SELECT id, created_at, expires_at, user_id, text, tags, files, acked, desktop_id
          FROM payloads
-         WHERE id = $1 AND user_id = $2 AND status = 'queued' AND expires_at > now()`,
-		id, userID,
-	).Scan(&p.ID, &p.CreatedAt, &p.ExpiresAt, &p.UserID, &p.Text, &p.Tags, &filesJSON, &p.Acked)
+         WHERE id = $1 AND `+forDesktop+` AND status = 'queued' AND expires_at > now()`,
+		id, d.UserID, d.ID,
+	).Scan(&p.ID, &p.CreatedAt, &p.ExpiresAt, &p.UserID, &p.Text, &p.Tags, &filesJSON, &p.Acked, &desktopID)
+	if desktopID != nil {
+		p.DesktopID = *desktopID
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Payload{}, ErrNotFound
 	}
@@ -225,14 +237,16 @@ func (s *Store) PayloadStatus(ctx context.Context, id, userID string) (string, e
 	return status, nil
 }
 
-// MarkDelivered records a delivery and removes the payload's files. It's safe to
-// repeat: newly is false when the payload was already delivered. A payload that
-// is missing, someone else's, expired, failed or canceled is ErrNotFound.
-func (s *Store) MarkDelivered(ctx context.Context, id, userID string) (newly bool, err error) {
+// MarkDelivered records a delivery by desktop d, which then owns the payload, and
+// removes its files. It's safe to repeat: newly is false when the payload was
+// already delivered. A payload that is missing, not for d, expired, failed or
+// canceled is ErrNotFound.
+func (s *Store) MarkDelivered(ctx context.Context, id string, d Desktop) (newly bool, err error) {
+	userID := d.UserID
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE payloads SET status = 'delivered', acked = true, finished_at = now()
-         WHERE id = $1 AND user_id = $2 AND status = 'queued'`,
-		id, userID,
+		`UPDATE payloads SET status = 'delivered', acked = true, finished_at = now(), desktop_id = $3
+         WHERE id = $1 AND `+forDesktop+` AND status = 'queued' AND `+stillPaired,
+		id, d.UserID, d.ID,
 	)
 	if err != nil {
 		return false, fmt.Errorf("database: mark payload delivered: %w", err)
@@ -256,20 +270,20 @@ const maxAttempts = 5
 
 // RecordFailure notes a failed delivery. After maxAttempts the payload is marked
 // failed and its files removed; until then it stays queued for another try.
-func (s *Store) RecordFailure(ctx context.Context, id, userID, reason string) (status string, err error) {
+func (s *Store) RecordFailure(ctx context.Context, id string, d Desktop, reason string) (status string, err error) {
 	if len(reason) > 500 {
 		reason = reason[:500]
 	}
 	err = s.pool.QueryRow(ctx,
 		`UPDATE payloads SET
              attempts = attempts + 1,
-             last_error = $3,
-             status = CASE WHEN attempts + 1 >= $4 THEN 'failed' ELSE status END,
-             acked = attempts + 1 >= $4,
-             finished_at = CASE WHEN attempts + 1 >= $4 THEN now() END
-         WHERE id = $1 AND user_id = $2 AND status = 'queued'
+             last_error = $4,
+             status = CASE WHEN attempts + 1 >= $5 THEN 'failed' ELSE status END,
+             acked = attempts + 1 >= $5,
+             finished_at = CASE WHEN attempts + 1 >= $5 THEN now() END
+         WHERE id = $1 AND `+forDesktop+` AND status = 'queued' AND `+stillPaired+`
          RETURNING status`,
-		id, userID, reason, maxAttempts,
+		id, d.UserID, d.ID, reason, maxAttempts,
 	).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
@@ -297,12 +311,15 @@ func (s *Store) removeFiles(ctx context.Context, id string) {
 	}
 }
 
-func (s *Store) PendingPayloads(ctx context.Context, userID string) ([]PayloadReadyMsg, error) {
+// PendingPayloads lists what desktop d should download, oldest first.
+func (s *Store) PendingPayloads(ctx context.Context, d Desktop) ([]PayloadReadyMsg, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, text, tags, files FROM payloads
          WHERE status = 'queued' AND expires_at > now() AND user_id = $1
-         ORDER BY created_at ASC`,
-		userID,
+           AND (desktop_id = $2 OR desktop_id IS NULL)
+         ORDER BY created_at ASC
+         LIMIT 200`,
+		d.UserID, d.ID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("database: query pending payloads: %w", err)

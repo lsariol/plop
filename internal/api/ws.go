@@ -12,6 +12,9 @@ import (
 	"github.com/lsariol/plop/internal/store"
 )
 
+// maxWSMessage bounds what a desktop may send in one message (hello and acks are tiny).
+const maxWSMessage = 64 << 10
+
 // checkWSOrigin allows the desktop client (which sends no Origin header) and,
 // if PUBLIC_ORIGIN is configured, browsers on that exact origin.
 func (h *Handler) checkWSOrigin(r *http.Request) bool {
@@ -28,13 +31,23 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	clientID := uuid.New().String()
-	userID := desktopUserFromCtx(r)
-	h.hub.Register(clientID, userID, conn)
-	h.log.Info("desktop connected", "client_id", clientID, "user", userID)
-	defer func() {
-		h.hub.Unregister(clientID)
-		h.log.Info("desktop disconnected", "client_id", clientID, "user", userID)
-	}()
+	desktop := desktopFromCtx(r)
+	userID := desktop.UserID
+	h.hub.Register(clientID, userID, desktop.ID, conn)
+	defer h.hub.Unregister(clientID)
+
+	// A revoke between authenticating and registering wouldn't have closed this
+	// connection, so check the desktop is still paired now that it's registered.
+	if paired, err := h.store.DesktopBelongsTo(r.Context(), desktop.ID, userID); err != nil || !paired {
+		return
+	}
+	if err := h.store.TouchDesktop(r.Context(), desktop.ID); err != nil {
+		h.log.Warn("desktop last seen not recorded", "desktop_id", desktop.ID, "err", err)
+	}
+	h.log.Info("desktop connected", "client_id", clientID, "user", userID, "desktop_id", desktop.ID)
+	defer h.log.Info("desktop disconnected", "client_id", clientID, "user", userID, "desktop_id", desktop.ID)
+
+	conn.SetReadLimit(maxWSMessage)
 
 	// Pings are sent by writePump's ticker. Reset the read deadline on each pong.
 	conn.SetReadDeadline(time.Now().Add(40 * time.Second))
@@ -54,7 +67,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 
 		switch msg.Type {
 		case "hello":
-			payloads, err := h.store.PendingPayloads(r.Context(), userID)
+			payloads, err := h.store.PendingPayloads(r.Context(), desktop)
 			if err != nil {
 				h.log.Error("pending payloads", "client_id", clientID, "err", err)
 				continue
@@ -75,11 +88,11 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if ack.Success {
-				if err := h.markDelivered(r.Context(), ack.ID, userID); err != nil {
+				if err := h.markDelivered(r.Context(), ack.ID, desktop); err != nil {
 					h.log.Error("ack payload", "id", ack.ID, "err", err)
 				}
 			} else {
-				status, err := h.store.RecordFailure(r.Context(), ack.ID, userID, ack.Error)
+				status, err := h.store.RecordFailure(r.Context(), ack.ID, desktop, ack.Error)
 				switch {
 				case errors.Is(err, store.ErrNotFound):
 				case err != nil:

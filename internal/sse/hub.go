@@ -27,14 +27,24 @@ func (h *Hub) Subscribe(userID string) (events <-chan string, unsubscribe func()
 		for i, c := range list {
 			if c == ch {
 				h.clients[userID] = append(list[:i], list[i+1:]...)
+				close(ch)
 				break
 			}
 		}
 		if len(h.clients[userID]) == 0 {
 			delete(h.clients, userID)
 		}
+	}
+}
+
+// CloseUser ends every stream of a user, for example when the account is deleted.
+func (h *Hub) CloseUser(userID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, ch := range h.clients[userID] {
 		close(ch)
 	}
+	delete(h.clients, userID)
 }
 
 // Publish sends a JSON data string to all active subscribers for userID.

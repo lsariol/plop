@@ -97,6 +97,26 @@ func (ts *testServer) createUser(t *testing.T, username, password string) {
 	}
 }
 
+// pair pairs a desktop for an existing user and returns it.
+func (ts *testServer) pair(t *testing.T, user string) store.Desktop {
+	t.Helper()
+	token, err := ts.store.CreateDesktop(context.Background(), user, "pc")
+	if err != nil {
+		t.Fatalf("pair desktop: %v", err)
+	}
+	return ts.desktopOf(t, token)
+}
+
+// desktopOf returns the desktop a token belongs to.
+func (ts *testServer) desktopOf(t *testing.T, token string) store.Desktop {
+	t.Helper()
+	d, err := ts.store.AuthenticateDesktop(context.Background(), token)
+	if err != nil {
+		t.Fatalf("authenticate desktop: %v", err)
+	}
+	return d
+}
+
 // loggedInClient creates a user and returns a client holding a valid session.
 func (ts *testServer) loggedInClient(t *testing.T, username, password string) *http.Client {
 	t.Helper()

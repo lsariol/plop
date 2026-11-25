@@ -28,7 +28,8 @@ type dispatcher struct {
 	http  *http.Client
 	queue chan store.PayloadReadyMsg
 
-	readTimeout time.Duration // see readTimeout; shortened by tests
+	readTimeout    time.Duration // see readTimeout; shortened by tests
+	resyncInterval time.Duration // see resyncInterval; shortened by tests
 
 	mu       sync.Mutex
 	inflight map[string]struct{} // payload ids queued or being downloaded
@@ -37,13 +38,14 @@ type dispatcher struct {
 
 func newDispatcher(cfg config.Config, token string, recv payloadReceiver) *dispatcher {
 	d := &dispatcher{
-		recv:        recv,
-		cfg:         cfg,
-		token:       token,
-		http:        &http.Client{Timeout: 30 * time.Second},
-		queue:       make(chan store.PayloadReadyMsg, 256),
-		inflight:    make(map[string]struct{}),
-		readTimeout: readTimeout,
+		recv:           recv,
+		cfg:            cfg,
+		token:          token,
+		http:           &http.Client{Timeout: 30 * time.Second},
+		queue:          make(chan store.PayloadReadyMsg, 256),
+		inflight:       make(map[string]struct{}),
+		readTimeout:    readTimeout,
+		resyncInterval: resyncInterval,
 	}
 	go d.work()
 	return d

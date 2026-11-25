@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-
-	"github.com/lsariol/plop/internal/store"
 )
 
 // waitDelivered waits for a "delivered" SSE payload for a user, or returns "".
@@ -33,10 +31,9 @@ func waitDelivered(events <-chan string, d time.Duration) string {
 // downloaded again, and its files are gone.
 func payloadDelivered(t *testing.T, ts *testServer, id, user string) bool {
 	t.Helper()
-	_, err := ts.store.GetPayload(context.Background(), id, user)
 	status, _ := ts.store.PayloadStatus(context.Background(), id, user)
 	_, statErr := os.Stat(filepath.Join(ts.payloadDir, id))
-	return err == store.ErrNotFound && status == "delivered" && os.IsNotExist(statErr)
+	return status == "delivered" && os.IsNotExist(statErr)
 }
 
 func restAck(t *testing.T, ts *testServer, id, token string) int {
@@ -90,8 +87,8 @@ func TestAckCannotTouchAnotherUsersPayload(t *testing.T) {
 	if got := waitDelivered(events, 300*time.Millisecond); got != "" {
 		t.Errorf("alice was notified (%q) of a delivery bob had no right to make", got)
 	}
-	if _, err := ts.store.GetPayload(context.Background(), id, "alice"); err != nil {
-		t.Errorf("alice's payload was affected: %v", err)
+	if st, _ := ts.store.PayloadStatus(context.Background(), id, "alice"); st != "queued" {
+		t.Errorf("alice's payload was affected: status %q", st)
 	}
 }
 
@@ -145,7 +142,7 @@ func TestWSNackKeepsPayload(t *testing.T) {
 	if got := waitDelivered(events, 500*time.Millisecond); got != "" {
 		t.Errorf("browser told %q was delivered after a nack", got)
 	}
-	if _, err := ts.store.GetPayload(context.Background(), id, "alice"); err != nil {
-		t.Errorf("payload should still exist after a nack: %v", err)
+	if st, _ := ts.store.PayloadStatus(context.Background(), id, "alice"); st != "queued" {
+		t.Errorf("payload should still be queued after a nack, is %q", st)
 	}
 }

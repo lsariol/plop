@@ -50,10 +50,11 @@ func usernameFromCtx(r *http.Request) string {
 	return u
 }
 
-// desktopUserFromCtx returns the user ID stored by RequireDesktopToken middleware.
-func desktopUserFromCtx(r *http.Request) string {
+// desktopFromCtx returns the desktop authenticated by RequireDesktopToken middleware.
+func desktopFromCtx(r *http.Request) store.Desktop {
 	u, _ := r.Context().Value(auth.DesktopUserKey).(string)
-	return u
+	id, _ := r.Context().Value(auth.DesktopIDKey).(string)
+	return store.Desktop{ID: id, UserID: u}
 }
 
 // clientIP returns the best-guess client IP. When TRUSTED_PROXY=true it reads

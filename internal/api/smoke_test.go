@@ -171,7 +171,7 @@ func TestUploadStoresPayload(t *testing.T) {
 		t.Error("desktop_connected = true with no desktop connected")
 	}
 
-	pending, err := ts.store.PendingPayloads(context.Background(), "alice")
+	pending, err := ts.store.PendingPayloads(context.Background(), ts.pair(t, "alice"))
 	if err != nil {
 		t.Fatalf("pending payloads: %v", err)
 	}

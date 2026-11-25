@@ -19,9 +19,9 @@ const downloadTimeout = 30 * time.Minute
 
 func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	userID := desktopUserFromCtx(r)
+	desktop := desktopFromCtx(r)
 
-	payload, err := h.store.GetPayload(r.Context(), id, userID)
+	payload, err := h.store.GetPayload(r.Context(), id, desktop)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, "payload not found", http.StatusNotFound)
 		return
@@ -60,9 +60,8 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) AckPayload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	userID := desktopUserFromCtx(r)
 
-	if err := h.markDelivered(r.Context(), id, userID); err != nil {
+	if err := h.markDelivered(r.Context(), id, desktopFromCtx(r)); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, "payload not found", http.StatusNotFound)
 			return
@@ -96,13 +95,13 @@ func addFileToZip(zw *zip.Writer, name, path string) error {
 // markDelivered records a successful delivery and tells the user's browser, which
 // is waiting on the "delivered" event. Acking again is fine and sends no second
 // event. The WebSocket ack and the REST ack both go through here.
-func (h *Handler) markDelivered(ctx context.Context, id, userID string) error {
-	newly, err := h.store.MarkDelivered(ctx, id, userID)
+func (h *Handler) markDelivered(ctx context.Context, id string, d store.Desktop) error {
+	newly, err := h.store.MarkDelivered(ctx, id, d)
 	if err != nil || !newly {
 		return err
 	}
-	h.log.Info("payload delivered", "id", id, "user", userID)
+	h.log.Info("payload delivered", "id", id, "user", d.UserID, "desktop_id", d.ID)
 	data, _ := json.Marshal(map[string]string{"id": id})
-	h.sseHub.Publish(userID, string(data))
+	h.sseHub.Publish(d.UserID, string(data))
 	return nil
 }

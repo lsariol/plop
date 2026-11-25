@@ -20,6 +20,9 @@ import (
 // after the laptop slept or the network changed, is dropped and re-established.
 const readTimeout = 90 * time.Second
 
+// resyncInterval is how often a connected client asks for everything pending.
+const resyncInterval = 5 * time.Minute
+
 // payloadReceiver downloads and saves one payload.
 type payloadReceiver interface {
 	Receive(store.PayloadReadyMsg) error
@@ -79,6 +82,25 @@ func connect(cfg config.Config, desktopToken string, d *dispatcher, statusCh cha
 	defer d.clearConn(w)
 	sendStatus(statusCh, "Connected")
 	log.Printf("connected to %s", cfg.ServerURL)
+
+	// Notifications can be missed, so ask for everything pending now and then;
+	// the dispatcher ignores what it already has.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		t := time.NewTicker(d.resyncInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if err := w.writeJSON(notify.WSMessage{Type: "hello"}); err != nil {
+					return
+				}
+			}
+		}
+	}()
 
 	// This loop must never block on a download: while it isn't reading, the
 	// client can't answer the server's pings and the connection gets dropped.

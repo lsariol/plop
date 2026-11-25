@@ -120,10 +120,11 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	var (
-		text     string
-		textSeen bool
-		tags     []string
-		uploaded int
+		text      string
+		textSeen  bool
+		tags      []string
+		uploaded  int
+		desktopID string
 	)
 	for {
 		part, err := mr.NextPart()
@@ -174,6 +175,14 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
+		case "desktop_id":
+			b, err := io.ReadAll(io.LimitReader(part, 100))
+			if err != nil {
+				h.writeUploadFailure(w, err, quotaBound)
+				return
+			}
+			desktopID = strings.TrimSpace(string(b))
+
 		case "files":
 			if part.FileName() == "" {
 				io.Copy(io.Discard, part)
@@ -205,12 +214,18 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	desktopID, ok := h.targetDesktop(w, r, userID, desktopID)
+	if !ok {
+		return
+	}
+
 	payload := store.Payload{
 		ID:        id,
 		ExpiresAt: time.Now().Add(h.cfg.PayloadTTL),
 		UserID:    userID,
 		Text:      text,
 		Tags:      tags,
+		DesktopID: desktopID,
 	}
 	if err := pw.Commit(r.Context(), payload); err != nil {
 		h.log.Error("save payload", "id", id, "err", err)
@@ -219,25 +234,59 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 	committed = true
 
-	h.log.Info("upload", "user", userID, "files", uploaded, "tags", tags, "ip", h.clientIP(r))
+	h.log.Info("upload", "user", userID, "desktop_id", desktopID, "files", uploaded, "tags", tags, "ip", h.clientIP(r))
 
+	// Counted as the pending list counts it: the message is saved as a file too.
+	fileCount := uploaded
+	if text != "" {
+		fileCount++
+	}
 	readyJSON, _ := json.Marshal(store.PayloadReadyMsg{
 		ID:        payload.ID,
 		Text:      payload.Text,
 		Tags:      payload.Tags,
-		FileCount: uploaded,
+		FileCount: fileCount,
 	})
-	h.hub.SendToUser(userID, notify.WSMessage{
-		Type:    "payload_ready",
-		Payload: readyJSON,
-	})
+	msg := notify.WSMessage{Type: "payload_ready", Payload: readyJSON}
+	connected := false
+	if desktopID != "" {
+		h.hub.SendToDesktop(desktopID, msg)
+		connected = h.hub.IsDesktopConnected(desktopID)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]any{
 		"id":                id,
-		"desktop_connected": h.hub.HasConnectedClients(userID),
+		"desktop_id":        desktopID,
+		"desktop_connected": connected,
 	})
+}
+
+// targetDesktop picks the desktop a send goes to: the one named, which must be
+// the user's, or else their default. "" means they have no desktop yet; the
+// first one they pair will take it. It writes the error response when !ok.
+func (h *Handler) targetDesktop(w http.ResponseWriter, r *http.Request, userID, named string) (id string, ok bool) {
+	if named != "" {
+		mine, err := h.store.DesktopBelongsTo(r.Context(), named, userID)
+		if err != nil {
+			h.log.Error("check upload target", "user", userID, "err", err)
+			writeError(w, "internal error", http.StatusInternalServerError)
+			return "", false
+		}
+		if !mine {
+			writeError(w, "that computer isn't paired with your account", http.StatusBadRequest)
+			return "", false
+		}
+		return named, true
+	}
+	id, err := h.store.DefaultDesktop(r.Context(), userID)
+	if err != nil {
+		h.log.Error("find default desktop", "user", userID, "err", err)
+		writeError(w, "internal error", http.StatusInternalServerError)
+		return "", false
+	}
+	return id, true
 }
 
 // writeUploadFailure maps an error from reading the request body to a status:

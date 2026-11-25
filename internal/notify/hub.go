@@ -9,22 +9,30 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+const (
+	pingInterval = 30 * time.Second
+	writeTimeout = 10 * time.Second
+	sendBuffer   = 32
+)
+
 // WSMessage is the envelope for all WebSocket messages.
 type WSMessage struct {
 	Type    string          `json:"type"`
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
-// Client represents a single connected desktop client.
+// Client is one connected desktop.
 type Client struct {
-	id     string
-	userID string
-	conn   *websocket.Conn
-	send   chan WSMessage
-	log    *slog.Logger
+	id        string
+	userID    string
+	desktopID string
+	conn      *websocket.Conn
+	send      chan WSMessage
+	log       *slog.Logger
 }
 
-// Hub manages all connected clients.
+// Hub tracks connected desktops. A client's send channel is closed only under
+// the write lock and sent to only under the read lock, so a send never races a close.
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[string]*Client
@@ -38,14 +46,15 @@ func NewHub(log *slog.Logger) *Hub {
 	}
 }
 
-// Register adds a new client to the hub.
-func (h *Hub) Register(id, userID string, conn *websocket.Conn) *Client {
+// Register adds a connected desktop and starts its writer.
+func (h *Hub) Register(id, userID, desktopID string, conn *websocket.Conn) *Client {
 	c := &Client{
-		id:     id,
-		userID: userID,
-		conn:   conn,
-		send:   make(chan WSMessage, 32), // buffered so Broadcast doesn't block
-		log:    h.log,
+		id:        id,
+		userID:    userID,
+		desktopID: desktopID,
+		conn:      conn,
+		send:      make(chan WSMessage, sendBuffer),
+		log:       h.log,
 	}
 	h.mu.Lock()
 	h.clients[id] = c
@@ -55,91 +64,113 @@ func (h *Hub) Register(id, userID string, conn *websocket.Conn) *Client {
 	return c
 }
 
-// Unregister removes a client from the hub and closes its send channel.
+// Unregister removes a client; its writer sends a close frame and closes the socket.
 func (h *Hub) Unregister(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.removeLocked(id)
+}
+
+func (h *Hub) removeLocked(id string) {
 	if c, ok := h.clients[id]; ok {
 		close(c.send)
 		delete(h.clients, id)
 	}
 }
 
-// Broadcast sends a message to all connected clients.
-func (h *Hub) Broadcast(msg WSMessage) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for _, c := range h.clients {
-		select {
-		case c.send <- msg:
-		default:
-			// Channel full — client is too slow or stuck. Log and skip.
-			h.log.Warn("send buffer full, message dropped", "client_id", c.id)
+// CloseDesktop disconnects every connection of a desktop, for example on revoke.
+func (h *Hub) CloseDesktop(desktopID string) {
+	h.closeWhere(func(c *Client) bool { return c.desktopID == desktopID })
+}
+
+// CloseUser disconnects every desktop of a user, for example on account deletion.
+func (h *Hub) CloseUser(userID string) {
+	h.closeWhere(func(c *Client) bool { return c.userID == userID })
+}
+
+func (h *Hub) closeWhere(match func(*Client) bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, c := range h.clients {
+		if match(c) {
+			h.removeLocked(id)
 		}
 	}
 }
 
-// HasConnectedClients reports whether userID has at least one connected desktop.
-func (h *Hub) HasConnectedClients(userID string) bool {
+// IsDesktopConnected reports whether the desktop has a live connection.
+func (h *Hub) IsDesktopConnected(desktopID string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, c := range h.clients {
-		if c.userID == userID {
+		if c.desktopID == desktopID {
 			return true
 		}
 	}
 	return false
 }
 
-// SendToUser delivers a message to all connected desktops belonging to userID.
+// SendToDesktop delivers a message to one desktop's connections.
+func (h *Hub) SendToDesktop(desktopID string, msg WSMessage) {
+	h.sendWhere(msg, func(c *Client) bool { return c.desktopID == desktopID })
+}
+
+// SendToUser delivers a message to all of a user's desktops.
 func (h *Hub) SendToUser(userID string, msg WSMessage) {
+	h.sendWhere(msg, func(c *Client) bool { return c.userID == userID })
+}
+
+// Send delivers a message to a single connection.
+func (h *Hub) Send(clientID string, msg WSMessage) {
+	h.sendWhere(msg, func(c *Client) bool { return c.id == clientID })
+}
+
+// sendWhere queues msg for matching clients. A client whose buffer is full is
+// disconnected: it reconnects and asks for everything pending, so nothing is lost.
+func (h *Hub) sendWhere(msg WSMessage, match func(*Client) bool) {
+	var stuck []string
 	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for _, c := range h.clients {
-		if c.userID != userID {
+	for id, c := range h.clients {
+		if !match(c) {
 			continue
 		}
 		select {
 		case c.send <- msg:
 		default:
-			h.log.Warn("send buffer full, message dropped", "client_id", c.id)
+			stuck = append(stuck, id)
 		}
 	}
-}
-
-// Send delivers a message to a single specific client.
-// Used when replying to a hello with that client's pending payload IDs.
-func (h *Hub) Send(clientID string, msg WSMessage) {
-	h.mu.RLock()
-	c, ok := h.clients[clientID]
 	h.mu.RUnlock()
-	if !ok {
+
+	if len(stuck) == 0 {
 		return
 	}
-	select {
-	case c.send <- msg:
-	default:
-		h.log.Warn("send buffer full, message dropped", "client_id", clientID)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range stuck {
+		h.log.Warn("send buffer full, desktop disconnected to resync", "client_id", id)
+		h.removeLocked(id)
 	}
 }
 
 func (c *Client) writePump() {
 	defer c.conn.Close()
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case msg, ok := <-c.send:
 			if !ok {
-				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+				c.conn.WriteControl(websocket.CloseMessage, []byte{}, time.Now().Add(writeTimeout))
 				return
 			}
+			c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 			if err := c.conn.WriteJSON(msg); err != nil {
 				c.log.Info("desktop write failed", "client_id", c.id, "err", err)
 				return
 			}
 		case <-ticker.C:
-			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+			if err := c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeTimeout)); err != nil {
 				return
 			}
 		}
