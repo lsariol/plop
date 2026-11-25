@@ -25,6 +25,10 @@ const UsernameKey ctxKey = "username"
 // user ID associated with the authenticated desktop token.
 const DesktopUserKey ctxKey = "desktop_user"
 
+// DesktopIDKey is the context key under which RequireDesktopToken stores the
+// authenticated desktop's ID.
+const DesktopIDKey ctxKey = "desktop_id"
+
 // RequireSession is middleware that protects a route behind a valid session cookie.
 // On success it stores the authenticated username in the request context under
 // UsernameKey before calling the next handler.
@@ -87,12 +91,12 @@ func isPageRequest(r *http.Request) bool {
 }
 
 // RequireDesktopToken is middleware that protects desktop routes (WS, payload download).
-// It looks up the Bearer token in the desktops table and stores the owning user ID
-// in the request context under DesktopUserKey.
+// It looks up the Bearer token in the desktops table and stores the desktop's ID
+// and owning user ID in the request context.
 func RequireDesktopToken(pool *pgxpool.Pool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if token == "" {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || token == "" || strings.ContainsAny(token, " 	") {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -100,11 +104,11 @@ func RequireDesktopToken(pool *pgxpool.Pool, next http.Handler) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 
-		var userID string
+		var desktopID, userID string
 		err := pool.QueryRow(ctx,
-			`SELECT user_id FROM desktops WHERE token = $1`,
+			`SELECT id, user_id FROM desktops WHERE token = $1`,
 			token,
-		).Scan(&userID)
+		).Scan(&desktopID, &userID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -114,6 +118,7 @@ func RequireDesktopToken(pool *pgxpool.Pool, next http.Handler) http.Handler {
 			return
 		}
 
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), DesktopUserKey, userID)))
+		ctx = context.WithValue(r.Context(), DesktopUserKey, userID)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, DesktopIDKey, desktopID)))
 	})
 }

@@ -89,6 +89,8 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.hub.CloseUser(username)
+	h.sseHub.CloseUser(username)
 	h.log.Info("account deleted", "user", username, "ip", h.clientIP(r))
 
 	// Clear the session cookie.

@@ -20,6 +20,21 @@ func seedUser(t *testing.T, s *store.Store, username string) {
 	}
 }
 
+// pair pairs a desktop for user and returns it.
+func pair(t *testing.T, s *store.Store, user string) store.Desktop {
+	t.Helper()
+	ctx := context.Background()
+	token, err := s.CreateDesktop(ctx, user, "pc")
+	if err != nil {
+		t.Fatalf("pair desktop for %q: %v", user, err)
+	}
+	d, err := s.AuthenticateDesktop(ctx, token)
+	if err != nil {
+		t.Fatalf("authenticate desktop: %v", err)
+	}
+	return d
+}
+
 func TestSaveAndGetPayload(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
@@ -37,7 +52,7 @@ func TestSaveAndGetPayload(t *testing.T) {
 		t.Fatalf("save payload: %v", err)
 	}
 
-	got, err := s.GetPayload(ctx, "test-id-001", "grace")
+	got, err := s.GetPayload(ctx, "test-id-001", pair(t, s, "grace"))
 	if err != nil {
 		t.Fatalf("get payload: %v", err)
 	}
@@ -57,7 +72,7 @@ func TestGetPayloadNotFound(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(pool, t.TempDir(), slog.Default())
 
-	_, err := s.GetPayload(ctx, "does-not-exist", "anyone")
+	_, err := s.GetPayload(ctx, "does-not-exist", store.Desktop{ID: "none", UserID: "anyone"})
 	if err != store.ErrNotFound {
 		t.Errorf("want ErrNotFound, got %v", err)
 	}
@@ -82,7 +97,7 @@ func TestPendingPayloadsFilteredByUser(t *testing.T) {
 		}
 	}
 
-	henryPayloads, err := s.PendingPayloads(ctx, "henry")
+	henryPayloads, err := s.PendingPayloads(ctx, pair(t, s, "henry"))
 	if err != nil {
 		t.Fatalf("pending payloads: %v", err)
 	}
@@ -90,7 +105,7 @@ func TestPendingPayloadsFilteredByUser(t *testing.T) {
 		t.Errorf("want 2 pending for henry, got %d", len(henryPayloads))
 	}
 
-	irisPayloads, _ := s.PendingPayloads(ctx, "iris")
+	irisPayloads, _ := s.PendingPayloads(ctx, pair(t, s, "iris"))
 	if len(irisPayloads) != 1 {
 		t.Errorf("want 1 pending for iris, got %d", len(irisPayloads))
 	}
@@ -112,12 +127,13 @@ func TestAckPayload(t *testing.T) {
 		t.Fatalf("save payload: %v", err)
 	}
 
-	if _, err := s.MarkDelivered(ctx, "ack-test-001", "jake"); err != nil {
+	jake := pair(t, s, "jake")
+	if _, err := s.MarkDelivered(ctx, "ack-test-001", jake); err != nil {
 		t.Fatalf("ack payload: %v", err)
 	}
 
 	// A delivered payload can't be downloaded again
-	_, err := s.GetPayload(ctx, "ack-test-001", "jake")
+	_, err := s.GetPayload(ctx, "ack-test-001", jake)
 	if err != store.ErrNotFound {
 		t.Errorf("want ErrNotFound after ack, got %v", err)
 	}
@@ -128,7 +144,7 @@ func TestAckPayloadNotFound(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(pool, t.TempDir(), slog.Default())
 
-	_, err := s.MarkDelivered(ctx, "nonexistent-id", "anyone")
+	_, err := s.MarkDelivered(ctx, "nonexistent-id", store.Desktop{ID: "none", UserID: "anyone"})
 	if err != store.ErrNotFound {
 		t.Errorf("want ErrNotFound, got %v", err)
 	}
@@ -170,18 +186,20 @@ func TestCrossUserPayloadDenied(t *testing.T) {
 		t.Fatalf("save payload: %v", err)
 	}
 
+	aliceDesktop, bobDesktop := pair(t, s, "alice"), pair(t, s, "bob")
+
 	// Bob must not be able to read Alice's payload.
-	if _, err := s.GetPayload(ctx, "cross-user-001", "bob"); err != store.ErrNotFound {
+	if _, err := s.GetPayload(ctx, "cross-user-001", bobDesktop); err != store.ErrNotFound {
 		t.Errorf("GetPayload: want ErrNotFound for wrong user, got %v", err)
 	}
 
 	// Bob must not be able to ack (delete) Alice's payload.
-	if _, err := s.MarkDelivered(ctx, "cross-user-001", "bob"); err != store.ErrNotFound {
+	if _, err := s.MarkDelivered(ctx, "cross-user-001", bobDesktop); err != store.ErrNotFound {
 		t.Errorf("AckPayload: want ErrNotFound for wrong user, got %v", err)
 	}
 
 	// Alice should still be able to read her own payload.
-	if _, err := s.GetPayload(ctx, "cross-user-001", "alice"); err != nil {
+	if _, err := s.GetPayload(ctx, "cross-user-001", aliceDesktop); err != nil {
 		t.Errorf("GetPayload: alice should still own payload, got %v", err)
 	}
 }

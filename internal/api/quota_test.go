@@ -50,7 +50,7 @@ func TestPendingPayloadQuota(t *testing.T) {
 	}
 
 	// Delivery (ack) frees the slot.
-	if _, err := ts.store.MarkDelivered(context.Background(), firstID, "alice"); err != nil {
+	if _, err := ts.store.MarkDelivered(context.Background(), firstID, ts.pair(t, "alice")); err != nil {
 		t.Fatalf("ack: %v", err)
 	}
 	if got, _ := uploadID(t, alice, ts.uploadRequest(t, "four", "")); got != http.StatusAccepted {

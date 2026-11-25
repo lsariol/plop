@@ -82,21 +82,21 @@ func TestCreateAndGetDesktop(t *testing.T) {
 		t.Fatal("want non-empty token")
 	}
 
-	userID, err := s.GetDesktopUser(ctx, token)
+	d, err := s.AuthenticateDesktop(ctx, token)
 	if err != nil {
-		t.Fatalf("get desktop user: %v", err)
+		t.Fatalf("authenticate desktop: %v", err)
 	}
-	if userID != "carol" {
-		t.Errorf("want userID %q, got %q", "carol", userID)
+	if d.UserID != "carol" || d.ID == "" {
+		t.Errorf("want carol's desktop, got %+v", d)
 	}
 }
 
-func TestGetDesktopUserNotFound(t *testing.T) {
+func TestAuthenticateDesktopNotFound(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
 	s := store.New(pool, t.TempDir(), slog.Default())
 
-	_, err := s.GetDesktopUser(ctx, "nonexistent-token")
+	_, err := s.AuthenticateDesktop(ctx, "nonexistent-token")
 	if err != store.ErrNotFound {
 		t.Errorf("want ErrNotFound, got %v", err)
 	}
@@ -123,8 +123,8 @@ func TestGetAndDeleteUserDesktops(t *testing.T) {
 	}
 
 	// Find the id for token1
-	userID, _ := s.GetDesktopUser(ctx, token1)
-	if userID != "dave" {
+	d1, _ := s.AuthenticateDesktop(ctx, token1)
+	if d1.UserID != "dave" {
 		t.Fatal("token lookup failed")
 	}
 

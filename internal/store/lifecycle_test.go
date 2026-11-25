@@ -20,6 +20,7 @@ type lifecycle struct {
 	s    *store.Store
 	pool *pgxpool.Pool
 	dir  string
+	desk store.Desktop // the first user's desktop
 }
 
 func newLifecycle(t *testing.T, users ...string) lifecycle {
@@ -30,7 +31,7 @@ func newLifecycle(t *testing.T, users ...string) lifecycle {
 	for _, u := range users {
 		seedUser(t, s, u)
 	}
-	return lifecycle{s: s, pool: pool, dir: dir}
+	return lifecycle{s: s, pool: pool, dir: dir, desk: pair(t, s, users[0])}
 }
 
 // save stores a one-file payload and returns its id.
@@ -64,11 +65,11 @@ func TestMarkDeliveredIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	id := l.save(t, "alice", time.Now().Add(time.Hour))
 
-	newly, err := l.s.MarkDelivered(ctx, id, "alice")
+	newly, err := l.s.MarkDelivered(ctx, id, l.desk)
 	if err != nil || !newly {
 		t.Fatalf("first ack: newly=%v err=%v", newly, err)
 	}
-	newly, err = l.s.MarkDelivered(ctx, id, "alice")
+	newly, err = l.s.MarkDelivered(ctx, id, l.desk)
 	if err != nil || newly {
 		t.Errorf("second ack: newly=%v err=%v, want false, nil", newly, err)
 	}
@@ -91,7 +92,7 @@ func TestRecordFailureGivesUpAfterMaxAttempts(t *testing.T) {
 	id := l.save(t, "alice", time.Now().Add(time.Hour))
 
 	for i := 1; i <= 4; i++ {
-		st, err := l.s.RecordFailure(ctx, id, "alice", "disk full")
+		st, err := l.s.RecordFailure(ctx, id, l.desk, "disk full")
 		if err != nil || st != "queued" {
 			t.Fatalf("failure %d: status=%q err=%v, want queued", i, st, err)
 		}
@@ -99,14 +100,14 @@ func TestRecordFailureGivesUpAfterMaxAttempts(t *testing.T) {
 	if !l.filesExist(id) {
 		t.Fatal("files removed while the payload is still being retried")
 	}
-	st, err := l.s.RecordFailure(ctx, id, "alice", "disk full")
+	st, err := l.s.RecordFailure(ctx, id, l.desk, "disk full")
 	if err != nil || st != "failed" {
 		t.Fatalf("fifth failure: status=%q err=%v, want failed", st, err)
 	}
 	if l.filesExist(id) {
 		t.Error("files still on disk after giving up")
 	}
-	if _, err := l.s.MarkDelivered(ctx, id, "alice"); err != store.ErrNotFound {
+	if _, err := l.s.MarkDelivered(ctx, id, l.desk); err != store.ErrNotFound {
 		t.Errorf("ack of a failed payload: err=%v, want ErrNotFound", err)
 	}
 }
@@ -118,10 +119,10 @@ func TestExpiredPayloadIsNotDeliverable(t *testing.T) {
 	ctx := context.Background()
 	id := l.save(t, "alice", time.Now().Add(-time.Minute))
 
-	if _, err := l.s.GetPayload(ctx, id, "alice"); err != store.ErrNotFound {
+	if _, err := l.s.GetPayload(ctx, id, l.desk); err != store.ErrNotFound {
 		t.Errorf("GetPayload: err=%v, want ErrNotFound", err)
 	}
-	pending, _ := l.s.PendingPayloads(ctx, "alice")
+	pending, _ := l.s.PendingPayloads(ctx, l.desk)
 	if len(pending) != 0 {
 		t.Errorf("expired payload listed as pending: %+v", pending)
 	}
@@ -152,7 +153,7 @@ func TestRemoveFinishedFilesRetries(t *testing.T) {
 	l := newLifecycle(t, "alice")
 	ctx := context.Background()
 	id := l.save(t, "alice", time.Now().Add(time.Hour))
-	l.s.MarkDelivered(ctx, id, "alice")
+	l.s.MarkDelivered(ctx, id, l.desk)
 
 	// Simulate a removal that failed: the files are back and not recorded as gone.
 	os.MkdirAll(filepath.Join(l.dir, id, "files"), 0o750)
@@ -171,8 +172,8 @@ func TestDeleteOldReceipts(t *testing.T) {
 	ctx := context.Background()
 	old := l.save(t, "alice", time.Now().Add(time.Hour))
 	fresh := l.save(t, "alice", time.Now().Add(time.Hour))
-	l.s.MarkDelivered(ctx, old, "alice")
-	l.s.MarkDelivered(ctx, fresh, "alice")
+	l.s.MarkDelivered(ctx, old, l.desk)
+	l.s.MarkDelivered(ctx, fresh, l.desk)
 	l.pool.Exec(ctx, `UPDATE payloads SET finished_at = now() - interval '8 days' WHERE id = $1`, old)
 
 	if err := l.s.DeleteOldReceipts(ctx); err != nil {
@@ -225,9 +226,6 @@ func TestDeleteUserWithPendingPayloads(t *testing.T) {
 	ctx := context.Background()
 	mine := l.save(t, "alice", time.Now().Add(time.Hour))
 	theirs := l.save(t, "bob", time.Now().Add(time.Hour))
-	if _, err := l.s.CreateDesktop(ctx, "alice", "pc"); err != nil {
-		t.Fatal(err)
-	}
 
 	if err := l.s.DeleteUser(ctx, "alice"); err != nil {
 		t.Fatalf("delete user: %v", err)

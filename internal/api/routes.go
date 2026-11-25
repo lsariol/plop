@@ -48,6 +48,7 @@ func RegisterRoutes(
 	mux.Handle("GET /events", requireSession(http.HandlerFunc(h.Events)))
 	mux.Handle("GET /desktops", requireSession(http.HandlerFunc(h.GetDesktops)))
 	mux.Handle("DELETE /desktops/{id}", requireSession(http.HandlerFunc(h.DeleteDesktop)))
+	mux.Handle("PUT /desktops/{id}/default", requireSession(http.HandlerFunc(h.SetDefaultDesktop)))
 
 	// Pairing — no auth, pairing code is the credential; rate-limited
 	mux.Handle("POST /pair", withRateLimit(pairLimiter, h.clientIP)(http.HandlerFunc(h.PairDesktop)))

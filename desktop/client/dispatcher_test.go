@@ -408,3 +408,13 @@ func TestServerPingsKeepConnectionAlive(t *testing.T) {
 	default:
 	}
 }
+
+// A connected client asks for pending payloads again now and then, so a missed
+// notification is picked up without waiting for a reconnect.
+func TestClientResyncsPeriodically(t *testing.T) {
+	f := newFakeServer(t)
+	d := newDispatcher(f.cfg(), "tok", newFakeReceiver())
+	d.resyncInterval = 100 * time.Millisecond
+	startConnection(t, f, d)
+	expectMsg(t, f, "hello")
+}
