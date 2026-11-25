@@ -64,7 +64,7 @@ func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...fun
 		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(s, next) },
 	)
 
-	srv := httptest.NewUnstartedServer(mux)
+	srv := httptest.NewUnstartedServer(Middleware(cfg.PublicOrigin, slog.Default(), mux))
 	if srvMutate != nil {
 		srvMutate(srv.Config)
 	}

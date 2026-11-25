@@ -53,7 +53,7 @@ func restAck(t *testing.T, ts *testServer, id, token string) int {
 func TestRESTAckDeliversPayloadAndNotifiesBrowser(t *testing.T) {
 	ts := newTestServer(t)
 	id, token := savePayloadFor(t, ts, "alice", "a.txt", "x")
-	events, unsubscribe := ts.sse.Subscribe("alice")
+	events, unsubscribe, _ := ts.sse.Subscribe("alice")
 	defer unsubscribe()
 
 	if got := restAck(t, ts, id, token); got != http.StatusOK {
@@ -78,7 +78,7 @@ func TestAckCannotTouchAnotherUsersPayload(t *testing.T) {
 	ts := newTestServer(t)
 	id, _ := savePayloadFor(t, ts, "alice", "a.txt", "x")
 	_, bobToken := savePayloadFor(t, ts, "bob", "b.txt", "y")
-	events, unsubscribe := ts.sse.Subscribe("alice")
+	events, unsubscribe, _ := ts.sse.Subscribe("alice")
 	defer unsubscribe()
 
 	if got := restAck(t, ts, id, bobToken); got != http.StatusNotFound {
@@ -114,7 +114,7 @@ func sendAck(t *testing.T, conn *websocket.Conn, id string, success bool) {
 func TestWSAckDeliversPayloadAndNotifiesBrowser(t *testing.T) {
 	ts := newTestServer(t)
 	id, token := savePayloadFor(t, ts, "alice", "a.txt", "x")
-	events, unsubscribe := ts.sse.Subscribe("alice")
+	events, unsubscribe, _ := ts.sse.Subscribe("alice")
 	defer unsubscribe()
 
 	conn := dialWS(t, ts, token)
@@ -133,7 +133,7 @@ func TestWSAckDeliversPayloadAndNotifiesBrowser(t *testing.T) {
 func TestWSNackKeepsPayload(t *testing.T) {
 	ts := newTestServer(t)
 	id, token := savePayloadFor(t, ts, "alice", "a.txt", "x")
-	events, unsubscribe := ts.sse.Subscribe("alice")
+	events, unsubscribe, _ := ts.sse.Subscribe("alice")
 	defer unsubscribe()
 
 	conn := dialWS(t, ts, token)

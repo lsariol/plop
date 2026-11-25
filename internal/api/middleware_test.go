@@ -121,3 +121,35 @@ func TestCheckWSOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectCrossOrigin(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	tests := []struct {
+		name, method, publicOrigin, host string
+		headers                          map[string]string
+		want                             int
+	}{
+		{"get is never checked", "GET", "https://plop.example", "plop.example", map[string]string{"Origin": "https://evil.example"}, 204},
+		{"desktop client without headers", "POST", "https://plop.example", "plop.example", nil, 204},
+		{"own origin", "POST", "https://plop.example", "plop.example", map[string]string{"Origin": "https://plop.example", "Sec-Fetch-Site": "same-origin"}, 204},
+		{"foreign origin", "POST", "https://plop.example", "plop.example", map[string]string{"Origin": "https://evil.example"}, 403},
+		{"sibling site", "DELETE", "https://plop.example", "plop.example", map[string]string{"Sec-Fetch-Site": "same-site"}, 403},
+		{"cross site", "PUT", "https://plop.example", "plop.example", map[string]string{"Sec-Fetch-Site": "cross-site"}, 403},
+		{"typed into the address bar", "POST", "https://plop.example", "plop.example", map[string]string{"Sec-Fetch-Site": "none"}, 204},
+		{"no public origin: same host", "POST", "", "localhost:8080", map[string]string{"Origin": "http://localhost:8080"}, 204},
+		{"no public origin: other host", "POST", "", "localhost:8080", map[string]string{"Origin": "http://evil.example"}, 403},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(tt.method, "http://"+tt.host+"/upload", nil)
+			for k, v := range tt.headers {
+				r.Header.Set(k, v)
+			}
+			w := httptest.NewRecorder()
+			RejectCrossOrigin(tt.publicOrigin, ok).ServeHTTP(w, r)
+			if w.Code != tt.want {
+				t.Errorf("status = %d, want %d", w.Code, tt.want)
+			}
+		})
+	}
+}

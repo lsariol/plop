@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -67,6 +68,7 @@ func withRateLimit(l *ipLimiter, ipFn func(*http.Request) string) func(http.Hand
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !l.allow(ipFn(r)) {
+				w.Header().Set("Retry-After", strconv.Itoa(int(l.window.Seconds())))
 				writeError(w, "too many requests", http.StatusTooManyRequests)
 				return
 			}

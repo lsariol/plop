@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,5 +77,36 @@ func TestChangePasswordEndsOtherSessions(t *testing.T) {
 	}
 	if got := status(phone); got != http.StatusOK {
 		t.Errorf("changing browser after password change: status = %d, want 200", got)
+	}
+}
+
+// Logging out ends the user's open event streams; they reconnect only with a
+// valid session.
+func TestLogoutEndsEventStream(t *testing.T) {
+	ts := newTestServer(t)
+	client := ts.loggedInClient(t, "alice", "correct-horse")
+
+	req, _ := http.NewRequest("GET", ts.URL+"/events", nil)
+	req.Header.Set("Accept", "text/event-stream")
+	stream, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	ended := make(chan struct{})
+	go func() {
+		io.Copy(io.Discard, stream.Body)
+		close(ended)
+	}()
+
+	resp, err := client.Post(ts.URL+"/auth/logout", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("event stream still open after logout")
 	}
 }
