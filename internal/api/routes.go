@@ -56,6 +56,7 @@ func RegisterRoutes(
 	// Desktop client routes — bearer token required
 	mux.Handle("GET /ws/client", requireClient(http.HandlerFunc(h.HandleWS)))
 	mux.Handle("GET /payload/{id}", requireClient(http.HandlerFunc(h.GetPayload)))
+	mux.Handle("GET /payload/{id}/manifest", requireClient(http.HandlerFunc(h.GetManifest)))
 	mux.Handle("POST /payload/{id}/ack", requireClient(http.HandlerFunc(h.AckPayload)))
 }
 

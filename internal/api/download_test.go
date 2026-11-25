@@ -4,6 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -143,5 +146,54 @@ func TestDownloadExtendsWriteDeadline(t *testing.T) {
 	}
 	if d := time.Until(rec.writeDeadline); d < 25*time.Minute || d > downloadTimeout+time.Minute {
 		t.Errorf("write deadline is %v from now, want about %v", d, downloadTimeout)
+	}
+}
+
+// The manifest lists exactly what the download holds, with checksums that match.
+func TestManifestMatchesDownload(t *testing.T) {
+	ts := newTestServer(t)
+	id, token := savePayloadFor(t, ts, "alice", "a.txt", "file body")
+	_, bobToken := savePayloadFor(t, ts, "bob", "b.txt", "y")
+
+	get := func(tok string) (*http.Response, store.Manifest) {
+		req, _ := http.NewRequest("GET", ts.URL+"/payload/"+id+"/manifest", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var m store.Manifest
+		json.NewDecoder(resp.Body).Decode(&m)
+		return resp, m
+	}
+	if resp, _ := get(bobToken); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("another user's desktop: status = %d, want 404", resp.StatusCode)
+	}
+	resp, m := get(token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+
+	_, body, err := download(t, ts, id, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(zr.File) != len(m.Files) {
+		t.Fatalf("zip has %d entries, manifest %d", len(zr.File), len(m.Files))
+	}
+	for i, zf := range zr.File {
+		rc, _ := zf.Open()
+		content, _ := io.ReadAll(rc)
+		rc.Close()
+		sum := sha256.Sum256(content)
+		want := m.Files[i]
+		if zf.Name != want.Name || int64(len(content)) != want.Size || hex.EncodeToString(sum[:]) != want.SHA256 {
+			t.Errorf("entry %q (%d bytes) doesn't match manifest %+v", zf.Name, len(content), want)
+		}
 	}
 }

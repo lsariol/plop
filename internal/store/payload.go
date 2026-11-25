@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,13 @@ type File struct {
 	Name     string `json:"name"`
 	MimeType string `json:"mime_type"`
 	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256,omitempty"` // hex; empty for payloads stored before checksums
+}
+
+// Manifest lists exactly what a payload's download holds, so the desktop can
+// tell a complete delivery from a damaged one.
+type Manifest struct {
+	Files []File `json:"files"`
 }
 
 // Payload is the full payload model, matching the payloads table.
@@ -116,14 +125,15 @@ func (w *PayloadWriter) SetText(text string) error {
 		return nil
 	}
 	name := w.uniqueName("message.txt")
-	data := []byte(text)
-	if err := os.WriteFile(filepath.Join(w.dir, name), data, 0640); err != nil {
-		return fmt.Errorf("write message file: %w", err)
+	n, sum, err := writeFile(filepath.Join(w.dir, name), strings.NewReader(text))
+	if err != nil {
+		return fmt.Errorf("disk: write message file: %w", err)
 	}
 	w.files = append(w.files, File{
 		Name:     name,
 		MimeType: "text/plain; charset=utf-8",
-		Size:     int64(len(data)),
+		Size:     n,
+		SHA256:   sum,
 	})
 	return nil
 }
@@ -131,11 +141,11 @@ func (w *PayloadWriter) SetText(text string) error {
 // AddFile streams r to disk under a sanitized, de-duplicated name.
 func (w *PayloadWriter) AddFile(name, mimeType string, r io.Reader) error {
 	name = w.uniqueName(name)
-	n, err := writeFile(filepath.Join(w.dir, name), r)
+	n, sum, err := writeFile(filepath.Join(w.dir, name), r)
 	if err != nil {
-		return fmt.Errorf("write file %s: %w", name, err)
+		return fmt.Errorf("disk: write file %s: %w", name, err)
 	}
-	w.files = append(w.files, File{Name: name, MimeType: mimeType, Size: n})
+	w.files = append(w.files, File{Name: name, MimeType: mimeType, Size: n, SHA256: sum})
 	return nil
 }
 
@@ -351,14 +361,21 @@ func (s *Store) PendingPayloads(ctx context.Context, d Desktop) ([]PayloadReadyM
 	return result, rows.Err()
 }
 
-// writeFile streams an io.Reader to disk
-func writeFile(dst string, r io.Reader) (int64, error) {
-	f, err := os.Create(dst)
+// writeFile streams r into a new file and returns its size and hex SHA-256.
+func writeFile(dst string, r io.Reader) (int64, string, error) {
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0640)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	defer f.Close()
-	return io.Copy(f, r)
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), r)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return n, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // PendingUsage returns how many undelivered payloads a user has and the total
