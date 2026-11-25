@@ -72,17 +72,74 @@ func TestRegisterDisabledByDefault(t *testing.T) {
 	}
 }
 
-// Documents current behaviour: unauthenticated requests are redirected to
-// /login (a 302, not a 401 — see the Stage 1 plan).
+// Unauthenticated API calls get a 401 JSON body; only page navigations are
+// redirected to /login. (A redirect would hand fetch() the login page as a 200.)
 func TestUploadRequiresSession(t *testing.T) {
 	ts := newTestServer(t)
 	resp, err := ts.client(t).Do(ts.uploadRequest(t, "hi", ""))
 	if err != nil {
 		t.Fatalf("upload request: %v", err)
 	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+	var out struct {
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Error == "" {
+		t.Errorf("want JSON error body, got err=%v error=%q", err, out.Error)
+	}
+}
+
+func TestSessionRedirectOnlyForPageNavigations(t *testing.T) {
+	ts := newTestServer(t)
+	c := ts.client(t)
+
+	get := func(path string, headers map[string]string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest("GET", ts.URL+path, nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+
+	if resp := get("/app", map[string]string{"Sec-Fetch-Mode": "navigate"}); resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/login" {
+		t.Errorf("navigate: status = %d, Location = %q; want 302 to /login", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if resp := get("/app", map[string]string{"Accept": "text/html,application/xhtml+xml"}); resp.StatusCode != http.StatusFound {
+		t.Errorf("html Accept without Sec-Fetch-Mode: status = %d, want 302", resp.StatusCode)
+	}
+	if resp := get("/desktops", map[string]string{"Sec-Fetch-Mode": "cors", "Accept": "*/*"}); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("fetch to /desktops: status = %d, want 401", resp.StatusCode)
+	}
+	if resp := get("/events", map[string]string{"Accept": "text/event-stream"}); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("EventSource to /events: status = %d, want 401", resp.StatusCode)
+	}
+}
+
+// A wrong current password is 403, so it can't be confused with an expired
+// session (401) by the frontend.
+func TestChangePasswordWrongCurrentIs403(t *testing.T) {
+	ts := newTestServer(t)
+	c := ts.loggedInClient(t, "alice", "correct-horse")
+
+	req, _ := http.NewRequest("PUT", ts.URL+"/auth/password",
+		bytes.NewBufferString(`{"current_password":"wrong","new_password":"another-long-pw"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatalf("change password: %v", err)
+	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/login" {
-		t.Errorf("status = %d, Location = %q; want 302 to /login", resp.StatusCode, resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", resp.StatusCode)
 	}
 }
 

@@ -12,15 +12,15 @@ import (
 	"github.com/lsariol/plop/internal/store"
 )
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool {
-		origin := r.Header.Get("Origin")
-		// Go clients (desktop app) don't send Origin; browsers must match the production host.
-		return origin == "" || origin == "https://plop.mobasity.com"
-	},
+// checkWSOrigin allows the desktop client (which sends no Origin header) and,
+// if PUBLIC_ORIGIN is configured, browsers on that exact origin.
+func (h *Handler) checkWSOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	return origin == "" || (h.cfg.PublicOrigin != "" && origin == h.cfg.PublicOrigin)
 }
 
 func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
+	upgrader := websocket.Upgrader{CheckOrigin: h.checkWSOrigin}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Error("ws upgrade", "error", err)
@@ -75,12 +75,8 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if ack.Success {
-				if err := h.store.AckPayload(r.Context(), ack.ID, userID); err != nil {
+				if err := h.markDelivered(r.Context(), ack.ID, userID); err != nil {
 					slog.Error("ack payload", "id", ack.ID, "error", err)
-				} else {
-					slog.Info("payload delivered", "id", ack.ID, "user", userID)
-					sseData, _ := json.Marshal(map[string]string{"id": ack.ID})
-					h.sseHub.Publish(userID, string(sseData))
 				}
 			} else {
 				slog.Warn("payload nacked", "id", ack.ID, "client_id", clientID, "reason", ack.Error)

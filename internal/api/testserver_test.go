@@ -25,9 +25,17 @@ type testServer struct {
 	store      *store.Store
 	hub        *notify.Hub
 	payloadDir string
+	cfg        config.Config
+	sse        *sse.Hub
 }
 
 func newTestServer(t *testing.T, mutate ...func(*config.Config)) *testServer {
+	return newTestServerWith(t, nil, mutate...)
+}
+
+// newTestServerWith is newTestServer plus a hook to adjust the underlying
+// http.Server (for example its timeouts) before it starts.
+func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...func(*config.Config)) *testServer {
 	t.Helper()
 	pool := testutil.NewTestDB(t)
 
@@ -43,7 +51,8 @@ func newTestServer(t *testing.T, mutate ...func(*config.Config)) *testServer {
 
 	s := store.New(pool, cfg.PayloadDir)
 	hub := notify.NewHub()
-	h := New(pool, hub, sse.NewHub(), s, cfg)
+	sseHub := sse.NewHub()
+	h := New(pool, hub, sseHub, s, cfg)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -54,9 +63,13 @@ func newTestServer(t *testing.T, mutate ...func(*config.Config)) *testServer {
 		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(pool, next) },
 	)
 
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewUnstartedServer(mux)
+	if srvMutate != nil {
+		srvMutate(srv.Config)
+	}
+	srv.Start()
 	t.Cleanup(srv.Close)
-	return &testServer{Server: srv, store: s, hub: hub, payloadDir: payloadDir}
+	return &testServer{Server: srv, store: s, hub: hub, payloadDir: payloadDir, cfg: cfg, sse: sseHub}
 }
 
 // client returns an HTTP client with its own cookie jar. It does not follow

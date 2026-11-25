@@ -66,11 +66,12 @@ func main() {
 	api.RegisterRoutes(mux, h, ctx, requireSession, requireClient)
 
 	srv := &http.Server{
-		Addr:         ":" + cfg.ServerPort,
-		Handler:      api.SecurityHeaders(api.RequestLogger(mux)),
-		ReadTimeout:  60 * time.Second,
-		WriteTimeout: 120 * time.Second,
-		IdleTimeout:  120 * time.Second,
+		Addr:              ":" + cfg.ServerPort,
+		Handler:           api.SecurityHeaders(cfg.PublicOrigin, api.RequestLogger(mux)),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {

@@ -24,8 +24,8 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "current_password and new_password are required", http.StatusBadRequest)
 		return
 	}
-	if len(body.NewPassword) < 8 {
-		writeError(w, "new password must be at least 8 characters", http.StatusBadRequest)
+	if msg := passwordProblem(body.NewPassword); msg != "" {
+		writeError(w, "new "+msg, http.StatusBadRequest)
 		return
 	}
 
@@ -38,7 +38,7 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		writeError(w, "current password is incorrect", http.StatusUnauthorized)
+		writeError(w, "current password is incorrect", http.StatusForbidden)
 		return
 	}
 
@@ -82,7 +82,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		writeError(w, "incorrect password", http.StatusUnauthorized)
+		writeError(w, "incorrect password", http.StatusForbidden)
 		return
 	}
 

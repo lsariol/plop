@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 
 	"github.com/lsariol/plop/internal/store"
 )
@@ -24,12 +25,12 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(body.Username) < 2 || len(body.Username) > 40 {
-		writeError(w, "username must be 2–40 characters", http.StatusBadRequest)
+	if !usernamePattern.MatchString(body.Username) {
+		writeError(w, "username must be 2–40 characters: lowercase letters, numbers, dots, dashes or underscores", http.StatusBadRequest)
 		return
 	}
-	if len(body.Password) < 8 {
-		writeError(w, "password must be at least 8 characters", http.StatusBadRequest)
+	if msg := passwordProblem(body.Password); msg != "" {
+		writeError(w, msg, http.StatusBadRequest)
 		return
 	}
 
@@ -46,4 +47,18 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("register", "user", body.Username, "ip", h.clientIP(r))
 	w.WriteHeader(http.StatusCreated)
+}
+
+var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{1,39}$`)
+
+// passwordProblem returns why a new password is unacceptable, or "" if it is fine.
+// bcrypt only uses the first 72 bytes and rejects longer input, so cap it.
+func passwordProblem(pw string) string {
+	switch {
+	case len(pw) < 8:
+		return "password must be at least 8 characters"
+	case len(pw) > 72:
+		return "password must be at most 72 bytes"
+	}
+	return ""
 }

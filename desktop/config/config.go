@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 
 	"github.com/BurntSushi/toml"
@@ -55,6 +56,9 @@ func Load(path string) (Config, error) {
 	if cfg.ServerURL == "" {
 		return Config{}, fmt.Errorf("server_url is required in %s", path)
 	}
+	if err := ValidateServerURL(cfg.ServerURL); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
 	if cfg.MachineName == "" {
 		return Config{}, fmt.Errorf("machine_name is required in %s", path)
 	}
@@ -63,4 +67,25 @@ func Load(path string) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// ValidateServerURL checks that raw is an http(s) URL and that anything other
+// than a loopback address uses https: the desktop token is sent on every
+// request, so plain http would expose it on the network.
+func ValidateServerURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("server_url %q is not a valid URL", raw)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		switch u.Hostname() {
+		case "localhost", "127.0.0.1", "::1":
+			return nil
+		}
+		return fmt.Errorf("server_url must use https (http is only allowed for localhost): the pairing token would be sent unencrypted")
+	}
+	return fmt.Errorf("server_url must start with https://")
 }

@@ -33,7 +33,7 @@ func RequireSession(pool *pgxpool.Pool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("session")
 		if err != nil {
-			http.Redirect(w, r, "/login", http.StatusFound)
+			denySession(w, r)
 			return
 		}
 
@@ -47,7 +47,7 @@ func RequireSession(pool *pgxpool.Pool, next http.Handler) http.Handler {
 			cookie.Value,
 		).Scan(&username)
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.Redirect(w, r, "/login", http.StatusFound)
+			denySession(w, r)
 			return
 		}
 		if err != nil {
@@ -57,6 +57,33 @@ func RequireSession(pool *pgxpool.Pool, next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UsernameKey, username)))
 	})
+}
+
+// denySession rejects a request without a valid session. Page navigations are
+// redirected to /login; everything else (fetch, XHR, EventSource) gets a 401
+// JSON body, because following a redirect would hand the caller the login page
+// with a 200 status.
+func denySession(w http.ResponseWriter, r *http.Request) {
+	if isPageRequest(r) {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	w.Write([]byte(`{"error":"unauthorized"}`))
+}
+
+// isPageRequest reports whether the request is a browser page navigation.
+// Sec-Fetch-Mode is authoritative when present; older clients fall back to
+// an Accept header that asks for HTML.
+func isPageRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if mode := r.Header.Get("Sec-Fetch-Mode"); mode != "" {
+		return mode == "navigate"
+	}
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 // RequireDesktopToken is middleware that protects desktop routes (WS, payload download).

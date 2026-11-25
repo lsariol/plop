@@ -177,3 +177,36 @@ func TestPairingCodeCaseInsensitive(t *testing.T) {
 		t.Errorf("want %q, got %q", "frank", userID)
 	}
 }
+
+// Only the most recent code works: generating a new one revokes the user's
+// earlier unused codes, but never touches another user's.
+func TestCreatePairingCodeRevokesPreviousCodes(t *testing.T) {
+	pool := testutil.NewTestDB(t)
+	ctx := context.Background()
+	s := store.New(pool, t.TempDir())
+	seedUser(t, s, "alice")
+	seedUser(t, s, "bob")
+
+	bobCode, err := s.CreatePairingCode(ctx, "bob")
+	if err != nil {
+		t.Fatalf("bob code: %v", err)
+	}
+	first, err := s.CreatePairingCode(ctx, "alice")
+	if err != nil {
+		t.Fatalf("first code: %v", err)
+	}
+	second, err := s.CreatePairingCode(ctx, "alice")
+	if err != nil {
+		t.Fatalf("second code: %v", err)
+	}
+
+	if _, err := s.ConsumePairingCode(ctx, first); err != store.ErrNotFound {
+		t.Errorf("consuming the revoked first code: err = %v, want ErrNotFound", err)
+	}
+	if user, err := s.ConsumePairingCode(ctx, second); err != nil || user != "alice" {
+		t.Errorf("consuming the newest code: user=%q err=%v, want alice, nil", user, err)
+	}
+	if user, err := s.ConsumePairingCode(ctx, bobCode); err != nil || user != "bob" {
+		t.Errorf("bob's code was affected by alice's: user=%q err=%v", user, err)
+	}
+}
