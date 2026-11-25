@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -27,24 +26,24 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	authenticated, err := h.store.Authenticate(r.Context(), body.Username, body.Password)
 	if err != nil {
-		slog.Error("authenticate", "user", body.Username, "error", err)
+		h.log.Error("authenticate", "user", body.Username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	if !authenticated {
-		slog.Warn("login failed", "user", body.Username, "ip", h.clientIP(r))
+		h.log.Warn("login failed", "user", body.Username, "ip", h.clientIP(r))
 		writeError(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
 
 	token, err := h.store.CreateSession(r.Context(), body.Username, 30*24*time.Hour)
 	if err != nil {
-		slog.Error("create session", "user", body.Username, "error", err)
+		h.log.Error("create session", "user", body.Username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	slog.Info("login", "user", body.Username, "ip", h.clientIP(r))
+	h.log.Info("login", "user", body.Username, "ip", h.clientIP(r))
 
 	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 	http.SetCookie(w, &http.Cookie{
@@ -86,12 +85,12 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.store.DeleteSession(r.Context(), cookie.Value); err != nil {
-		slog.Error("delete session", "error", err)
+		h.log.Error("delete session", "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	slog.Info("logout", "user", usernameFromCtx(r), "ip", h.clientIP(r))
+	h.log.Info("logout", "user", usernameFromCtx(r), "ip", h.clientIP(r))
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",

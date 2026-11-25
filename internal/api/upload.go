@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -58,19 +57,19 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	if h.cfg.MaxPendingPayloads > 0 || h.cfg.MaxPendingBytes > 0 {
 		count, used, err := h.store.PendingUsage(r.Context(), userID)
 		if err != nil {
-			slog.Error("pending usage", "user", userID, "error", err)
+			h.log.Error("pending usage", "user", userID, "err", err)
 			writeError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		if h.cfg.MaxPendingPayloads > 0 && count >= h.cfg.MaxPendingPayloads {
-			slog.Warn("upload rejected: pending payload quota", "user", userID, "pending", count)
+			h.log.Warn("upload rejected: pending payload quota", "user", userID, "pending", count)
 			writeError(w, errQuotaFull, http.StatusTooManyRequests)
 			return
 		}
 		if h.cfg.MaxPendingBytes > 0 {
 			remaining := h.cfg.MaxPendingBytes - used
 			if remaining <= 0 {
-				slog.Warn("upload rejected: pending bytes quota", "user", userID, "pending_bytes", used)
+				h.log.Warn("upload rejected: pending bytes quota", "user", userID, "pending_bytes", used)
 				writeError(w, errQuotaFull, http.StatusTooManyRequests)
 				return
 			}
@@ -93,10 +92,10 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	deadline := time.Now().Add(uploadTimeout)
 	if err := rc.SetReadDeadline(deadline); err != nil {
-		slog.Debug("upload: could not extend read deadline", "error", err)
+		h.log.Debug("upload: could not extend read deadline", "err", err)
 	}
 	if err := rc.SetWriteDeadline(deadline.Add(time.Minute)); err != nil {
-		slog.Debug("upload: could not extend write deadline", "error", err)
+		h.log.Debug("upload: could not extend write deadline", "err", err)
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -109,7 +108,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	id := uuid.New().String()
 	pw, err := h.store.NewPayloadWriter(id)
 	if err != nil {
-		slog.Error("create payload writer", "id", id, "error", err)
+		h.log.Error("create payload writer", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -154,7 +153,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			}
 			text = string(b)
 			if err := pw.SetText(text); err != nil {
-				slog.Error("write message", "id", id, "error", err)
+				h.log.Error("write message", "id", id, "err", err)
 				writeError(w, "internal error", http.StatusInternalServerError)
 				return
 			}
@@ -190,7 +189,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 					h.writeUploadFailure(w, src.err, quotaBound)
 					return
 				}
-				slog.Error("write upload", "id", id, "error", err)
+				h.log.Error("write upload", "id", id, "err", err)
 				writeError(w, "internal error", http.StatusInternalServerError)
 				return
 			}
@@ -214,13 +213,13 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		Tags:      tags,
 	}
 	if err := pw.Commit(r.Context(), payload); err != nil {
-		slog.Error("save payload", "id", id, "error", err)
+		h.log.Error("save payload", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	committed = true
 
-	slog.Info("upload", "user", userID, "files", uploaded, "tags", tags, "ip", h.clientIP(r))
+	h.log.Info("upload", "user", userID, "files", uploaded, "tags", tags, "ip", h.clientIP(r))
 
 	readyJSON, _ := json.Marshal(store.PayloadReadyMsg{
 		ID:        payload.ID,
@@ -256,7 +255,7 @@ func (h *Handler) writeUploadFailure(w http.ResponseWriter, err error, quotaBoun
 	case errors.As(err, &netErr) && netErr.Timeout():
 		writeError(w, "upload timed out", http.StatusRequestTimeout)
 	default:
-		slog.Warn("read upload", "error", err)
+		h.log.Warn("read upload", "err", err)
 		writeError(w, "invalid upload", http.StatusBadRequest)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"testing"
 
@@ -56,7 +57,7 @@ func appliedVersions(t *testing.T, pool *pgxpool.Pool) []int64 {
 
 func TestMigrateFreshDatabase(t *testing.T) {
 	pool, dsn := freshSchema(t)
-	if err := Migrate(context.Background(), dsn); err != nil {
+	if err := Migrate(context.Background(), dsn, slog.Default()); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	if got := fmt.Sprint(appliedVersions(t, pool)); got != "[0 1 2 3 4 5]" {
@@ -92,7 +93,7 @@ func TestMigrateAdoptsOldRunnerRecords(t *testing.T) {
 	}
 
 	for run := 1; run <= 2; run++ {
-		if err := Migrate(ctx, dsn); err != nil {
+		if err := Migrate(ctx, dsn, slog.Default()); err != nil {
 			t.Fatalf("migrate (run %d): %v", run, err)
 		}
 	}

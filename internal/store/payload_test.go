@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ func seedUser(t *testing.T, s *store.Store, username string) {
 func TestSaveAndGetPayload(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 	seedUser(t, s, "grace")
 
 	p := store.Payload{
@@ -54,7 +55,7 @@ func TestSaveAndGetPayload(t *testing.T) {
 func TestGetPayloadNotFound(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	_, err := s.GetPayload(ctx, "does-not-exist", "anyone")
 	if err != store.ErrNotFound {
@@ -65,7 +66,7 @@ func TestGetPayloadNotFound(t *testing.T) {
 func TestPendingPayloadsFilteredByUser(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 	seedUser(t, s, "henry")
 	seedUser(t, s, "iris")
 
@@ -98,7 +99,7 @@ func TestPendingPayloadsFilteredByUser(t *testing.T) {
 func TestAckPayload(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 	seedUser(t, s, "jake")
 
 	p := store.Payload{
@@ -125,7 +126,7 @@ func TestAckPayload(t *testing.T) {
 func TestAckPayloadNotFound(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 
 	err := s.AckPayload(ctx, "nonexistent-id", "anyone")
 	if err != store.ErrNotFound {
@@ -136,7 +137,7 @@ func TestAckPayloadNotFound(t *testing.T) {
 func TestNilTagsCoercedToEmpty(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 	seedUser(t, s, "kate")
 
 	p := store.Payload{
@@ -155,7 +156,7 @@ func TestNilTagsCoercedToEmpty(t *testing.T) {
 func TestCrossUserPayloadDenied(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
-	s := store.New(pool, t.TempDir())
+	s := store.New(pool, t.TempDir(), slog.Default())
 	seedUser(t, s, "alice")
 	seedUser(t, s, "bob")
 
@@ -191,7 +192,7 @@ func TestDuplicateFilenameDeduplication(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
 	dir := t.TempDir()
-	s := store.New(pool, dir)
+	s := store.New(pool, dir, slog.Default())
 	seedUser(t, s, "luna")
 
 	uploads := []store.UploadedFile{
@@ -235,7 +236,7 @@ func TestBackslashPathTraversal(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
 	dir := t.TempDir()
-	s := store.New(pool, dir)
+	s := store.New(pool, dir, slog.Default())
 	seedUser(t, s, "mallory")
 
 	uploads := []store.UploadedFile{

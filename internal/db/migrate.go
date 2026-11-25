@@ -25,7 +25,7 @@ const migrationsTable = "plop.goose_db_version"
 const legacyLockID = 7_311_202_611
 
 // Migrate applies pending migrations as the migrator role, under an advisory lock.
-func Migrate(ctx context.Context, connString string) error {
+func Migrate(ctx context.Context, connString string, log *slog.Logger) error {
 	cfg, err := pgx.ParseConfig(connString)
 	if err != nil {
 		return fmt.Errorf("database: DATABASE_MIGRATOR_URL isn't a valid connection string: %w", err)
@@ -38,7 +38,7 @@ func Migrate(ctx context.Context, connString string) error {
 	if _, err := db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS plop"); err != nil {
 		return fmt.Errorf("database: preparing migrations as DATABASE_MIGRATOR_URL: %w", err)
 	}
-	if err := adoptLegacy(ctx, db); err != nil {
+	if err := adoptLegacy(ctx, db, log); err != nil {
 		return err
 	}
 
@@ -60,7 +60,7 @@ func Migrate(ctx context.Context, connString string) error {
 
 	results, err := provider.Up(ctx)
 	for _, r := range results {
-		slog.Info("migration applied", "migration", r.Source.Path, "took", r.Duration.String())
+		log.Info("migration applied", "migration", r.Source.Path, "took", r.Duration.String())
 	}
 	if err != nil {
 		return fmt.Errorf("database: applying migrations: %w", err)
@@ -71,7 +71,7 @@ func Migrate(ctx context.Context, connString string) error {
 // adoptLegacy copies the old runner's records (plop.schema_migrations) into goose's
 // table the first time goose runs, so migrations already applied aren't run again.
 // The old table stays: an older release still reads it after a rollback.
-func adoptLegacy(ctx context.Context, db *sql.DB) error {
+func adoptLegacy(ctx context.Context, db *sql.DB, log *slog.Logger) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("database: adopting old migration records: %w", err)
@@ -129,6 +129,6 @@ func adoptLegacy(ctx context.Context, db *sql.DB) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("database: adopting old migration records: %w", err)
 	}
-	slog.Info("old migration records adopted", "count", len(versions))
+	log.Info("old migration records adopted", "count", len(versions))
 	return nil
 }

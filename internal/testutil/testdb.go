@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"testing"
 
@@ -33,7 +34,7 @@ func NewTestDB(t *testing.T) *pgxpool.Pool {
 		pool.Close()
 		t.Fatalf("create test roles: %v", err)
 	}
-	if err := db.Migrate(ctx, dsn); err != nil {
+	if err := db.Migrate(ctx, dsn, slog.Default()); err != nil {
 		pool.Close()
 		t.Fatalf("run migrations: %v", err)
 	}

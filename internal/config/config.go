@@ -18,8 +18,6 @@ type Config struct {
 	PayloadTTL         time.Duration
 	DatabaseURL        string
 	MigratorURL        string // runs migrations; DATABASE_MIGRATOR_URL, else DatabaseURL
-	LogFormat          string
-	LogLevel           string
 	AllowRegistration  bool
 	TrustedProxy       bool
 	PublicOrigin       string // e.g. https://plop.example.com; used for the CSP and WebSocket origin check
@@ -50,17 +48,6 @@ func Load() (Config, error) {
 	pendingMB := intEnv("MAX_PENDING_MB", 500, 0, 1<<20, fail)
 	pendingCount := intEnv("MAX_PENDING_PAYLOADS", 50, 0, 1<<20, fail)
 
-	logFormat := getEnv("LOG_FORMAT", "text")
-	if logFormat != "text" && logFormat != "json" {
-		fail(fmt.Errorf("invalid LOG_FORMAT %q: must be text or json", logFormat))
-	}
-	logLevel := getEnv("LOG_LEVEL", "info")
-	switch logLevel {
-	case "debug", "info", "warn", "error":
-	default:
-		fail(fmt.Errorf("invalid LOG_LEVEL %q: must be debug, info, warn or error", logLevel))
-	}
-
 	allowRegistration := boolEnv("ALLOW_REGISTRATION", false, fail)
 	trustedProxy := boolEnv("TRUSTED_PROXY", false, fail)
 
@@ -82,8 +69,6 @@ func Load() (Config, error) {
 		PayloadTTL:         time.Duration(ttlHours) * time.Hour,
 		DatabaseURL:        dbURL,
 		MigratorURL:        migratorURL,
-		LogFormat:          logFormat,
-		LogLevel:           logLevel,
 		AllowRegistration:  allowRegistration,
 		TrustedProxy:       trustedProxy,
 		PublicOrigin:       publicOrigin,

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
@@ -49,10 +50,10 @@ func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...fun
 		m(&cfg)
 	}
 
-	s := store.New(pool, cfg.PayloadDir)
-	hub := notify.NewHub()
+	s := store.New(pool, cfg.PayloadDir, slog.Default())
+	hub := notify.NewHub(slog.Default())
 	sseHub := sse.NewHub()
-	h := New(pool, hub, sseHub, s, cfg)
+	h := New(pool, hub, sseHub, s, cfg, slog.Default())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

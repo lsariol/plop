@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,7 +32,7 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	ok, err := h.store.Authenticate(r.Context(), username, body.CurrentPassword)
 	if err != nil {
-		slog.Error("change password: authenticate", "user", username, "error", err)
+		h.log.Error("change password: authenticate", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -44,18 +43,18 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	newHash, err := bcrypt.GenerateFromPassword([]byte(body.NewPassword), 12)
 	if err != nil {
-		slog.Error("change password: hash", "user", username, "error", err)
+		h.log.Error("change password: hash", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
 	if err := h.store.UpdatePassword(r.Context(), username, string(newHash)); err != nil {
-		slog.Error("change password: update", "user", username, "error", err)
+		h.log.Error("change password: update", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	slog.Info("password changed", "user", username, "ip", h.clientIP(r))
+	h.log.Info("password changed", "user", username, "ip", h.clientIP(r))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -77,7 +76,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 
 	ok, err := h.store.Authenticate(r.Context(), username, body.Password)
 	if err != nil {
-		slog.Error("delete account: authenticate", "user", username, "error", err)
+		h.log.Error("delete account: authenticate", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -89,14 +88,14 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	// Collect payload directories before the DB delete so we can clean up disk.
 	ids, err := h.store.UserPayloadIDs(r.Context(), username)
 	if err != nil {
-		slog.Error("delete account: list payloads", "user", username, "error", err)
+		h.log.Error("delete account: list payloads", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
 	// Delete the user — ON DELETE CASCADE removes sessions, desktops, pairing_codes, payloads.
 	if err := h.store.DeleteUser(r.Context(), username); err != nil {
-		slog.Error("delete account: delete user", "user", username, "error", err)
+		h.log.Error("delete account: delete user", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -104,11 +103,11 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	// Best-effort disk cleanup; log failures but don't fail the response.
 	for _, id := range ids {
 		if err := os.RemoveAll(filepath.Join(h.cfg.PayloadDir, id)); err != nil {
-			slog.Warn("delete account: remove payload dir", "id", id, "error", err)
+			h.log.Warn("delete account: remove payload dir", "id", id, "err", err)
 		}
 	}
 
-	slog.Info("account deleted", "user", username, "ip", h.clientIP(r))
+	h.log.Info("account deleted", "user", username, "ip", h.clientIP(r))
 
 	// Clear the session cookie.
 	http.SetCookie(w, &http.Cookie{

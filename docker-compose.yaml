@@ -27,7 +27,6 @@ services:
       # multipart overhead). Raising it needs a chunked-upload path, not just this value.
       MAX_UPLOAD_MB: 95
       MAX_PENDING_MB: 1000
-      LOG_FORMAT: json
       LOG_LEVEL: info
       ALLOW_REGISTRATION: false
       TRUSTED_PROXY: true

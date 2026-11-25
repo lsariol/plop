@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -21,16 +22,18 @@ type Handler struct {
 	sseHub     *sse.Hub
 	store      *store.Store
 	cfg        config.Config
+	log        *slog.Logger
 	webVersion string // hash of embedded web assets; injected into sw.js CACHE_NAME
 }
 
-func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Store, cfg config.Config) *Handler {
+func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Store, cfg config.Config, log *slog.Logger) *Handler {
 	return &Handler{
 		pool:       pool,
 		hub:        hub,
 		sseHub:     sseHub,
 		store:      store,
 		cfg:        cfg,
+		log:        log,
 		webVersion: computeWebVersion(),
 	}
 }

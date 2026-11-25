@@ -11,7 +11,7 @@ func setEnv(t *testing.T, overrides map[string]string) {
 	t.Helper()
 	for _, k := range []string{
 		"DATABASE_URL", "SERVER_PORT", "PAYLOAD_DIR", "PAYLOAD_TTL_HOURS", "MAX_UPLOAD_MB",
-		"MAX_PENDING_MB", "MAX_PENDING_PAYLOADS", "LOG_FORMAT", "LOG_LEVEL",
+		"MAX_PENDING_MB", "MAX_PENDING_PAYLOADS", "DATABASE_MIGRATOR_URL",
 		"ALLOW_REGISTRATION", "TRUSTED_PROXY", "PUBLIC_ORIGIN",
 	} {
 		t.Setenv(k, "")
@@ -29,7 +29,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.ServerPort != "8080" || cfg.PayloadTTL != time.Hour || cfg.MaxUploadBytes != 50<<20 ||
 		cfg.MaxPendingBytes != 500<<20 || cfg.MaxPendingPayloads != 50 ||
-		cfg.LogFormat != "text" || cfg.LogLevel != "info" ||
+		cfg.MigratorURL != "postgres://x" ||
 		cfg.AllowRegistration || cfg.TrustedProxy || cfg.PublicOrigin != "" {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
@@ -39,7 +39,7 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadProductionValues(t *testing.T) {
 	setEnv(t, map[string]string{
 		"DATABASE_URL": "postgres://x", "SERVER_PORT": "3110", "PAYLOAD_DIR": "/var/plop/payloads",
-		"PAYLOAD_TTL_HOURS": "24", "MAX_UPLOAD_MB": "95", "MAX_PENDING_MB": "1000", "LOG_FORMAT": "json", "LOG_LEVEL": "info",
+		"PAYLOAD_TTL_HOURS": "24", "MAX_UPLOAD_MB": "95", "MAX_PENDING_MB": "1000",
 		"ALLOW_REGISTRATION": "false", "TRUSTED_PROXY": "true", "PUBLIC_ORIGIN": "https://plop.mobasity.com",
 	})
 	cfg, err := Load()
@@ -83,8 +83,6 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"pending mb negative", map[string]string{"MAX_PENDING_MB": "-1"}, "MAX_PENDING_MB"},
 		{"registration typo", map[string]string{"ALLOW_REGISTRATION": "yes"}, "ALLOW_REGISTRATION"},
 		{"trusted proxy typo", map[string]string{"TRUSTED_PROXY": "enabled"}, "TRUSTED_PROXY"},
-		{"log format", map[string]string{"LOG_FORMAT": "xml"}, "LOG_FORMAT"},
-		{"log level", map[string]string{"LOG_LEVEL": "verbose"}, "LOG_LEVEL"},
 		{"public origin without scheme", map[string]string{"PUBLIC_ORIGIN": "plop.example.com"}, "PUBLIC_ORIGIN"},
 	}
 	for _, tt := range tests {
@@ -103,9 +101,9 @@ func TestLoadRejectsBadValues(t *testing.T) {
 }
 
 func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x", "SERVER_PORT": "abc", "LOG_LEVEL": "loud"})
+	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x", "SERVER_PORT": "abc", "PAYLOAD_TTL_HOURS": "0"})
 	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), "SERVER_PORT") || !strings.Contains(err.Error(), "LOG_LEVEL") {
-		t.Errorf("error = %v, want both SERVER_PORT and LOG_LEVEL reported", err)
+	if err == nil || !strings.Contains(err.Error(), "SERVER_PORT") || !strings.Contains(err.Error(), "PAYLOAD_TTL_HOURS") {
+		t.Errorf("error = %v, want both SERVER_PORT and PAYLOAD_TTL_HOURS reported", err)
 	}
 }

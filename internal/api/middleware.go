@@ -2,7 +2,6 @@ package api
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,32 +10,28 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lsariol/blackboxlog"
 )
 
-type reqIDKey struct{}
-
-// RequestLogger wraps the whole mux: logs every request with method, path,
-// status, latency, and a short request ID. Health checks are skipped to
-// avoid noise in the logs.
-func RequestLogger(next http.Handler) http.Handler {
+// RequestLogger logs every request except health checks, with a short request ID.
+func RequestLogger(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		reqID := uuid.New().String()[:8]
 		w.Header().Set("X-Request-ID", reqID)
 
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		ctx := context.WithValue(r.Context(), reqIDKey{}, reqID)
+		ctx := blackboxlog.WithRequestID(r.Context(), reqID)
 		next.ServeHTTP(rec, r.WithContext(ctx))
 
 		if r.URL.Path == "/health" {
 			return
 		}
-		slog.Info("request",
+		log.InfoContext(ctx, "request",
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,
-			"ms", time.Since(start).Milliseconds(),
-			"req_id", reqID,
+			"duration_ms", time.Since(start).Milliseconds(),
 		)
 	})
 }

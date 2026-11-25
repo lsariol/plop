@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,7 +27,7 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		slog.Error("get payload", "id", id, "error", err)
+		h.log.Error("get payload", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -36,7 +35,7 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 	// A large payload can take far longer to send than the server-wide
 	// WriteTimeout allows, so extend the deadline for this response only.
 	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(downloadTimeout)); err != nil {
-		slog.Debug("download: could not extend write deadline", "error", err)
+		h.log.Debug("download: could not extend write deadline", "err", err)
 	}
 
 	w.Header().Set("Content-Type", "application/zip")
@@ -47,7 +46,7 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 	for _, f := range payload.Files {
 		path := filepath.Join(h.cfg.PayloadDir, id, "files", f.Name)
 		if err := addFileToZip(zw, f.Name, path); err != nil {
-			slog.Error("zip file", "file", f.Name, "payload", id, "error", err)
+			h.log.Error("zip file", "file", f.Name, "payload", id, "err", err)
 			// Abort the connection so the client sees a failed download. Returning
 			// normally would end the response as a valid ZIP missing this file, which
 			// the desktop would extract and acknowledge as delivered.
@@ -55,7 +54,7 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := zw.Close(); err != nil {
-		slog.Warn("finish zip", "payload", id, "error", err)
+		h.log.Warn("finish zip", "payload", id, "err", err)
 	}
 }
 
@@ -68,7 +67,7 @@ func (h *Handler) AckPayload(w http.ResponseWriter, r *http.Request) {
 			writeError(w, "payload not found", http.StatusNotFound)
 			return
 		}
-		slog.Error("ack payload", "id", id, "error", err)
+		h.log.Error("ack payload", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -101,7 +100,7 @@ func (h *Handler) markDelivered(ctx context.Context, id, userID string) error {
 	if err := h.store.AckPayload(ctx, id, userID); err != nil {
 		return err
 	}
-	slog.Info("payload delivered", "id", id, "user", userID)
+	h.log.Info("payload delivered", "id", id, "user", userID)
 	data, _ := json.Marshal(map[string]string{"id": id})
 	h.sseHub.Publish(userID, string(data))
 	return nil
