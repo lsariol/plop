@@ -1,3 +1,4 @@
+-- +goose Up
 CREATE TABLE plop.payloads (
     id          TEXT        PRIMARY KEY,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),

@@ -1,0 +1,115 @@
+package db
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// freshSchema drops the plop schema in the test database and creates the login roles.
+func freshSchema(t *testing.T) (*pgxpool.Pool, string) {
+	t.Helper()
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set — skipping database tests")
+	}
+	ctx := context.Background()
+	pool, err := New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect test db: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS plop CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DO $$ BEGIN
+		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'plop_app') THEN CREATE ROLE plop_app; END IF;
+		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'plop_reader') THEN CREATE ROLE plop_reader; END IF;
+	END $$`); err != nil {
+		t.Fatal(err)
+	}
+	return pool, dsn
+}
+
+func appliedVersions(t *testing.T, pool *pgxpool.Pool) []int64 {
+	t.Helper()
+	rows, err := pool.Query(context.Background(),
+		`SELECT version_id FROM plop.goose_db_version WHERE is_applied ORDER BY version_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func TestMigrateFreshDatabase(t *testing.T) {
+	pool, dsn := freshSchema(t)
+	if err := Migrate(context.Background(), dsn); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if got := fmt.Sprint(appliedVersions(t, pool)); got != "[0 1 2 3 4 5]" {
+		t.Errorf("applied versions = %s", got)
+	}
+}
+
+// A database migrated by the old runner (prod before goose) keeps its data: the
+// four applied migrations are adopted, not run again, and only new ones run.
+func TestMigrateAdoptsOldRunnerRecords(t *testing.T) {
+	pool, dsn := freshSchema(t)
+	ctx := context.Background()
+
+	if _, err := pool.Exec(ctx, `CREATE SCHEMA plop;
+		CREATE TABLE plop.schema_migrations (filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
+		t.Fatal(err)
+	}
+	old := []string{"001_create_users.sql", "002_create_sessions.sql", "003_create_payloads.sql", "004_add_desktop_pairing.sql"}
+	for i, name := range old {
+		sql, err := fs.ReadFile(migrationsFS, fmt.Sprintf("migrations/0000%d%s", i+1, name[3:]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("old migration %s: %v", name, err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO plop.schema_migrations (filename) VALUES ($1)`, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO plop.users (username, password_hash) VALUES ('kept', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+
+	for run := 1; run <= 2; run++ {
+		if err := Migrate(ctx, dsn); err != nil {
+			t.Fatalf("migrate (run %d): %v", run, err)
+		}
+	}
+
+	if got := fmt.Sprint(appliedVersions(t, pool)); got != "[0 1 2 3 4 5]" {
+		t.Errorf("applied versions = %s", got)
+	}
+	var users int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM plop.users`).Scan(&users); err != nil || users != 1 {
+		t.Errorf("users = %d, %v; existing data must survive", users, err)
+	}
+	var canWrite bool
+	if err := pool.QueryRow(ctx, `SELECT has_table_privilege('plop_app', 'plop.payloads', 'INSERT')`).Scan(&canWrite); err != nil || !canWrite {
+		t.Errorf("plop_app can't write payloads (%v): the grants migration didn't run", err)
+	}
+	var legacyKept bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('plop.schema_migrations') IS NOT NULL`).Scan(&legacyKept); err != nil || !legacyKept {
+		t.Error("plop.schema_migrations was removed; an older release still reads it after a rollback")
+	}
+}

@@ -25,7 +25,15 @@ func NewTestDB(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("connect test db: %v", err)
 	}
 
-	if err := db.RunMigrations(ctx, pool); err != nil {
+	// The grants migration needs the login roles, which setup.sql creates on a real server.
+	if _, err := pool.Exec(ctx, `DO $$ BEGIN
+		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'plop_app') THEN CREATE ROLE plop_app; END IF;
+		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'plop_reader') THEN CREATE ROLE plop_reader; END IF;
+	END $$`); err != nil {
+		pool.Close()
+		t.Fatalf("create test roles: %v", err)
+	}
+	if err := db.Migrate(ctx, dsn); err != nil {
 		pool.Close()
 		t.Fatalf("run migrations: %v", err)
 	}
