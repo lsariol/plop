@@ -21,12 +21,12 @@ import (
 func (s *Store) CreatePairingCode(ctx context.Context, userID string) (string, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return "", fmt.Errorf("begin pairing code tx: %w", err)
+		return "", fmt.Errorf("database: begin pairing code: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
 	if _, err := tx.Exec(ctx, `DELETE FROM pairing_codes WHERE user_id = $1`, userID); err != nil {
-		return "", fmt.Errorf("revoke old pairing codes: %w", err)
+		return "", fmt.Errorf("database: revoke old pairing codes: %w", err)
 	}
 
 	expiresAt := time.Now().Add(15 * time.Minute)
@@ -39,16 +39,16 @@ func (s *Store) CreatePairingCode(ctx context.Context, userID string) (string, e
 			code, userID, expiresAt,
 		)
 		if err != nil {
-			return "", fmt.Errorf("insert pairing code: %w", err)
+			return "", fmt.Errorf("database: insert pairing code: %w", err)
 		}
 		if tag.RowsAffected() == 1 {
 			if err := tx.Commit(ctx); err != nil {
-				return "", fmt.Errorf("commit pairing code: %w", err)
+				return "", fmt.Errorf("database: commit pairing code: %w", err)
 			}
 			return code, nil
 		}
 	}
-	return "", errors.New("could not generate a unique pairing code")
+	return "", errors.New("database: no unique pairing code after 5 tries; try again")
 }
 
 // PairDesktop uses a pairing code to pair a desktop and returns the desktop's
@@ -268,7 +268,7 @@ func (s *Store) DeleteDesktop(ctx context.Context, desktopID, userID string) err
 func (s *Store) DeleteExpiredPairingCodes(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM pairing_codes WHERE expires_at < now()`)
 	if err != nil {
-		return fmt.Errorf("delete expired pairing codes: %w", err)
+		return fmt.Errorf("database: delete expired pairing codes: %w", err)
 	}
 	return nil
 }

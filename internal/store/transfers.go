@@ -43,7 +43,7 @@ func scanTransfer(row pgx.Row) (Transfer, error) {
 	}
 	var files []File
 	if err := json.Unmarshal(filesJSON, &files); err != nil {
-		return Transfer{}, fmt.Errorf("files of %s: %w", t.ID, err)
+		return Transfer{}, fmt.Errorf("json: files of %s: %w", t.ID, err)
 	}
 	t.Files = make([]TransferFile, len(files))
 	for i, f := range files {

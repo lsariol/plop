@@ -28,7 +28,7 @@ const bcryptCost = 12
 func (s *Store) CreateUser(ctx context.Context, username, password string) error {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	if err != nil {
-		return fmt.Errorf("hash password: %w", err)
+		return fmt.Errorf("bcrypt: hash password: %w", err)
 	}
 
 	// Usernames are case-sensitive keys, so refuse ones that differ from an
@@ -38,7 +38,7 @@ func (s *Store) CreateUser(ctx context.Context, username, password string) error
 		`SELECT EXISTS(SELECT 1 FROM users WHERE lower(username) = lower($1))`,
 		username,
 	).Scan(&taken); err != nil {
-		return fmt.Errorf("check username: %w", err)
+		return fmt.Errorf("database: check username: %w", err)
 	}
 	if taken {
 		return ErrUserExists
@@ -53,7 +53,7 @@ func (s *Store) CreateUser(ctx context.Context, username, password string) error
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return ErrUserExists
 		}
-		return fmt.Errorf("insert user: %w", err)
+		return fmt.Errorf("database: insert user: %w", err)
 	}
 	return nil
 }
@@ -64,7 +64,7 @@ func (s *Store) UpdatePassword(ctx context.Context, username, newHash string) er
 		newHash, username,
 	)
 	if err != nil {
-		return fmt.Errorf("update password: %w", err)
+		return fmt.Errorf("database: update password: %w", err)
 	}
 	return nil
 }
@@ -123,7 +123,7 @@ func (s *Store) Authenticate(ctx context.Context, username, password string) (bo
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("query user: %w", err)
+		return false, fmt.Errorf("database: query user: %w", err)
 	}
 	err = bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
 	return err == nil, nil

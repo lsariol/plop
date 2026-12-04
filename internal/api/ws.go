@@ -26,7 +26,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	upgrader := websocket.Upgrader{CheckOrigin: h.checkWSOrigin}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		h.log.Error("ws upgrade", "err", err)
+		h.log.Warn("ws upgrade refused", "err", err)
 		return
 	}
 

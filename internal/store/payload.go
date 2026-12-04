@@ -100,7 +100,7 @@ type PayloadWriter struct {
 func (s *Store) NewPayloadWriter(id string) (*PayloadWriter, error) {
 	dir := filepath.Join(s.payloadDir, id, "files")
 	if err := os.MkdirAll(dir, 0750); err != nil {
-		return nil, fmt.Errorf("create payload dir: %w", err)
+		return nil, fmt.Errorf("disk: create payload dir: %w", err)
 	}
 	return &PayloadWriter{s: s, id: id, dir: dir, used: make(map[string]struct{})}, nil
 }
@@ -168,7 +168,7 @@ func (w *PayloadWriter) Commit(ctx context.Context, p Payload) error {
 	filesJSON, err := json.Marshal(p.Files)
 	if err != nil {
 		w.Abort()
-		return fmt.Errorf("marshal files: %w", err)
+		return fmt.Errorf("json: encode file list: %w", err)
 	}
 	_, err = w.s.pool.Exec(ctx,
 		`INSERT INTO payloads (id, expires_at, text, tags, files, user_id, desktop_id, idempotency_key)
@@ -400,7 +400,7 @@ func (s *Store) PendingUsage(ctx context.Context, userID string) (count int, byt
 		userID,
 	).Scan(&count, &bytes)
 	if err != nil {
-		return 0, 0, fmt.Errorf("query pending usage: %w", err)
+		return 0, 0, fmt.Errorf("database: query pending usage: %w", err)
 	}
 	return count, bytes, nil
 }

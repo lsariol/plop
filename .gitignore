@@ -11,11 +11,3 @@ plop.exe
 
 # editor
 .vscode/
-
-# local notes
-notes.txt
-
-# local documentation, not tracked
-PROJECT_CONTEXT.md
-PROJECT_RULES.md
-change_log.md
