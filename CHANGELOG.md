@@ -2,7 +2,7 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
-## v0.2.0 (2026-11-25)
+## v0.2.0 (2026-12-04)
 
 Sends now go to one chosen computer, are checked file by file before they're saved, and can be followed until they arrive. Large uploads stream to disk, and the server is hardened throughout.
 
@@ -42,6 +42,9 @@ Sends now go to one chosen computer, are checked file by file before they're sav
 
 - Delivered sends keep a 7-day record without their contents; the message text is removed once a send finishes.
 - Session and desktop tokens are looked up by their SHA-256.
+- A `.env` file that can't be read stops the server at startup instead of being ignored.
+- Every log line written while handling a request carries its request ID, and logged errors say where they came from.
+- The local check script and pre-push hook are gone; the Dockerfile's `test` stage runs gofmt, vet and the tests.
 - Requests that change something are refused when a browser sends them from another site, and password checks and pairing codes are rate-limited.
 - The service worker shows an offline page and no longer touches other sites' caches.
 - Go 1.27.4; updated dependencies, including fixes for advisories in `golang.org/x/text` and `gorilla/websocket`.
