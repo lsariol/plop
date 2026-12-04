@@ -47,8 +47,7 @@ type fixture struct {
 	last   string
 }
 
-// newFixture returns a Receiver pointed at srv, with its own default folder,
-// an isolated temp dir (so leaked temp files are detectable) and a stub toast.
+// newFixture returns a Receiver for srv with its own folder, temp dir and a stub toast.
 func newFixture(t *testing.T, srv *httptest.Server) *fixture {
 	t.Helper()
 	f := &fixture{folder: filepath.Join(t.TempDir(), "downloads"), tmp: t.TempDir()}
@@ -73,8 +72,7 @@ func (f *fixture) folderEntries() int {
 	return len(entries)
 }
 
-// noManifest answers the manifest request as a server from before manifests
-// did, and passes everything else to h.
+// noManifest answers the manifest request as an older server would, and passes the rest to h.
 func noManifest(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/manifest") {
@@ -174,8 +172,7 @@ func TestReceiveRoutesByTag(t *testing.T) {
 	}
 }
 
-// A large video must stream through a temp file rather than sit in memory, and
-// must arrive byte-for-byte.
+// A large video streams through a temp file and arrives byte for byte.
 func TestReceiveLargePayload(t *testing.T) {
 	big := strings.Repeat("0123456789abcdef", 2<<20) // 32 MB
 	srv := serveBytes(makeZip(t, entry{"big.mp4", big}))
@@ -230,8 +227,7 @@ func TestReceiveCorruptZipRemovesPartialFolder(t *testing.T) {
 	}
 }
 
-// If the destination already held a previous, successful copy, a failed retry
-// must not delete it.
+// A failed retry keeps an earlier successful copy.
 func TestReceiveFailureKeepsExistingFolder(t *testing.T) {
 	srv := serveBytes([]byte("garbage"))
 	defer srv.Close()
@@ -300,8 +296,7 @@ func TestReceiveStalledDownloadAborts(t *testing.T) {
 	}
 }
 
-// The stall check is about progress, not total time: a slow but steady download
-// that takes far longer than the stall timeout must succeed.
+// A slow but steady download outlasting the stall timeout succeeds: the check is on progress, not total time.
 func TestReceiveSlowButSteadyDownloadSucceeds(t *testing.T) {
 	body := makeZip(t, entry{"slow.bin", strings.Repeat("z", 50_000)})
 	srv := httptest.NewServer(noManifest(func(w http.ResponseWriter, r *http.Request) {
@@ -381,8 +376,7 @@ func TestReceiveMakesNamesSafeForWindows(t *testing.T) {
 	}
 }
 
-// A payload re-announced after its acknowledgement was lost is acknowledged
-// again without being downloaded or saved twice.
+// A payload re-announced after a lost ack is acknowledged again without a second download.
 func TestReceiveTwiceSavesOnce(t *testing.T) {
 	entries := []entry{{"a.txt", "x"}}
 	requests := 0

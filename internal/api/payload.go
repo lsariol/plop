@@ -33,8 +33,7 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A large payload can take far longer to send than the server-wide
-	// WriteTimeout allows, so extend the deadline for this response only.
+	// A large payload outlasts the server's WriteTimeout, so extend this response's deadline.
 	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(downloadTimeout)); err != nil {
 		h.log.Debug("download: could not extend write deadline", "err", err)
 	}
@@ -111,8 +110,7 @@ func addFileToZip(zw *zip.Writer, name, path string) error {
 	}
 	defer f.Close()
 
-	// Store, don't compress: uploads are mostly media that is already compressed,
-	// so Deflate would spend CPU for no size benefit.
+	// Store, don't deflate: uploads are mostly media that's already compressed.
 	fw, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
 	if err != nil {
 		return err
@@ -122,9 +120,7 @@ func addFileToZip(zw *zip.Writer, name, path string) error {
 	return err
 }
 
-// markDelivered records a successful delivery and tells the user's browser, which
-// is waiting on the "delivered" event. Acking again is fine and sends no second
-// event. The WebSocket ack and the REST ack both go through here.
+// markDelivered records a delivery once and tells the browser; the WebSocket and REST acks both use it.
 func (h *Handler) markDelivered(ctx context.Context, id string, d store.Desktop) error {
 	newly, err := h.store.MarkDelivered(ctx, id, d)
 	if err != nil || !newly {

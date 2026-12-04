@@ -58,10 +58,7 @@ func desktopFromCtx(r *http.Request) store.Desktop {
 	return store.Desktop{ID: id, UserID: u}
 }
 
-// clientIP returns the client's address. With TRUSTED_PROXY=true it's
-// CF-Connecting-IP, which Cloudflare's edge sets; X-Forwarded-For and X-Real-IP
-// are ignored because anyone can send them. Only enable this when the server is
-// reachable solely through Cloudflare.
+// clientIP is CF-Connecting-IP behind the trusted proxy (anyone can send the other headers), else the peer.
 func (h *Handler) clientIP(r *http.Request) string {
 	if h.cfg.TrustedProxy {
 		if ip, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {

@@ -65,8 +65,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{1,39}$`)
 
-// passwordProblem returns why a new password is unacceptable, or "" if it is fine.
-// bcrypt only uses the first 72 bytes and rejects longer input, so cap it.
+// passwordProblem says why a new password is unacceptable, including over bcrypt's 72 bytes, or "".
 func passwordProblem(pw string) string {
 	switch {
 	case len(pw) < 8:

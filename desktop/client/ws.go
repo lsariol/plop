@@ -15,9 +15,7 @@ import (
 	"github.com/lsariol/plop/internal/store"
 )
 
-// readTimeout is how long the connection may go without hearing from the server
-// (the server pings every 30s). A connection that has gone silent, for example
-// after the laptop slept or the network changed, is dropped and re-established.
+// readTimeout drops a connection that's gone silent (the server pings every 30s), so it's re-established.
 const readTimeout = 90 * time.Second
 
 // resyncInterval is how often a connected client asks for everything pending.
@@ -28,9 +26,7 @@ type payloadReceiver interface {
 	Receive(store.PayloadReadyMsg) error
 }
 
-// Run blocks forever, reconnecting to the server whenever the connection drops.
-// statusCh receives human-readable status strings ("Connected", "Disconnected")
-// for display in the system tray; pass nil if not needed.
+// Run reconnects to the server forever, sending tray status strings to statusCh, which may be nil.
 func Run(cfg config.Config, desktopToken string, recv payloadReceiver, statusCh chan<- string) {
 	d := newDispatcher(cfg, desktopToken, recv)
 
@@ -66,8 +62,7 @@ func connect(cfg config.Config, desktopToken string, d *dispatcher, statusCh cha
 	defer conn.Close()
 	connected = true
 
-	// Any traffic from the server, including its pings, proves the connection is
-	// alive. The default ping handler is replaced only to extend the deadline.
+	// Any traffic, pings included, proves the connection alive; the ping handler only extends the deadline.
 	conn.SetReadDeadline(time.Now().Add(d.readTimeout))
 	conn.SetPingHandler(func(appData string) error {
 		conn.SetReadDeadline(time.Now().Add(d.readTimeout))
@@ -83,8 +78,7 @@ func connect(cfg config.Config, desktopToken string, d *dispatcher, statusCh cha
 	sendStatus(statusCh, "Connected")
 	log.Printf("connected to %s", cfg.ServerURL)
 
-	// Notifications can be missed, so ask for everything pending now and then;
-	// the dispatcher ignores what it already has.
+	// Notifications can be missed, so ask for everything pending now and then.
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -102,9 +96,7 @@ func connect(cfg config.Config, desktopToken string, d *dispatcher, statusCh cha
 		}
 	}()
 
-	// This loop must never block on a download: while it isn't reading, the
-	// client can't answer the server's pings and the connection gets dropped.
-	// Payloads are handed to the dispatcher's worker instead.
+	// Never block here on a download, or pings go unanswered and the connection drops.
 	for {
 		var msg notify.WSMessage
 		if err := conn.ReadJSON(&msg); err != nil {
@@ -134,8 +126,7 @@ func connect(cfg config.Config, desktopToken string, d *dispatcher, statusCh cha
 	}
 }
 
-// wsConn serialises writes: gorilla/websocket allows only one writer at a time,
-// and both the read loop (hello) and the download worker (acks) write.
+// wsConn serialises writes: gorilla/websocket allows one writer, and the read loop and the worker both write.
 type wsConn struct {
 	mu sync.Mutex
 	c  *websocket.Conn

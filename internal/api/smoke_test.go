@@ -72,8 +72,7 @@ func TestRegisterDisabledByDefault(t *testing.T) {
 	}
 }
 
-// Unauthenticated API calls get a 401 JSON body; only page navigations are
-// redirected to /login. (A redirect would hand fetch() the login page as a 200.)
+// Unauthenticated API calls get a 401, not a redirect that fetch() would see as a 200 login page.
 func TestUploadRequiresSession(t *testing.T) {
 	ts := newTestServer(t)
 	resp, err := ts.client(t).Do(ts.uploadRequest(t, "hi", ""))
@@ -124,8 +123,7 @@ func TestSessionRedirectOnlyForPageNavigations(t *testing.T) {
 	}
 }
 
-// A wrong current password is 403, so it can't be confused with an expired
-// session (401) by the frontend.
+// A wrong current password is 403, so the frontend can't take it for an expired session (401).
 func TestChangePasswordWrongCurrentIs403(t *testing.T) {
 	ts := newTestServer(t)
 	c := ts.loggedInClient(t, "alice", "correct-horse")

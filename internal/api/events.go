@@ -8,14 +8,12 @@ import (
 )
 
 const (
-	// sseHeartbeat keeps proxies from closing an idle stream and is when the
-	// session is checked again.
+	// sseHeartbeat keeps proxies from closing an idle stream, and re-checks the session.
 	sseHeartbeat    = 25 * time.Second
 	sseWriteTimeout = 10 * time.Second
 )
 
-// Events streams delivery events to the browser until it leaves, the session
-// ends, or the server shuts down.
+// Events streams delivery events until the browser leaves, the session ends or the server stops.
 func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
 	userID := usernameFromCtx(r)
 	cookie, _ := r.Cookie("session")
@@ -66,8 +64,7 @@ func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// sessionStillValid reports whether a long-lived request's session hasn't
-// expired or been signed out since it started.
+// sessionStillValid reports whether a long-lived request's session is still signed in.
 func (h *Handler) sessionStillValid(ctx context.Context, cookie *http.Cookie) bool {
 	if cookie == nil {
 		return false

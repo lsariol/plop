@@ -52,8 +52,7 @@ func TestLoadRejectsInsecureServerURL(t *testing.T) {
 	}
 }
 
-// Folder names that Go's %q quoting would have turned into invalid TOML survive
-// a save and load, and a one-time pairing code is never written back.
+// Names that %q quoting would have made invalid TOML survive a round trip, and the pairing code isn't saved.
 func TestSaveRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	in := Config{

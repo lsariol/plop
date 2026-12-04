@@ -1,5 +1,4 @@
-// genicons generates PWA icons and favicon.ico from assets/icons/plop1.png.
-// Run from project root: go run ./cmd/genicons
+// genicons generates the PWA icons and favicon.ico from assets/icons/plop1.png; run it from the project root.
 package main
 
 import (
@@ -71,8 +70,7 @@ func resizeNN(src image.Image, size int) image.Image {
 	return dst
 }
 
-// writeICO writes a valid ICO file containing embedded PNG images.
-// Modern browsers (Vista+) and Windows support PNG-in-ICO.
+// writeICO writes an ICO file of embedded PNG images, which browsers and Windows accept.
 func writeICO(path string, images []image.Image) error {
 	type icoEntry struct {
 		data []byte

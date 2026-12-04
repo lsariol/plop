@@ -20,8 +20,7 @@ type rlBucket struct {
 	resetAt time.Time
 }
 
-// newIPLimiter creates a per-IP fixed-window rate limiter. The cleanup
-// goroutine runs until ctx is cancelled, so pass the server's root context.
+// newIPLimiter makes a per-IP fixed-window limiter whose cleanup runs until ctx ends.
 func newIPLimiter(ctx context.Context, max int, window time.Duration) *ipLimiter {
 	l := &ipLimiter{entries: make(map[string]*rlBucket), max: max, window: window}
 	go func() {
@@ -62,8 +61,7 @@ func (l *ipLimiter) allow(ip string) bool {
 	return true
 }
 
-// withRateLimit wraps a handler with per-IP rate limiting. ipFn extracts the
-// client IP from the request (use h.clientIP to respect TRUSTED_PROXY).
+// withRateLimit limits a handler per IP, as ipFn reads it (h.clientIP respects TRUSTED_PROXY).
 func withRateLimit(l *ipLimiter, ipFn func(*http.Request) string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

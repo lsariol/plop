@@ -117,8 +117,7 @@ func main() {
 	log.Info("shutdown complete")
 }
 
-// checkPayloadDir makes sure payloads can be written, so a bad volume fails at
-// startup rather than on the first upload.
+// checkPayloadDir makes sure payloads can be written, so a bad volume fails at startup.
 func checkPayloadDir(dir string) error {
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return fmt.Errorf("disk: %w: check PAYLOAD_DIR and the volume's owner", err)

@@ -16,8 +16,7 @@ import (
 	"github.com/lsariol/plop/internal/store"
 )
 
-// fakeServer stands in for the Plop server: a WebSocket endpoint the test can
-// drive, plus the REST ack endpoint.
+// fakeServer stands in for the Plop server: a WebSocket the test drives, plus the REST ack.
 type fakeServer struct {
 	srv   *httptest.Server
 	msgs  chan notify.WSMessage // messages received from the client
@@ -171,9 +170,7 @@ func startConnection(t *testing.T, f *fakeServer, d *dispatcher) <-chan error {
 
 func readyMsg(id string) store.PayloadReadyMsg { return store.PayloadReadyMsg{ID: id, FileCount: 1} }
 
-// Regression test: a download used to run inline in the WebSocket read loop, so
-// the client couldn't answer the server's pings for as long as it took. The
-// server then dropped the connection and the payload was delivered again.
+// A slow download doesn't block the read loop, so pings are answered and the payload isn't delivered twice.
 func TestPingsAnsweredDuringSlowDownload(t *testing.T) {
 	f := newFakeServer(t)
 	recv := newFakeReceiver()
@@ -265,8 +262,7 @@ type errString string
 
 func (e errString) Error() string { return string(e) }
 
-// If the connection dies while a download is running, the finished download
-// must still be acknowledged, over REST, or it would be fetched again.
+// A download that finishes after the connection died is acknowledged over REST.
 func TestDownloadFinishedAfterDisconnectAcksOverREST(t *testing.T) {
 	f := newFakeServer(t)
 	recv := newFakeReceiver()
@@ -297,8 +293,7 @@ func TestDownloadFinishedAfterDisconnectAcksOverREST(t *testing.T) {
 	}
 }
 
-// A reconnect re-announces payloads the server still holds. One that is still
-// downloading from the previous connection must not be started a second time.
+// A payload re-announced on reconnect while it's still downloading isn't started again.
 func TestPayloadStillDownloadingIsNotRestartedByReconnect(t *testing.T) {
 	f := newFakeServer(t)
 	recv := newFakeReceiver()
@@ -370,8 +365,7 @@ func TestRESTAckTreatsNotFoundAsDelivered(t *testing.T) {
 	}
 }
 
-// A connection that goes silent (laptop slept, network changed) is noticed and
-// dropped so the client can reconnect, instead of waiting forever.
+// A silent connection (laptop slept, network changed) is dropped so the client reconnects.
 func TestSilentConnectionIsDropped(t *testing.T) {
 	f := newFakeServer(t) // never pings
 	d := newDispatcher(f.cfg(), "tok", newFakeReceiver())
@@ -409,8 +403,7 @@ func TestServerPingsKeepConnectionAlive(t *testing.T) {
 	}
 }
 
-// A connected client asks for pending payloads again now and then, so a missed
-// notification is picked up without waiting for a reconnect.
+// A connected client asks for pending payloads now and then, so a missed notification is picked up.
 func TestClientResyncsPeriodically(t *testing.T) {
 	f := newFakeServer(t)
 	d := newDispatcher(f.cfg(), "tok", newFakeReceiver())

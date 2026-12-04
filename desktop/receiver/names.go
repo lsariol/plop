@@ -8,8 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-// maxNameBytes keeps names well inside Windows' 255-character limit, leaving room
-// for a " (n)" suffix.
+// maxNameBytes stays inside Windows' 255-character limit with room for a " (n)" suffix.
 const maxNameBytes = 200
 
 // reserved are names Windows treats as devices, with or without an extension.
@@ -19,9 +18,7 @@ var reserved = map[string]bool{
 	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
 }
 
-// safeName turns a received name into one Windows can store as a plain file in
-// the delivery folder: no directories, no characters Windows forbids (":" would
-// address an alternate data stream), no trailing dots or spaces, no device names.
+// safeName makes a received name a plain Windows file name: no folders, forbidden characters, trailing dots or device names.
 func safeName(name string) string {
 	name = path.Base(strings.ReplaceAll(name, `\`, "/"))
 	var b strings.Builder

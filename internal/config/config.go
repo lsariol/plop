@@ -23,9 +23,7 @@ type Config struct {
 	PublicOrigin       string // e.g. https://plop.example.com; used for the CSP and WebSocket origin check
 }
 
-// Load reads the server configuration from environment variables. Unset or
-// empty variables take their defaults; malformed or out-of-range values are an
-// error, so a typo fails at startup instead of silently changing behaviour.
+// Load reads the settings from the environment; a malformed value is an error, so a typo fails at startup.
 func Load() (Config, error) {
 	var errs []error
 	fail := func(err error) { errs = append(errs, err) }

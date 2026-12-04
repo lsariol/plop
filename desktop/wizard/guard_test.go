@@ -9,8 +9,7 @@ import (
 )
 
 func TestLocalOnly(t *testing.T) {
-	// Build the handler for a fixed port; Host/Origin are supplied by the test
-	// so no real socket is needed.
+	// Host and Origin come from the test, so no real socket is needed.
 	const p = 4321
 	h := localOnly(p, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

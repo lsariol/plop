@@ -26,9 +26,7 @@ import (
 )
 
 const (
-	// defaultStallTimeout is how long a download may go without receiving a single
-	// byte before it is abandoned. There is deliberately no cap on total download
-	// time: a large video legitimately takes minutes.
+	// defaultStallTimeout abandons a download that receives nothing for this long; total time isn't capped.
 	defaultStallTimeout = 60 * time.Second
 
 	// zipOverhead bounds what a ZIP adds to its files' bytes, per entry.
@@ -50,8 +48,7 @@ type Receiver struct {
 	pushToast    func(title, message, folderPath string) error
 }
 
-// New returns a Receiver. journalPath records delivered payloads so a retry
-// after a lost acknowledgement isn't saved twice; "" keeps no record.
+// New returns a Receiver; journalPath records deliveries so a retry isn't saved twice ("" keeps none).
 func New(cfg config.Config, desktopToken, journalPath string, onDelivery func(string)) *Receiver {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = 60 * time.Second
@@ -66,8 +63,7 @@ func New(cfg config.Config, desktopToken, journalPath string, onDelivery func(st
 	}
 }
 
-// Receive downloads a payload, checks it against its manifest and saves it. The
-// files appear in their folder all at once or not at all.
+// Receive downloads a payload, checks it against its manifest and saves it all at once or not at all.
 func (r *Receiver) Receive(pm store.PayloadReadyMsg) error {
 	if err := uuid.Validate(pm.ID); err != nil {
 		return fmt.Errorf("payload id %q is not valid", pm.ID)
@@ -89,8 +85,7 @@ func (r *Receiver) Receive(pm store.PayloadReadyMsg) error {
 		}
 	}
 
-	// Download first, into a temp file. Nothing is created in the user's folders
-	// until the whole payload has arrived.
+	// Download into a temp file first; nothing touches the user's folders until it has all arrived.
 	zipPath, err := r.download(pm.ID, limit)
 	if err != nil {
 		return err
@@ -150,8 +145,7 @@ func (r *Receiver) DefaultFolder() string {
 	return r.cfg.Tags.DefaultFolder
 }
 
-// promote renames the finished staging folder to want, or to "want (n)" if a
-// folder of that name exists: an earlier copy is never merged into or replaced.
+// promote renames the staging folder to want, or "want (n)" if taken, never merging into an earlier copy.
 func promote(staging, want string) (string, error) {
 	dest := want
 	for n := 2; ; n++ {
@@ -202,9 +196,7 @@ func (r *Receiver) fetchManifest(id string) (*store.Manifest, error) {
 	return &m, nil
 }
 
-// download streams the payload ZIP to a temp file and returns its path. The
-// caller removes the file. A download larger than limit, or that stops making
-// progress for stallTimeout, is abandoned.
+// download streams the ZIP to a temp file the caller removes, abandoning it past limit or after a stall.
 func (r *Receiver) download(id string, limit int64) (string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -274,10 +266,7 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// extractZip writes the archive's files into dir and returns how many. With a
-// manifest, the archive must hold exactly its files, with their sizes and
-// checksums; anything missing, extra, repeated or different fails the whole
-// delivery. Without one (an older server) only names and file types are checked.
+// extractZip writes the files into dir, which must match the manifest exactly; without one (older server) only names are checked.
 func extractZip(zipPath, dir string, m *store.Manifest) (int, error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
@@ -341,8 +330,7 @@ func extractZip(zipPath, dir string, m *store.Manifest) (int, error) {
 	return len(seen), nil
 }
 
-// extractFile writes one entry to a new file, reading at most limit bytes, and
-// returns its size and hex SHA-256.
+// extractFile writes one entry, at most limit bytes, and returns its size and hex SHA-256.
 func extractFile(f *zip.File, target string, limit int64) (int64, string, error) {
 	rc, err := f.Open()
 	if err != nil {

@@ -167,8 +167,7 @@ func TestNilTagsCoercedToEmpty(t *testing.T) {
 	}
 }
 
-// TestCrossUserPayloadDenied verifies that GetPayload and AckPayload reject
-// requests from a user who does not own the payload.
+// TestCrossUserPayloadDenied checks GetPayload and AckPayload refuse another user's payload.
 func TestCrossUserPayloadDenied(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
@@ -204,8 +203,7 @@ func TestCrossUserPayloadDenied(t *testing.T) {
 	}
 }
 
-// TestDuplicateFilenameDeduplication verifies that uploading two files with
-// the same name results in both being saved with distinct names.
+// TestDuplicateFilenameDeduplication checks two files of the same name are both saved.
 func TestDuplicateFilenameDeduplication(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()
@@ -248,8 +246,7 @@ func TestDuplicateFilenameDeduplication(t *testing.T) {
 	}
 }
 
-// TestBackslashPathTraversal verifies that a Windows-style traversal filename
-// is sanitized to just the base component on a Linux server.
+// TestBackslashPathTraversal checks a Windows-style traversal name is cut to its base on Linux.
 func TestBackslashPathTraversal(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()

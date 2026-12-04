@@ -16,11 +16,7 @@ import (
 // restAckDelays are the waits between attempts to acknowledge over REST.
 var restAckDelays = []time.Duration{time.Second, 3 * time.Second}
 
-// dispatcher downloads payloads one at a time on a worker goroutine, so the
-// WebSocket read loop stays free to answer pings during long downloads. It
-// outlives individual connections: a download that is still running when the
-// connection drops finishes normally and acknowledges over REST, and the same
-// payload re-announced by the next connection is recognised as already in hand.
+// dispatcher downloads payloads one at a time off the read loop, and outlives any one connection.
 type dispatcher struct {
 	recv  payloadReceiver
 	cfg   config.Config
@@ -72,8 +68,7 @@ func (d *dispatcher) currentConn() *wsConn {
 	return d.conn
 }
 
-// enqueue schedules a payload for download unless it is already queued or in
-// progress. It never blocks.
+// enqueue schedules a payload unless it's already queued or downloading; it never blocks.
 func (d *dispatcher) enqueue(p store.PayloadReadyMsg) {
 	d.mu.Lock()
 	if _, busy := d.inflight[p.ID]; busy {
@@ -87,8 +82,7 @@ func (d *dispatcher) enqueue(p store.PayloadReadyMsg) {
 	select {
 	case d.queue <- p:
 	default:
-		// Queue full. The server keeps the payload and announces it again on the
-		// next connection, so dropping it here loses nothing.
+		// Queue full: the server announces it again on the next connection, so nothing is lost.
 		d.finish(p.ID)
 		log.Printf("payload %s dropped: download queue full", shortID(p.ID))
 	}
@@ -108,11 +102,7 @@ func (d *dispatcher) work() {
 	}
 }
 
-// ack reports the outcome of a delivery. A success is sent over the WebSocket;
-// if that connection is gone or the write fails, it falls back to REST so a
-// finished download is never left unacknowledged (which would download it
-// again on the next connection). A failure is only reported over the
-// WebSocket: the server keeps the payload and retries it later.
+// ack reports a delivery; a success falls back to REST so a finished download is never fetched again.
 func (d *dispatcher) ack(id string, recvErr error) {
 	ack := store.AckMsg{ID: id, Success: recvErr == nil}
 	if recvErr != nil {
@@ -136,9 +126,7 @@ func (d *dispatcher) ack(id string, recvErr error) {
 	}
 }
 
-// restAck acknowledges a delivery with POST /payload/{id}/ack, retrying a couple
-// of times. A 404 counts as success: the server no longer has the payload, so
-// it was already acknowledged.
+// restAck acknowledges over REST with a couple of retries; a 404 means it was already acknowledged.
 func (d *dispatcher) restAck(id string) error {
 	var lastErr error
 	for attempt := 0; ; attempt++ {

@@ -29,8 +29,7 @@ var setupHTML string
 //go:embed config-editor.html
 var configEditorHTML string
 
-// Run shows the setup wizard in the user's default browser and blocks until
-// the user completes pairing. Config and token files are written to exeDir.
+// Run shows the setup wizard in the browser and blocks until pairing is done, writing config and token to exeDir.
 func Run(exeDir string) error {
 	tmpl, err := template.New("setup").Parse(setupHTML)
 	if err != nil {
@@ -140,10 +139,7 @@ func Run(exeDir string) error {
 	return nil
 }
 
-// StartConfigServer starts a persistent HTTP server that serves the config editor
-// at GET /config and saves changes at POST /config, then calls onSave with the
-// new folder routing so it applies at once. It returns immediately with the local
-// port number. The server runs until the process exits.
+// StartConfigServer serves the config editor on a local port until exit, passing saved folder rules to onSave.
 func StartConfigServer(exeDir string, onSave func(config.Tags)) (int, error) {
 	tmpl, err := template.New("config").Parse(configEditorHTML)
 	if err != nil {

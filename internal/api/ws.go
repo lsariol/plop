@@ -15,8 +15,7 @@ import (
 // maxWSMessage bounds what a desktop may send in one message (hello and acks are tiny).
 const maxWSMessage = 64 << 10
 
-// checkWSOrigin allows the desktop client (which sends no Origin header) and,
-// if PUBLIC_ORIGIN is configured, browsers on that exact origin.
+// checkWSOrigin allows the desktop (no Origin header) and browsers on PUBLIC_ORIGIN.
 func (h *Handler) checkWSOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	return origin == "" || (h.cfg.PublicOrigin != "" && origin == h.cfg.PublicOrigin)
@@ -36,8 +35,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	h.hub.Register(clientID, userID, desktop.ID, conn)
 	defer h.hub.Unregister(clientID)
 
-	// A revoke between authenticating and registering wouldn't have closed this
-	// connection, so check the desktop is still paired now that it's registered.
+	// A revoke just before registering wouldn't have closed this connection, so check again.
 	if paired, err := h.store.DesktopBelongsTo(r.Context(), desktop.ID, userID); err != nil || !paired {
 		return
 	}

@@ -69,8 +69,7 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, r *http.Request, token
 	})
 }
 
-// isHTTPS reports whether the browser reached us over HTTPS. X-Forwarded-Proto
-// is believed only behind the trusted proxy; anyone can send it.
+// isHTTPS reports whether the browser used HTTPS; X-Forwarded-Proto counts only behind the trusted proxy.
 func (h *Handler) isHTTPS(r *http.Request) bool {
 	return r.TLS != nil || (h.cfg.TrustedProxy && r.Header.Get("X-Forwarded-Proto") == "https")
 }

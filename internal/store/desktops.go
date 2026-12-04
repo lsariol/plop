@@ -14,10 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// CreatePairingCode issues a new single-use code for the user and invalidates
-// any of their earlier unused codes, so only the most recent code works. A code
-// that collides with an existing one (any user's) is never overwritten; a fresh
-// one is generated instead.
+// CreatePairingCode issues a single-use code, revoking the user's earlier ones and never reusing anyone's.
 func (s *Store) CreatePairingCode(ctx context.Context, userID string) (string, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -51,8 +48,7 @@ func (s *Store) CreatePairingCode(ctx context.Context, userID string) (string, e
 	return "", errors.New("database: no unique pairing code after 5 tries; try again")
 }
 
-// PairDesktop uses a pairing code to pair a desktop and returns the desktop's
-// user and token. The code is spent only if the desktop is created.
+// PairDesktop spends a pairing code on a new desktop and returns its user and token.
 func (s *Store) PairDesktop(ctx context.Context, code, name string) (userID, token string, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -87,8 +83,7 @@ type Desktop struct {
 	UserID string
 }
 
-// CreateDesktop pairs a desktop and returns its token. A user's first desktop
-// becomes their default.
+// CreateDesktop pairs a desktop and returns its token; a user's first becomes the default.
 func (s *Store) CreateDesktop(ctx context.Context, userID, name string) (string, error) {
 	return createDesktop(ctx, s.pool, userID, name)
 }
@@ -222,9 +217,7 @@ func (s *Store) TouchDesktop(ctx context.Context, desktopID string) error {
 	return nil
 }
 
-// DeleteDesktop revokes a desktop. Payloads waiting for it are canceled (their
-// files go in the next cleanup), and if it was the default the oldest remaining
-// desktop takes over.
+// DeleteDesktop revokes a desktop, cancels its waiting payloads and makes the oldest left the default.
 func (s *Store) DeleteDesktop(ctx context.Context, desktopID, userID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

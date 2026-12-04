@@ -10,8 +10,7 @@ import (
 	"github.com/lsariol/plop/internal/testutil"
 )
 
-// Login for a username that doesn't exist must cost about as much as one that
-// does, otherwise response time reveals which usernames are registered.
+// A login for an unknown user costs as much as for a known one, so timing reveals nothing.
 func TestAuthenticateUnknownUserDoesBcryptWork(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	s := store.New(pool, t.TempDir(), slog.Default())

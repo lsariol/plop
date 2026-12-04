@@ -13,8 +13,7 @@ import (
 	"github.com/lsariol/plop/internal/store"
 )
 
-// Regression: deleting an account with a payload still waiting failed with a
-// foreign-key error (500), because payloads didn't cascade with their user.
+// Deleting an account with a payload still waiting used to fail on a foreign key.
 func TestDeleteAccountWithPendingPayload(t *testing.T) {
 	ts := newTestServer(t)
 	client := ts.loggedInClient(t, "alice", "correct-horse")
@@ -40,8 +39,7 @@ func TestDeleteAccountWithPendingPayload(t *testing.T) {
 	}
 }
 
-// Changing the password ends every other session; the browser that changed it
-// carries on with a new one.
+// Changing the password ends other sessions; the browser that changed it gets a new one.
 func TestChangePasswordEndsOtherSessions(t *testing.T) {
 	ts := newTestServer(t)
 	phone := ts.loggedInClient(t, "alice", "correct-horse")
@@ -80,8 +78,7 @@ func TestChangePasswordEndsOtherSessions(t *testing.T) {
 	}
 }
 
-// Logging out ends the user's open event streams; they reconnect only with a
-// valid session.
+// Logging out ends the user's event streams, which reconnect only with a valid session.
 func TestLogoutEndsEventStream(t *testing.T) {
 	ts := newTestServer(t)
 	client := ts.loggedInClient(t, "alice", "correct-horse")

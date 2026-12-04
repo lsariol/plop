@@ -10,9 +10,7 @@ import (
 // journalKeep is how many delivered IDs the journal remembers.
 const journalKeep = 1000
 
-// journal remembers recently delivered payload IDs, one per line, so a payload
-// re-announced after its acknowledgement was lost is acknowledged again instead
-// of saved a second time.
+// journal records delivered payload IDs, so one re-announced after a lost ack is acknowledged, not saved twice.
 type journal struct {
 	mu   sync.Mutex
 	path string

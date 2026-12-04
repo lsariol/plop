@@ -27,8 +27,7 @@ func waitDelivered(events <-chan string, d time.Duration) string {
 	}
 }
 
-// payloadDelivered reports whether a payload is recorded as delivered, can't be
-// downloaded again, and its files are gone.
+// payloadDelivered reports whether a payload is delivered, can't be downloaded again and has no files left.
 func payloadDelivered(t *testing.T, ts *testServer, id, user string) bool {
 	t.Helper()
 	status, _ := ts.store.PayloadStatus(context.Background(), id, user)
@@ -48,8 +47,7 @@ func restAck(t *testing.T, ts *testServer, id, token string) int {
 	return resp.StatusCode
 }
 
-// The REST ack used to delete the payload without telling the browser, which
-// was left waiting for a "delivered" event that never came.
+// The REST ack tells the browser, which used to wait for a "delivered" event that never came.
 func TestRESTAckDeliversPayloadAndNotifiesBrowser(t *testing.T) {
 	ts := newTestServer(t)
 	id, token := savePayloadFor(t, ts, "alice", "a.txt", "x")
@@ -128,8 +126,7 @@ func TestWSAckDeliversPayloadAndNotifiesBrowser(t *testing.T) {
 	}
 }
 
-// A failed delivery keeps the payload so it is retried, and doesn't tell the
-// browser it was delivered.
+// A failed delivery keeps the payload for a retry and doesn't tell the browser it arrived.
 func TestWSNackKeepsPayload(t *testing.T) {
 	ts := newTestServer(t)
 	id, token := savePayloadFor(t, ts, "alice", "a.txt", "x")

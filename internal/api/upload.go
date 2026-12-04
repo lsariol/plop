@@ -16,9 +16,7 @@ import (
 )
 
 const (
-	// uploadTimeout is the total time one upload request may take to send its
-	// body. The server-wide ReadTimeout is far too short for a large file on a
-	// slow mobile connection, so Upload extends the deadline for its own request.
+	// uploadTimeout lets a large file on a slow phone finish; the server-wide ReadTimeout is far shorter.
 	uploadTimeout = 15 * time.Minute
 
 	maxTextBytes = 256 << 10 // message text
@@ -30,8 +28,7 @@ const (
 	errQuotaFull = "too many undelivered items are waiting on the server; they will clear once your desktop receives them"
 )
 
-// errReader remembers the first error returned by the wrapped reader so a
-// failed write can be told apart from a failed read of the request body.
+// errReader keeps the body's first read error, to tell a failed read from a failed write.
 type errReader struct {
 	r   io.Reader
 	err error
@@ -45,13 +42,11 @@ func (e *errReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Upload streams the multipart body straight to disk: parts are handled in
-// the order they arrive and no file is ever held in memory.
+// Upload streams the multipart body to disk part by part, never holding a file in memory.
 func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	userID := usernameFromCtx(r)
 
-	// limit is the most body bytes this request may carry: the per-upload cap,
-	// lowered to whatever room is left in the user's pending-storage quota.
+	// The per-upload cap, lowered to the room left in the user's quota.
 	limit := h.cfg.MaxUploadBytes
 	quotaBound := false
 	if h.cfg.MaxPendingPayloads > 0 || h.cfg.MaxPendingBytes > 0 {
@@ -298,9 +293,7 @@ func (h *Handler) replyDuplicate(w http.ResponseWriter, r *http.Request, userID,
 	})
 }
 
-// targetDesktop picks the desktop a send goes to: the one named, which must be
-// the user's, or else their default. "" means they have no desktop yet; the
-// first one they pair will take it. It writes the error response when !ok.
+// targetDesktop picks the named desktop or the default, writing the error when !ok; "" means none is paired yet.
 func (h *Handler) targetDesktop(w http.ResponseWriter, r *http.Request, userID, named string) (id string, ok bool) {
 	if named != "" {
 		mine, err := h.store.DesktopBelongsTo(r.Context(), named, userID)
@@ -324,8 +317,7 @@ func (h *Handler) targetDesktop(w http.ResponseWriter, r *http.Request, userID, 
 	return id, true
 }
 
-// writeUploadFailure maps an error from reading the request body to a status:
-// 413 for an oversized body, 408 for a timeout, 400 for anything malformed.
+// writeUploadFailure answers a body read error with 413 (too large), 408 (timeout) or 400.
 func (h *Handler) writeUploadFailure(w http.ResponseWriter, err error, quotaBound bool) {
 	var maxBytesErr *http.MaxBytesError
 	var netErr net.Error

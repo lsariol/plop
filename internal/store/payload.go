@@ -18,8 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// UploadedFile represents a single file coming in from a multipart upload.
-// Reader is the raw stream — SavePayload writes it to disk and then closes it.
+// UploadedFile is one file from a multipart upload; SavePayload writes and closes its Reader.
 type UploadedFile struct {
 	Name     string
 	MimeType string
@@ -34,8 +33,7 @@ type File struct {
 	SHA256   string `json:"sha256,omitempty"` // hex; empty for payloads stored before checksums
 }
 
-// Manifest lists exactly what a payload's download holds, so the desktop can
-// tell a complete delivery from a damaged one.
+// Manifest lists exactly what a payload's download holds, so the desktop can spot damage.
 type Manifest struct {
 	Files []File `json:"files"`
 }
@@ -75,9 +73,7 @@ type PayloadReadyMsg struct {
 	FileCount int      `json:"file_count"`
 }
 
-// sanitizeName strips directory components from a filename using cross-platform
-// logic: backslashes are normalized to slashes before path.Base is applied, so
-// Windows-style paths like "..\evil" are safe on Linux servers too.
+// sanitizeName keeps a filename's base, treating backslashes as separators so "..\evil" is safe on Linux.
 func sanitizeName(raw string) string {
 	name := path.Base(strings.ReplaceAll(raw, "\\", "/"))
 	if name == "." || name == "" || name == "/" {
@@ -86,9 +82,7 @@ func sanitizeName(raw string) string {
 	return name
 }
 
-// PayloadWriter writes a payload's files to disk incrementally, so a streaming
-// upload never has to hold a whole request in memory. Call Commit to record the
-// payload, or Abort to discard everything written so far.
+// PayloadWriter writes a payload's files as they stream in; Commit records it, Abort discards it.
 type PayloadWriter struct {
 	s     *Store
 	id    string
@@ -105,8 +99,7 @@ func (s *Store) NewPayloadWriter(id string) (*PayloadWriter, error) {
 	return &PayloadWriter{s: s, id: id, dir: dir, used: make(map[string]struct{})}, nil
 }
 
-// uniqueName sanitizes name and, if it is already taken, appends " (n)" before
-// the extension.
+// uniqueName sanitizes a name and adds " (n)" before the extension if it's taken.
 func (w *PayloadWriter) uniqueName(raw string) string {
 	name := sanitizeName(raw)
 	if _, taken := w.used[name]; taken {
@@ -124,8 +117,7 @@ func (w *PayloadWriter) uniqueName(raw string) string {
 	return name
 }
 
-// SetText writes the message text as message.txt so it lands in the desktop ZIP.
-// An empty text writes nothing.
+// SetText saves the message as message.txt for the desktop's ZIP; empty text writes nothing.
 func (w *PayloadWriter) SetText(text string) error {
 	if text == "" {
 		return nil
@@ -209,8 +201,7 @@ func (s *Store) SavePayload(ctx context.Context, p Payload, uploads []UploadedFi
 	return w.Commit(ctx, p)
 }
 
-// forDesktop matches payloads a desktop may take: its own, or untargeted ones of
-// its user. $2 is the user and $3 the desktop.
+// forDesktop matches payloads for desktop $3, or untargeted ones of user $2.
 const forDesktop = `user_id = $2 AND (desktop_id = $3 OR desktop_id IS NULL)`
 
 // stillPaired guards a desktop's writes against a revocation in flight.
@@ -257,10 +248,7 @@ func (s *Store) PayloadStatus(ctx context.Context, id, userID string) (string, e
 	return status, nil
 }
 
-// MarkDelivered records a delivery by desktop d, which then owns the payload, and
-// removes its files. It's safe to repeat: newly is false when the payload was
-// already delivered. A payload that is missing, not for d, expired, failed or
-// canceled is ErrNotFound.
+// MarkDelivered records d's delivery and removes the files; newly is false on a repeat, and one not for d is ErrNotFound.
 func (s *Store) MarkDelivered(ctx context.Context, id string, d Desktop) (newly bool, err error) {
 	userID := d.UserID
 	tag, err := s.pool.Exec(ctx,
@@ -288,8 +276,7 @@ func (s *Store) MarkDelivered(ctx context.Context, id string, d Desktop) (newly 
 // maxAttempts is how many failed deliveries a payload gets before it's given up on.
 const maxAttempts = 5
 
-// RecordFailure notes a failed delivery. After maxAttempts the payload is marked
-// failed and its files removed; until then it stays queued for another try.
+// RecordFailure notes a failed delivery, failing the payload after maxAttempts.
 func (s *Store) RecordFailure(ctx context.Context, id string, d Desktop, reason string) (status string, err error) {
 	if len(reason) > 500 {
 		reason = reason[:500]
@@ -318,8 +305,7 @@ func (s *Store) RecordFailure(ctx context.Context, id string, d Desktop, reason 
 	return status, nil
 }
 
-// removeFiles deletes a finished payload's directory and records that it's gone.
-// A failure is left for the cleanup loop to retry.
+// removeFiles deletes a finished payload's files and records it, leaving failures to the cleanup loop.
 func (s *Store) removeFiles(ctx context.Context, id string) {
 	if err := os.RemoveAll(filepath.Join(s.payloadDir, id)); err != nil {
 		s.log.Warn("payload files not removed, will retry", "id", id, "err", fmt.Errorf("disk: %w", err))
@@ -389,8 +375,7 @@ func writeFile(dst string, r io.Reader) (int64, string, error) {
 	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// PendingUsage returns how many undelivered payloads a user has and the total
-// size in bytes of their files. Used to enforce per-user quotas.
+// PendingUsage returns a user's undelivered payload count and bytes, for the quotas.
 func (s *Store) PendingUsage(ctx context.Context, userID string) (count int, bytes int64, err error) {
 	err = s.pool.QueryRow(ctx,
 		`SELECT count(DISTINCT p.id), COALESCE(sum((f->>'size')::bigint), 0)

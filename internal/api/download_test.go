@@ -20,8 +20,7 @@ import (
 	"github.com/lsariol/plop/internal/store"
 )
 
-// savePayloadFor stores a payload with one file and returns its id plus a
-// desktop token for the same user.
+// savePayloadFor stores a one-file payload and returns its id and a desktop token for the same user.
 func savePayloadFor(t *testing.T, ts *testServer, user, fileName, content string) (id, token string) {
 	t.Helper()
 	ctx := context.Background()
@@ -99,9 +98,7 @@ func TestDownloadAccessControl(t *testing.T) {
 	}
 }
 
-// If a file can't be read part-way, the download must fail. Ending the response
-// as a valid-looking ZIP that lacks the file would be extracted and acknowledged
-// by the desktop as a successful delivery.
+// A file that can't be read fails the download instead of sending a valid ZIP without it.
 func TestDownloadAbortsWhenFileMissing(t *testing.T) {
 	ts := newTestServer(t)
 	id, token := savePayloadFor(t, ts, "alice", "clip.mp4", "data")
