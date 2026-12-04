@@ -2,6 +2,15 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
+## v0.2.1 (2026-12-04)
+
+### Fixed
+
+- After a deploy, the installed web app could keep running the previous version's script with the new page, leaving the computer picker empty until the app was removed and added again. Pages now load their files at addresses tied to the build, and the service worker always fetches a new version's files straight from the server.
+- The send page and Settings kept showing a computer as offline after it came back; they now refresh its state.
+- The desktop client's `plop.log` stayed empty; it's written again, with times in UTC.
+- Settings' password fields are proper forms, so Enter submits them and password managers recognise them.
+
 ## v0.2.0 (2026-12-04)
 
 Sends now go to one chosen computer, are checked file by file before they're saved, and can be followed until they arrive. Large uploads stream to disk, and the server is hardened throughout.
