@@ -21,7 +21,7 @@ func HashToken(token string) string {
 func (s *Store) CreateSession(ctx context.Context, username string, ttl time.Duration) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generate token: %w", err)
+		return "", fmt.Errorf("crypto/rand: generate token: %w", err)
 	}
 	token := hex.EncodeToString(b)
 

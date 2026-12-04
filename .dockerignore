@@ -7,10 +7,8 @@
 .env
 .env.*
 config.toml
-notes.txt
 plop
 plop.exe
 scripts
 *.md
-initdb.sql.example
 .dev

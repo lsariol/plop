@@ -58,11 +58,11 @@ func TestSaveRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	in := Config{
 		ServerURL:   "https://plop.example.com",
-		MachineName: "Lu's PC",
+		MachineName: "Sam's PC",
 		PairingCode: "ABCD1234",
 		Tags: Tags{
-			DefaultFolder: `C:\Users\Lu\Desktop\Plop`,
-			Rules:         []TagRule{{Tag: "café", Folder: "C:/Users/Lu/Documents/\"Quotes\" \x7f"}},
+			DefaultFolder: `C:\Users\sam\Desktop\Plop`,
+			Rules:         []TagRule{{Tag: "café", Folder: "C:/Users/sam/Documents/\"Quotes\" \x7f"}},
 		},
 	}
 	if err := Save(path, in); err != nil {

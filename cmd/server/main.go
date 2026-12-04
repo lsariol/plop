@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -27,12 +28,16 @@ func main() {
 		os.Exit(runHealth())
 	}
 
-	if err := godotenv.Load(); err != nil {
-		// Not fatal — production runs on real env vars, not a .env file.
-	}
+	// Production has no .env file; a broken one locally is an error.
+	envErr := godotenv.Load()
 
 	log := blackboxlog.New(blackboxlog.Options{})
 	slog.SetDefault(log)
+
+	if envErr != nil && !errors.Is(envErr, fs.ErrNotExist) {
+		log.Error(".env unreadable", "err", fmt.Errorf("config: %w: fix or remove .env", envErr))
+		os.Exit(1)
+	}
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -55,7 +60,7 @@ func main() {
 
 	pool, err := db.New(ctx, cfg.DatabaseURL)
 	if err != nil {
-		log.Error("database unreachable", "err", fmt.Errorf("database: %w", err))
+		log.Error("database unreachable", "err", err)
 		os.Exit(1)
 	}
 	defer pool.Close()

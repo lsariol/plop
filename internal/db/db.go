@@ -14,7 +14,7 @@ const maxConns = 10
 func New(ctx context.Context, dbURL string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dbURL)
 	if err != nil {
-		return nil, fmt.Errorf("parse db config: %w", err)
+		return nil, fmt.Errorf("database: parse the connection string: %w: check DATABASE_URL", err)
 	}
 	cfg.MaxConns = maxConns
 
@@ -27,12 +27,12 @@ func New(ctx context.Context, dbURL string) (*pgxpool.Pool, error) {
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("create pgx pool: %w", err)
+		return nil, fmt.Errorf("database: create the pool: %w", err)
 	}
 
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("ping database: %w", err)
+		return nil, fmt.Errorf("database: unreachable: %w: check DATABASE_URL and that Postgres is up", err)
 	}
 
 	return pool, nil

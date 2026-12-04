@@ -2,7 +2,7 @@ package api
 
 import (
 	"bufio"
-	"fmt"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -60,7 +60,7 @@ func (r *statusRecorder) WriteHeader(code int) {
 func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	h, ok := r.ResponseWriter.(http.Hijacker)
 	if !ok {
-		return nil, nil, fmt.Errorf("underlying ResponseWriter does not implement http.Hijacker")
+		return nil, nil, errors.New("http: the response writer can't be hijacked")
 	}
 	return h.Hijack()
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -46,15 +47,13 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 	for _, f := range payload.Files {
 		path := filepath.Join(h.cfg.PayloadDir, id, "files", f.Name)
 		if err := addFileToZip(zw, f.Name, path); err != nil {
-			h.log.Error("zip file", "file", f.Name, "payload", id, "err", err)
-			// Abort the connection so the client sees a failed download. Returning
-			// normally would end the response as a valid ZIP missing this file, which
-			// the desktop would extract and acknowledge as delivered.
+			h.logDownloadFailure(r, "zip file", "file", f.Name, "payload", id, "err", err)
+			// Abort, or the desktop would get a valid ZIP missing this file and acknowledge it.
 			panic(http.ErrAbortHandler)
 		}
 	}
 	if err := zw.Close(); err != nil {
-		h.log.Error("finish zip", "payload", id, "err", err)
+		h.logDownloadFailure(r, "finish zip", "payload", id, "err", err)
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -96,10 +95,19 @@ func (h *Handler) AckPayload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// logDownloadFailure warns when the desktop went away mid-download and errors otherwise.
+func (h *Handler) logDownloadFailure(r *http.Request, msg string, args ...any) {
+	if r.Context().Err() != nil {
+		h.log.Warn(msg+": desktop disconnected", args...)
+		return
+	}
+	h.log.Error(msg, args...)
+}
+
 func addFileToZip(zw *zip.Writer, name, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("disk: %w", err)
 	}
 	defer f.Close()
 
