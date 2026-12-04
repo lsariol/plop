@@ -25,9 +25,11 @@ type Handler struct {
 	cfg        config.Config
 	log        *slog.Logger
 	webVersion string // hash of embedded web assets; injected into sw.js CACHE_NAME
+	pages      map[string][]byte
 }
 
 func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Store, cfg config.Config, log *slog.Logger) *Handler {
+	version := computeWebVersion()
 	return &Handler{
 		pool:       pool,
 		hub:        hub,
@@ -35,7 +37,8 @@ func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Stor
 		store:      store,
 		cfg:        cfg,
 		log:        log,
-		webVersion: computeWebVersion(),
+		webVersion: version,
+		pages:      renderPages(version),
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"regexp"
 
 	"github.com/lsariol/plop/internal/store"
-	"github.com/lsariol/plop/web"
 )
 
 // ServeCreateAccount shows the sign-up page, or sends people to login while sign-ups are closed.
@@ -16,7 +15,7 @@ func (h *Handler) ServeCreateAccount(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
-	http.ServeFileFS(w, r, web.Files, "createaccount.html")
+	h.servePage(w, r, "createaccount.html")
 }
 
 // RegistrationOpen tells the pages whether to offer sign-up.

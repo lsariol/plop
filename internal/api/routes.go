@@ -4,8 +4,6 @@ import (
 	"context"
 	"net/http"
 	"time"
-
-	"github.com/lsariol/plop/web"
 )
 
 func RegisterRoutes(
@@ -15,9 +13,7 @@ func RegisterRoutes(
 	requireSession func(http.Handler) http.Handler,
 	requireClient func(http.Handler) http.Handler,
 ) {
-	// Static files — served from the embedded FS compiled into the binary.
-	fileServer := http.FileServerFS(web.Files)
-	mux.Handle("/static/", http.StripPrefix("/static/", fileServer))
+	mux.Handle("/static/", http.StripPrefix("/static/", h.staticFiles()))
 
 	// Rate limiters — keyed by client IP, tied to server lifetime via ctx.
 	loginLimiter := newIPLimiter(ctx, 5, time.Minute)    // 5 attempts/min/IP
@@ -28,7 +24,7 @@ func RegisterRoutes(
 	codeLimiter := newIPLimiter(ctx, 10, time.Minute)    // pairing codes issued
 
 	// Public routes
-	mux.Handle("GET /{$}", serveFileFS("home.html"))
+	mux.Handle("GET /{$}", h.page("home.html"))
 	mux.HandleFunc("GET /login", h.ServeLogin)
 	mux.HandleFunc("GET /create-account", h.ServeCreateAccount)
 	mux.HandleFunc("GET /auth/registration", h.RegistrationOpen)
@@ -40,8 +36,8 @@ func RegisterRoutes(
 	mux.HandleFunc("GET /sw.js", h.ServeServiceWorker)
 
 	// PWA routes — session cookie required
-	mux.Handle("GET /app", requireSession(serveFileFS("app.html")))
-	mux.Handle("GET /settings", requireSession(serveFileFS("settings.html")))
+	mux.Handle("GET /app", requireSession(h.page("app.html")))
+	mux.Handle("GET /settings", requireSession(h.page("settings.html")))
 	mux.Handle("POST /upload", requireSession(withRateLimit(uploadLimiter, h.clientIP)(http.HandlerFunc(h.Upload))))
 	mux.Handle("POST /auth/logout", requireSession(http.HandlerFunc(h.Logout)))
 	mux.Handle("PUT /auth/password", requireSession(withRateLimit(passwordLimiter, h.clientIP)(http.HandlerFunc(h.ChangePassword))))
@@ -64,10 +60,4 @@ func RegisterRoutes(
 	mux.Handle("GET /payload/{id}", requireClient(http.HandlerFunc(h.GetPayload)))
 	mux.Handle("GET /payload/{id}/manifest", requireClient(http.HandlerFunc(h.GetManifest)))
 	mux.Handle("POST /payload/{id}/ack", requireClient(http.HandlerFunc(h.AckPayload)))
-}
-
-func serveFileFS(name string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, web.Files, name)
-	})
 }
