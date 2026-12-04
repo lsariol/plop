@@ -6,6 +6,9 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('deleteAccountBtn').addEventListener('click', showDeleteConfirm);
     document.getElementById('deleteCancelBtn').addEventListener('click', hideDeleteConfirm);
     document.getElementById('deleteConfirmBtn').addEventListener('click', doDeleteAccount);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') loadDesktops();
+    });
 });
 
 // ─── Paired Desktops ──────────────────────────────────────────────────────

@@ -38,6 +38,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadTransfers();
     connectStatusEvents();
     messageInput.focus();
+    // A computer coming online sends no event, so check now and then while the page is in view.
+    setInterval(() => {
+        if (document.visibilityState === 'visible') loadDesktops();
+    }, 30000);
 });
 
 function setupEventListeners() {
@@ -118,8 +122,14 @@ async function loadDesktops() {
     } catch (_) {
         return;
     }
+    const sameList = listKey(desktops) === listKey(state.desktops);
     state.desktops = desktops;
     $('onboarding').hidden = desktops.length > 0;
+    // Only the online state changed: leave the picker alone, in case it's open.
+    if (sameList && desktops.length > 0) {
+        showTargetState();
+        return;
+    }
 
     const previous = targetSelect.value || readStoredTarget();
     targetSelect.innerHTML = '';
@@ -136,6 +146,11 @@ async function loadDesktops() {
         targetSelect.value = keep.id;
     }
     showTargetState();
+}
+
+// listKey is what the picker shows of a list of desktops.
+function listKey(desktops) {
+    return desktops.map((d) => `${d.id}:${d.name}:${d.is_default}`).join('|');
 }
 
 function readStoredTarget() {
@@ -513,6 +528,7 @@ function connectStatusEvents() {
         if (ev.status === 'delivered') showStatus('Delivered.', 'success');
         if (ev.status === 'failed') showStatus(`Delivery failed${ev.error ? ': ' + ev.error : ''}.`, 'error');
         loadTransfers();
+        loadDesktops();
     });
     // Events missed while the stream was down are caught up from the list.
     es.addEventListener('open', () => {
