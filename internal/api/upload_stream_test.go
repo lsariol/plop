@@ -96,8 +96,7 @@ func TestUploadTextTooLong(t *testing.T) {
 	}
 }
 
-// The text is stored as message.txt. A user file with the same name must be
-// renamed regardless of which arrives first — neither may overwrite the other.
+// The message and a user file named message.txt never overwrite each other, whichever comes first.
 func TestUploadMessageTxtCollisionEitherOrder(t *testing.T) {
 	ts := newTestServer(t)
 	c := ts.loggedInClient(t, "alice", "correct-horse")
@@ -149,8 +148,7 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// A body with no Content-Length that exceeds the limit mid-stream must fail
-// with 413 and must not leave partial files on disk.
+// A streamed body over the limit fails with 413 and leaves no files behind.
 func TestUploadOversizedStreamedBodyCleansUp(t *testing.T) {
 	ts := newTestServer(t, func(c *config.Config) { c.MaxUploadBytes = 1 << 10 })
 	c := ts.loggedInClient(t, "alice", "correct-horse")
@@ -165,15 +163,13 @@ func TestUploadOversizedStreamedBodyCleansUp(t *testing.T) {
 	}
 }
 
-// Regression test for slow mobile uploads: the server-wide ReadTimeout must not
-// cut off an upload that Upload has extended the deadline for.
+// An upload outlasts the server's ReadTimeout, as slow phones need.
 func TestUploadOutlivesServerReadTimeout(t *testing.T) {
 	ts := newTestServerWith(t, func(s *http.Server) {
 		s.ReadTimeout = 400 * time.Millisecond
 		s.WriteTimeout = 400 * time.Millisecond
 	})
-	// Signed in through the store: a login over HTTP is itself slower than these
-	// timeouts under the race detector.
+	// Through the store: a login over HTTP is slower than these timeouts under -race.
 	ts.createUser(t, "alice", "correct-horse")
 	token, err := ts.store.CreateSession(context.Background(), "alice", time.Hour)
 	if err != nil {

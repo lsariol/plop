@@ -15,10 +15,7 @@ func NewHub() *Hub {
 	return &Hub{clients: make(map[string][]chan string)}
 }
 
-// Subscribe registers a listener for the given user. The returned channel
-// receives JSON event data strings and is closed when the hub ends the stream.
-// Call unsubscribe when the client disconnects. ok is false when the user
-// already has maxPerUser streams.
+// Subscribe returns a user's event channel and its unsubscribe, or ok false past maxPerUser streams.
 func (h *Hub) Subscribe(userID string) (events <-chan string, unsubscribe func(), ok bool) {
 	ch := make(chan string, 8)
 	h.mu.Lock()

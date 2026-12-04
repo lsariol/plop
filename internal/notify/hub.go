@@ -31,8 +31,7 @@ type Client struct {
 	log       *slog.Logger
 }
 
-// Hub tracks connected desktops. A client's send channel is closed only under
-// the write lock and sent to only under the read lock, so a send never races a close.
+// Hub tracks connected desktops; sends hold the read lock and closes the write lock, so they never race.
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[string]*Client
@@ -130,8 +129,7 @@ func (h *Hub) Send(clientID string, msg WSMessage) {
 	h.sendWhere(msg, func(c *Client) bool { return c.id == clientID })
 }
 
-// sendWhere queues msg for matching clients. A client whose buffer is full is
-// disconnected: it reconnects and asks for everything pending, so nothing is lost.
+// sendWhere queues msg for matching clients, disconnecting a full one so it resyncs.
 func (h *Hub) sendWhere(msg WSMessage, match func(*Client) bool) {
 	var stuck []string
 	h.mu.RLock()

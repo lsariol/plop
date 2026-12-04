@@ -179,8 +179,7 @@ func TestPairingCodeCaseInsensitive(t *testing.T) {
 	}
 }
 
-// Only the most recent code works: generating a new one revokes the user's
-// earlier unused codes, but never touches another user's.
+// A new code revokes the user's earlier unused ones, never another user's.
 func TestCreatePairingCodeRevokesPreviousCodes(t *testing.T) {
 	pool := testutil.NewTestDB(t)
 	ctx := context.Background()

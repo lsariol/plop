@@ -68,9 +68,7 @@ func Migrate(ctx context.Context, connString string, log *slog.Logger) error {
 	return nil
 }
 
-// adoptLegacy copies the old runner's records (plop.schema_migrations) into goose's
-// table the first time goose runs, so migrations already applied aren't run again.
-// The old table stays: an older release still reads it after a rollback.
+// adoptLegacy copies the old runner's records into goose's table once, keeping the old table for a rollback.
 func adoptLegacy(ctx context.Context, db *sql.DB, log *slog.Logger) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

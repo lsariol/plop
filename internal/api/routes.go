@@ -36,8 +36,7 @@ func RegisterRoutes(
 	mux.Handle("POST /auth/login", withRateLimit(loginLimiter, h.clientIP)(http.HandlerFunc(h.Login)))
 	mux.Handle("POST /auth/register", withRateLimit(registerLimiter, h.clientIP)(http.HandlerFunc(h.Register)))
 
-	// Service worker must be served from root so its scope covers the whole app.
-	// Served via a handler (not the static embed) so the asset hash is injected.
+	// Served from the root, so its scope is the whole app, by a handler that injects the asset hash.
 	mux.HandleFunc("GET /sw.js", h.ServeServiceWorker)
 
 	// PWA routes — session cookie required

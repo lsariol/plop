@@ -112,8 +112,7 @@ func TestRecordFailureGivesUpAfterMaxAttempts(t *testing.T) {
 	}
 }
 
-// An expired payload can't be downloaded or listed as pending, even before the
-// cleanup loop has run.
+// An expired payload can't be downloaded or listed, even before cleanup runs.
 func TestExpiredPayloadIsNotDeliverable(t *testing.T) {
 	l := newLifecycle(t, "alice")
 	ctx := context.Background()
@@ -219,8 +218,7 @@ func TestSweepOrphans(t *testing.T) {
 	}
 }
 
-// Regression: payloads.user_id had no ON DELETE CASCADE, so deleting a user with
-// waiting payloads failed.
+// Deleting a user with waiting payloads used to fail on a missing ON DELETE CASCADE.
 func TestDeleteUserWithPendingPayloads(t *testing.T) {
 	l := newLifecycle(t, "alice", "bob")
 	ctx := context.Background()

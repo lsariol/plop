@@ -79,8 +79,7 @@ func TestMigrateFreshDatabase(t *testing.T) {
 	}
 }
 
-// A database migrated by the old runner (prod before goose) keeps its data: the
-// four applied migrations are adopted, not run again, and only new ones run.
+// A database from the old runner keeps its data: its four migrations are adopted and only new ones run.
 func TestMigrateAdoptsOldRunnerRecords(t *testing.T) {
 	pool, dsn := freshSchema(t)
 	ctx := context.Background()

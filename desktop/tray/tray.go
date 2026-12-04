@@ -24,8 +24,7 @@ type State struct {
 	WizardPort    int           // local port of the config editor HTTP server
 }
 
-// Run starts the system tray. It must be called from the main goroutine and blocks
-// until the user clicks Quit.
+// Run starts the tray from the main goroutine and blocks until Quit.
 func Run(s *State) {
 	systray.Run(func() { onReady(s) }, func() {
 		slog.Info("tray exit")
@@ -36,8 +35,7 @@ func onReady(s *State) {
 	systray.SetIcon(iconBytes)
 	systray.SetTooltip("Plop — file transfer")
 
-	// Quit is registered first so it appears furthest from the cursor
-	// (tray menus open upward on Windows).
+	// Quit first, so it's furthest from the cursor in a menu that opens upward.
 	mQuit := systray.AddMenuItem("Quit Plop", "Stop the Plop desktop client")
 	systray.AddSeparator()
 

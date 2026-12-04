@@ -18,8 +18,7 @@ func New(ctx context.Context, dbURL string) (*pgxpool.Pool, error) {
 	}
 	cfg.MaxConns = maxConns
 
-	// Every new connection in the pool runs this on first use, so all
-	// unqualified table references resolve to the plop schema first.
+	// Unqualified table names resolve to the plop schema on every connection.
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(ctx, "SET search_path TO plop, public")
 		return err

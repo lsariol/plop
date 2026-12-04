@@ -10,9 +10,7 @@ import (
 	"github.com/lsariol/plop/internal/db"
 )
 
-// NewTestDB connects to TEST_DATABASE_URL, runs migrations, and registers a
-// cleanup that truncates all plop tables between tests. The test is skipped if
-// TEST_DATABASE_URL is not set.
+// NewTestDB migrates TEST_DATABASE_URL and empties plop's tables after each test; it skips when unset.
 func NewTestDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")

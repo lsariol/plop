@@ -11,9 +11,7 @@ import (
 	"github.com/lsariol/plop/web"
 )
 
-// computeWebVersion hashes all embedded web assets and returns the first 8
-// hex characters. Called once at startup — the result is stable for a given
-// binary and changes automatically whenever any web file is modified.
+// computeWebVersion returns the first 8 hex characters of a hash of the embedded web assets.
 func computeWebVersion() string {
 	h := sha256.New()
 	fs.WalkDir(web.Files, ".", func(path string, d fs.DirEntry, err error) error {
@@ -27,9 +25,7 @@ func computeWebVersion() string {
 	return hex.EncodeToString(h.Sum(nil))[:8]
 }
 
-// ServeServiceWorker serves sw.js with __ASSET_HASH__ replaced by the
-// build-time web version so CACHE_NAME changes automatically on each deploy.
-// Cache-Control: no-cache ensures the browser always revalidates the SW file.
+// ServeServiceWorker serves sw.js with the asset hash filled in and no-cache, so each deploy gets a fresh cache.
 func (h *Handler) ServeServiceWorker(w http.ResponseWriter, r *http.Request) {
 	raw, _ := fs.ReadFile(web.Files, "sw.js")
 	body := strings.ReplaceAll(string(raw), "__ASSET_HASH__", h.webVersion)

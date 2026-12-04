@@ -16,8 +16,7 @@ import (
 // ErrUserExists is returned by CreateUser when the username is already taken.
 var ErrUserExists = errors.New("username already taken")
 
-// dummyHash is compared against when a login names a user that does not exist,
-// so unknown and known usernames take the same time and can't be told apart.
+// dummyHash makes a login for an unknown user cost as much as for a known one.
 var dummyHash = sync.OnceValue(func() []byte {
 	h, _ := bcrypt.GenerateFromPassword([]byte("plop-dummy-password"), bcryptCost)
 	return h
@@ -31,8 +30,7 @@ func (s *Store) CreateUser(ctx context.Context, username, password string) error
 		return fmt.Errorf("bcrypt: hash password: %w", err)
 	}
 
-	// Usernames are case-sensitive keys, so refuse ones that differ from an
-	// existing account only by case (Alice vs alice).
+	// Refuse names that differ from an existing one only by case.
 	var taken bool
 	if err := s.pool.QueryRow(ctx,
 		`SELECT EXISTS(SELECT 1 FROM users WHERE lower(username) = lower($1))`,
@@ -69,9 +67,7 @@ func (s *Store) UpdatePassword(ctx context.Context, username, newHash string) er
 	return nil
 }
 
-// DeleteUser deletes a user with their sessions, desktops, pairing codes and
-// payloads, then removes the payloads' files. Files it can't remove are left to
-// the orphan sweep.
+// DeleteUser deletes a user and everything theirs, then their files, leaving failures to the orphan sweep.
 func (s *Store) DeleteUser(ctx context.Context, username string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

@@ -14,8 +14,7 @@ import (
 	"github.com/lsariol/blackboxlog"
 )
 
-// Middleware wraps the routes in what every request passes through, outermost
-// first: security headers, request logging, the cross-origin check.
+// Middleware wraps the routes in security headers, request logging and the cross-origin check, outermost first.
 func Middleware(publicOrigin string, log *slog.Logger, routes http.Handler) http.Handler {
 	return SecurityHeaders(publicOrigin, RequestLogger(log, RejectCrossOrigin(publicOrigin, routes)))
 }
@@ -76,10 +75,7 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
 }
 
-// RejectCrossOrigin refuses state-changing requests a browser sent from another
-// site, on top of the SameSite cookie: a foreign Origin, or Sec-Fetch-Site other
-// than same-origin. Requests without these headers (the desktop client, curl)
-// aren't browsers acting for a page and pass.
+// RejectCrossOrigin refuses changes a browser sent from another site; clients without browser headers pass.
 func RejectCrossOrigin(publicOrigin string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -97,8 +93,7 @@ func RejectCrossOrigin(publicOrigin string, next http.Handler) http.Handler {
 	})
 }
 
-// isOwnOrigin reports whether origin is this site: PUBLIC_ORIGIN when set,
-// otherwise the host the request was sent to.
+// isOwnOrigin reports whether origin is PUBLIC_ORIGIN, or else the request's host.
 func isOwnOrigin(origin, publicOrigin string, r *http.Request) bool {
 	if publicOrigin != "" {
 		return origin == publicOrigin
@@ -107,13 +102,7 @@ func isOwnOrigin(origin, publicOrigin string, r *http.Request) bool {
 	return err == nil && u.Host == r.Host
 }
 
-// SecurityHeaders sets the security response headers on every response.
-// publicOrigin (e.g. "https://plop.example.com") is optional; when set, its
-// WebSocket equivalent is added to the CSP connect-src.
-//
-// Everything outside /static/ and /sw.js is marked no-store so authenticated
-// pages and API responses are never kept in a browser or proxy cache. Handlers
-// that set their own Cache-Control (events, sw.js) override this.
+// SecurityHeaders sets the CSP and other headers, and no-store on everything but static files and sw.js.
 func SecurityHeaders(publicOrigin string, next http.Handler) http.Handler {
 	connectSrc := "'self'"
 	if wsOrigin := wsOriginFor(publicOrigin); wsOrigin != "" {
@@ -144,8 +133,7 @@ func SecurityHeaders(publicOrigin string, next http.Handler) http.Handler {
 	})
 }
 
-// wsOriginFor converts an http(s) origin to its ws(s) equivalent, or "" if
-// origin is empty or not http(s).
+// wsOriginFor returns origin's ws(s) equivalent, or "" if it isn't http(s).
 func wsOriginFor(origin string) string {
 	switch {
 	case strings.HasPrefix(origin, "https://"):

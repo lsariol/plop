@@ -21,8 +21,7 @@ import (
 	"github.com/lsariol/plop/internal/testutil"
 )
 
-// testServer is a fully wired Handler behind the real route table, backed by
-// the database named in TEST_DATABASE_URL (tests skip when it is unset).
+// testServer is a wired Handler behind the real routes, on TEST_DATABASE_URL; tests skip without it.
 type testServer struct {
 	*httptest.Server
 	store      *store.Store
@@ -37,8 +36,7 @@ func newTestServer(t *testing.T, mutate ...func(*config.Config)) *testServer {
 	return newTestServerWith(t, nil, mutate...)
 }
 
-// newTestServerWith is newTestServer plus a hook to adjust the underlying
-// http.Server (for example its timeouts) before it starts.
+// newTestServerWith is newTestServer with a hook to adjust the http.Server, such as its timeouts.
 func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...func(*config.Config)) *testServer {
 	t.Helper()
 	pool := testutil.NewTestDB(t)
@@ -76,8 +74,7 @@ func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...fun
 	return &testServer{Server: srv, store: s, hub: hub, payloadDir: payloadDir, cfg: cfg, sse: sseHub, pool: pool}
 }
 
-// client returns an HTTP client with its own cookie jar. It does not follow
-// redirects, so tests can assert on the redirect itself.
+// client returns an HTTP client with its own cookie jar that doesn't follow redirects.
 func (ts *testServer) client(t *testing.T) *http.Client {
 	t.Helper()
 	jar, err := cookiejar.New(nil)

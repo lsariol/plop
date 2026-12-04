@@ -10,8 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Transfer is what the sender sees of a payload: where it's going and where it
-// stands, without its contents.
+// Transfer is what the sender sees of a payload: destination and status, not contents.
 type Transfer struct {
 	ID          string         `json:"id"`
 	Status      string         `json:"status"`
@@ -108,8 +107,7 @@ func (s *Store) ListTransfers(ctx context.Context, userID string, limit int) ([]
 	return list, rows.Err()
 }
 
-// CancelTransfer stops a queued transfer; its files go in the next cleanup.
-// Anything no longer queued is ErrNotFound.
+// CancelTransfer stops a queued transfer, leaving its files to cleanup; anything else is ErrNotFound.
 func (s *Store) CancelTransfer(ctx context.Context, id, userID string) error {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE payloads SET status = 'canceled', acked = true, finished_at = now(), text = '',

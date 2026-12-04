@@ -73,9 +73,7 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// ValidateServerURL checks that raw is an http(s) URL and that anything other
-// than a loopback address uses https: the desktop token is sent on every
-// request, so plain http would expose it on the network.
+// ValidateServerURL requires an http(s) URL, and https except on loopback, since every request carries the token.
 func ValidateServerURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
@@ -94,8 +92,7 @@ func ValidateServerURL(raw string) error {
 	return fmt.Errorf("server_url must start with https://")
 }
 
-// Save writes cfg to path as TOML, replacing the file in one step so a crash
-// can't leave half a config. A one-time pairing code is never written back.
+// Save writes cfg as TOML in one step, without the one-time pairing code.
 func Save(path string, cfg Config) error {
 	cfg.PairingCode = ""
 	var buf bytes.Buffer
@@ -105,8 +102,7 @@ func Save(path string, cfg Config) error {
 	return WriteFileAtomic(path, buf.Bytes(), 0644)
 }
 
-// WriteFileAtomic writes data to a temporary file beside path and renames it
-// over path, so readers see the old file or the new one, never a partial one.
+// WriteFileAtomic writes beside path and renames over it, so readers never see a partial file.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {

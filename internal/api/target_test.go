@@ -132,8 +132,7 @@ func TestSendToAnotherUsersDesktopIsRefused(t *testing.T) {
 	}
 }
 
-// Revoking a desktop closes its live connection at once, cancels what was
-// waiting for it, and leaves the user's other desktops working.
+// Revoking a desktop closes its connection, cancels its waiting sends and leaves other desktops working.
 func TestRevokeClosesLiveConnection(t *testing.T) {
 	ts := newTestServer(t)
 	client := ts.loggedInClient(t, "alice", "correct-horse")

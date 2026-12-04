@@ -14,24 +14,16 @@ import (
 // ctxKey is an unexported type for context keys in this package.
 type ctxKey string
 
-// UsernameKey is the context key under which RequireSession stores the
-// authenticated username. Handlers can read it with:
-//
-//	username, _ := r.Context().Value(auth.UsernameKey).(string)
+// UsernameKey holds the username RequireSession authenticated.
 const UsernameKey ctxKey = "username"
 
-// DesktopUserKey is the context key under which RequireDesktopToken stores the
-// user ID associated with the authenticated desktop token.
+// DesktopUserKey holds the user of the desktop RequireDesktopToken authenticated.
 const DesktopUserKey ctxKey = "desktop_user"
 
-// DesktopIDKey is the context key under which RequireDesktopToken stores the
-// authenticated desktop's ID.
+// DesktopIDKey holds the ID of the desktop RequireDesktopToken authenticated.
 const DesktopIDKey ctxKey = "desktop_id"
 
-// RequireSession is middleware that protects a route behind a valid session cookie.
-// On success it stores the authenticated username in the request context under
-// UsernameKey before calling the next handler. Without one, page navigations are
-// redirected to /login and everything else gets a 401.
+// RequireSession puts the session's username under UsernameKey, or denies the request.
 func RequireSession(s *store.Store, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("session")
@@ -57,10 +49,7 @@ func RequireSession(s *store.Store, next http.Handler) http.Handler {
 	})
 }
 
-// denySession rejects a request without a valid session. Page navigations are
-// redirected to /login; everything else (fetch, XHR, EventSource) gets a 401
-// JSON body, because following a redirect would hand the caller the login page
-// with a 200 status.
+// denySession redirects page navigations to /login and gives the rest a 401, not a login page as a 200.
 func denySession(w http.ResponseWriter, r *http.Request) {
 	if isPageRequest(r) {
 		http.Redirect(w, r, "/login", http.StatusFound)
@@ -71,9 +60,7 @@ func denySession(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"error":"unauthorized"}`))
 }
 
-// isPageRequest reports whether the request is a browser page navigation.
-// Sec-Fetch-Mode is authoritative when present; older clients fall back to
-// an Accept header that asks for HTML.
+// isPageRequest reports a page navigation, by Sec-Fetch-Mode or else an Accept header asking for HTML.
 func isPageRequest(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
@@ -84,9 +71,7 @@ func isPageRequest(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
-// RequireDesktopToken is middleware that protects desktop routes (WS, payload download).
-// It looks up the Bearer token and stores the desktop's ID and owning user ID in
-// the request context.
+// RequireDesktopToken puts the Bearer token's desktop and user in the request context.
 func RequireDesktopToken(s *store.Store, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")

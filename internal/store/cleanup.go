@@ -11,8 +11,7 @@ import (
 )
 
 const (
-	// expiryGrace lets a download that started just before expiry finish before
-	// the payload's files are removed.
+	// expiryGrace lets a download started just before expiry finish.
 	expiryGrace = 30 * time.Minute
 	// receiptTTL is how long a finished payload's row is kept, without its files.
 	receiptTTL = 7 * 24 * time.Hour
@@ -63,8 +62,7 @@ func (s *Store) cleanupOnce(parent context.Context) {
 	}
 }
 
-// ExpirePayloads marks queued payloads past their expiry (plus a grace period
-// for downloads in progress) as expired. Their files go in RemoveFinishedFiles.
+// ExpirePayloads marks queued payloads past expiry plus grace as expired.
 func (s *Store) ExpirePayloads(ctx context.Context) error {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE payloads SET status = 'expired', acked = true, finished_at = now(), text = ''
@@ -80,8 +78,7 @@ func (s *Store) ExpirePayloads(ctx context.Context) error {
 	return nil
 }
 
-// RemoveFinishedFiles removes the files of payloads that are no longer queued,
-// retrying any that an earlier attempt couldn't remove.
+// RemoveFinishedFiles removes the files of payloads no longer queued, retrying earlier failures.
 func (s *Store) RemoveFinishedFiles(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id FROM payloads
@@ -125,8 +122,7 @@ func (s *Store) DeleteOldReceipts(ctx context.Context) error {
 	return nil
 }
 
-// SweepOrphans removes payload directories that no row claims: left by a crash
-// between writing files and recording them, or by a deleted account.
+// SweepOrphans removes payload directories no row claims, left by a crash or a deleted account.
 func (s *Store) SweepOrphans(ctx context.Context) error {
 	entries, err := os.ReadDir(s.payloadDir)
 	if err != nil {
