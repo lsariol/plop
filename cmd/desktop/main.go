@@ -25,15 +25,20 @@ import (
 func main() {
 	exeDir := getExeDir()
 
-	// Log to file next to the exe (stdout goes nowhere with -H windowsgui).
-	logFile, err := os.OpenFile(filepath.Join(exeDir, "plop.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
-	if err != nil {
-		logFile = os.Stderr
+	// The file alone: a tray app has no console, and a failed console write would stop every line.
+	var logOut io.Writer = os.Stderr
+	if logFile, err := os.OpenFile(filepath.Join(exeDir, "plop.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644); err == nil {
+		logOut = logFile
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(
-		io.MultiWriter(os.Stderr, logFile),
-		&slog.HandlerOptions{Level: slog.LevelInfo},
-	)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey && len(groups) == 0 {
+				a.Value = slog.TimeValue(a.Value.Time().UTC())
+			}
+			return a
+		},
+	})))
 
 	// ── Config ────────────────────────────────────────────────────────────────
 
