@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
-
-	"github.com/lsariol/plop/web"
 )
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +81,7 @@ func (h *Handler) ServeLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	http.ServeFileFS(w, r, web.Files, "login.html")
+	h.servePage(w, r, "login.html")
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
