@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -25,7 +26,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	upgrader := websocket.Upgrader{CheckOrigin: h.checkWSOrigin}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		h.log.Warn("ws upgrade refused", "err", err)
+		h.log.WarnContext(r.Context(), "ws upgrade refused", "err", err)
 		return
 	}
 
@@ -40,10 +41,10 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.store.TouchDesktop(r.Context(), desktop.ID); err != nil {
-		h.log.Warn("desktop last seen not recorded", "desktop_id", desktop.ID, "err", err)
+		h.log.WarnContext(r.Context(), "desktop last seen not recorded", "desktop_id", desktop.ID, "err", err)
 	}
-	h.log.Info("desktop connected", "client_id", clientID, "user", userID, "desktop_id", desktop.ID)
-	defer h.log.Info("desktop disconnected", "client_id", clientID, "user", userID, "desktop_id", desktop.ID)
+	h.log.InfoContext(r.Context(), "desktop connected", "client_id", clientID, "user", userID, "desktop_id", desktop.ID)
+	defer h.log.InfoContext(r.Context(), "desktop disconnected", "client_id", clientID, "user", userID, "desktop_id", desktop.ID)
 
 	conn.SetReadLimit(maxWSMessage)
 
@@ -58,7 +59,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		var msg notify.WSMessage
 		if err := conn.ReadJSON(&msg); err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway) {
-				h.log.Warn("ws unexpected close", "client_id", clientID, "err", err)
+				h.log.WarnContext(r.Context(), "ws unexpected close", "client_id", clientID, "err", err)
 			}
 			return
 		}
@@ -67,7 +68,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		case "hello":
 			payloads, err := h.store.PendingPayloads(r.Context(), desktop)
 			if err != nil {
-				h.log.Error("pending payloads", "client_id", clientID, "err", err)
+				h.log.ErrorContext(r.Context(), "pending payloads", "client_id", clientID, "err", err)
 				continue
 			}
 			pendingJSON, _ := json.Marshal(store.PendingMsg{Payloads: payloads})
@@ -76,30 +77,30 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 				Payload: pendingJSON,
 			})
 			if len(payloads) > 0 {
-				h.log.Info("sent pending payloads", "client_id", clientID, "count", len(payloads))
+				h.log.InfoContext(r.Context(), "sent pending payloads", "client_id", clientID, "count", len(payloads))
 			}
 
 		case "ack":
 			var ack store.AckMsg
 			if err := json.Unmarshal(msg.Payload, &ack); err != nil {
-				h.log.Warn("bad ack", "client_id", clientID, "err", err)
+				h.log.WarnContext(r.Context(), "bad ack", "client_id", clientID, "err", fmt.Errorf("json: %w", err))
 				continue
 			}
 			if ack.Success {
 				if err := h.markDelivered(r.Context(), ack.ID, desktop); err != nil {
-					h.log.Error("ack payload", "id", ack.ID, "err", err)
+					h.log.ErrorContext(r.Context(), "ack payload", "id", ack.ID, "err", err)
 				}
 			} else {
 				status, err := h.store.RecordFailure(r.Context(), ack.ID, desktop, ack.Error)
 				switch {
 				case errors.Is(err, store.ErrNotFound):
 				case err != nil:
-					h.log.Error("record failed delivery", "id", ack.ID, "err", err)
+					h.log.ErrorContext(r.Context(), "record failed delivery", "id", ack.ID, "err", err)
 				case status == "failed":
-					h.log.Warn("payload delivery given up", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
+					h.log.WarnContext(r.Context(), "payload delivery given up", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
 					h.publishStatus(userID, ack.ID, "failed", ack.Error)
 				default:
-					h.log.Warn("payload delivery failed, will retry", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
+					h.log.WarnContext(r.Context(), "payload delivery failed, will retry", "id", ack.ID, "client_id", clientID, "reason", ack.Error)
 				}
 			}
 		}

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -52,19 +53,19 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	if h.cfg.MaxPendingPayloads > 0 || h.cfg.MaxPendingBytes > 0 {
 		count, used, err := h.store.PendingUsage(r.Context(), userID)
 		if err != nil {
-			h.log.Error("pending usage", "user", userID, "err", err)
+			h.log.ErrorContext(r.Context(), "pending usage", "user", userID, "err", err)
 			writeError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		if h.cfg.MaxPendingPayloads > 0 && count >= h.cfg.MaxPendingPayloads {
-			h.log.Warn("upload rejected: pending payload quota", "user", userID, "pending", count)
+			h.log.WarnContext(r.Context(), "upload rejected: pending payload quota", "user", userID, "pending", count)
 			writeError(w, errQuotaFull, http.StatusTooManyRequests)
 			return
 		}
 		if h.cfg.MaxPendingBytes > 0 {
 			remaining := h.cfg.MaxPendingBytes - used
 			if remaining <= 0 {
-				h.log.Warn("upload rejected: pending bytes quota", "user", userID, "pending_bytes", used)
+				h.log.WarnContext(r.Context(), "upload rejected: pending bytes quota", "user", userID, "pending_bytes", used)
 				writeError(w, errQuotaFull, http.StatusTooManyRequests)
 				return
 			}
@@ -87,10 +88,10 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	deadline := time.Now().Add(uploadTimeout)
 	if err := rc.SetReadDeadline(deadline); err != nil {
-		h.log.Debug("upload: could not extend read deadline", "err", err)
+		h.log.DebugContext(r.Context(), "upload: could not extend read deadline", "err", fmt.Errorf("http: %w", err))
 	}
 	if err := rc.SetWriteDeadline(deadline.Add(time.Minute)); err != nil {
-		h.log.Debug("upload: could not extend write deadline", "err", err)
+		h.log.DebugContext(r.Context(), "upload: could not extend write deadline", "err", fmt.Errorf("http: %w", err))
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -103,7 +104,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	id := uuid.New().String()
 	pw, err := h.store.NewPayloadWriter(id)
 	if err != nil {
-		h.log.Error("create payload writer", "id", id, "err", err)
+		h.log.ErrorContext(r.Context(), "create payload writer", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -128,7 +129,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if err != nil {
-			h.writeUploadFailure(w, err, quotaBound)
+			h.writeUploadFailure(w, r, err, quotaBound)
 			return
 		}
 
@@ -141,7 +142,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			textSeen = true
 			b, err := io.ReadAll(io.LimitReader(part, maxTextBytes+1))
 			if err != nil {
-				h.writeUploadFailure(w, err, quotaBound)
+				h.writeUploadFailure(w, r, err, quotaBound)
 				return
 			}
 			if len(b) > maxTextBytes {
@@ -150,7 +151,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			}
 			text = string(b)
 			if err := pw.SetText(text); err != nil {
-				h.log.Error("write message", "id", id, "err", err)
+				h.log.ErrorContext(r.Context(), "write message", "id", id, "err", err)
 				writeError(w, "internal error", http.StatusInternalServerError)
 				return
 			}
@@ -158,7 +159,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		case "tags":
 			b, err := io.ReadAll(io.LimitReader(part, maxTagsBytes+1))
 			if err != nil {
-				h.writeUploadFailure(w, err, quotaBound)
+				h.writeUploadFailure(w, r, err, quotaBound)
 				return
 			}
 			if len(b) > maxTagsBytes {
@@ -174,7 +175,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		case "idempotency_key":
 			b, err := io.ReadAll(io.LimitReader(part, 100))
 			if err != nil {
-				h.writeUploadFailure(w, err, quotaBound)
+				h.writeUploadFailure(w, r, err, quotaBound)
 				return
 			}
 			key = strings.TrimSpace(string(b))
@@ -182,7 +183,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		case "desktop_id":
 			b, err := io.ReadAll(io.LimitReader(part, 100))
 			if err != nil {
-				h.writeUploadFailure(w, err, quotaBound)
+				h.writeUploadFailure(w, r, err, quotaBound)
 				return
 			}
 			desktopID = strings.TrimSpace(string(b))
@@ -199,10 +200,10 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			src := &errReader{r: part}
 			if err := pw.AddFile(part.FileName(), part.Header.Get("Content-Type"), src); err != nil {
 				if src.err != nil {
-					h.writeUploadFailure(w, src.err, quotaBound)
+					h.writeUploadFailure(w, r, src.err, quotaBound)
 					return
 				}
-				h.log.Error("write upload", "id", id, "err", err)
+				h.log.ErrorContext(r.Context(), "write upload", "id", id, "err", err)
 				writeError(w, "internal error", http.StatusInternalServerError)
 				return
 			}
@@ -241,13 +242,13 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.log.Error("save payload", "id", id, "err", err)
+		h.log.ErrorContext(r.Context(), "save payload", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	committed = true
 
-	h.log.Info("upload", "user", userID, "desktop_id", desktopID, "files", uploaded, "tags", tags, "ip", h.clientIP(r))
+	h.log.InfoContext(r.Context(), "upload", "user", userID, "desktop_id", desktopID, "files", uploaded, "tags", tags, "ip", h.clientIP(r))
 
 	// Counted as the pending list counts it: the message is saved as a file too.
 	fileCount := uploaded
@@ -280,11 +281,11 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) replyDuplicate(w http.ResponseWriter, r *http.Request, userID, key string) {
 	t, err := h.store.TransferByKey(r.Context(), key, userID)
 	if err != nil {
-		h.log.Error("find repeated upload", "user", userID, "err", err)
+		h.log.ErrorContext(r.Context(), "find repeated upload", "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	h.log.Info("upload repeated", "user", userID, "id", t.ID)
+	h.log.InfoContext(r.Context(), "upload repeated", "user", userID, "id", t.ID)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"id":                t.ID,
 		"desktop_id":        t.DesktopID,
@@ -298,7 +299,7 @@ func (h *Handler) targetDesktop(w http.ResponseWriter, r *http.Request, userID, 
 	if named != "" {
 		mine, err := h.store.DesktopBelongsTo(r.Context(), named, userID)
 		if err != nil {
-			h.log.Error("check upload target", "user", userID, "err", err)
+			h.log.ErrorContext(r.Context(), "check upload target", "user", userID, "err", err)
 			writeError(w, "internal error", http.StatusInternalServerError)
 			return "", false
 		}
@@ -310,7 +311,7 @@ func (h *Handler) targetDesktop(w http.ResponseWriter, r *http.Request, userID, 
 	}
 	id, err := h.store.DefaultDesktop(r.Context(), userID)
 	if err != nil {
-		h.log.Error("find default desktop", "user", userID, "err", err)
+		h.log.ErrorContext(r.Context(), "find default desktop", "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return "", false
 	}
@@ -318,7 +319,7 @@ func (h *Handler) targetDesktop(w http.ResponseWriter, r *http.Request, userID, 
 }
 
 // writeUploadFailure answers a body read error with 413 (too large), 408 (timeout) or 400.
-func (h *Handler) writeUploadFailure(w http.ResponseWriter, err error, quotaBound bool) {
+func (h *Handler) writeUploadFailure(w http.ResponseWriter, r *http.Request, err error, quotaBound bool) {
 	var maxBytesErr *http.MaxBytesError
 	var netErr net.Error
 	switch {
@@ -331,7 +332,7 @@ func (h *Handler) writeUploadFailure(w http.ResponseWriter, err error, quotaBoun
 	case errors.As(err, &netErr) && netErr.Timeout():
 		writeError(w, "upload timed out", http.StatusRequestTimeout)
 	default:
-		h.log.Warn("read upload", "err", err)
+		h.log.WarnContext(r.Context(), "read upload", "err", fmt.Errorf("http: %w", err))
 		writeError(w, "invalid upload", http.StatusBadRequest)
 	}
 }

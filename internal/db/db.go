@@ -20,8 +20,10 @@ func New(ctx context.Context, dbURL string) (*pgxpool.Pool, error) {
 
 	// Unqualified table names resolve to the plop schema on every connection.
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, "SET search_path TO plop, public")
-		return err
+		if _, err := conn.Exec(ctx, "SET search_path TO plop, public"); err != nil {
+			return fmt.Errorf("database: set search_path: %w", err)
+		}
+		return nil
 	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

@@ -12,11 +12,11 @@ func (h *Handler) GeneratePairingCode(w http.ResponseWriter, r *http.Request) {
 	userID := usernameFromCtx(r)
 	code, err := h.store.CreatePairingCode(r.Context(), userID)
 	if err != nil {
-		h.log.Error("generate pairing code", "user", userID, "err", err)
+		h.log.ErrorContext(r.Context(), "generate pairing code", "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	h.log.Info("pairing code generated", "user", userID)
+	h.log.InfoContext(r.Context(), "pairing code generated", "user", userID)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"code":       code,
@@ -46,17 +46,17 @@ func (h *Handler) PairDesktop(w http.ResponseWriter, r *http.Request) {
 
 	userID, token, err := h.store.PairDesktop(r.Context(), body.PairingCode, body.MachineName)
 	if errors.Is(err, store.ErrNotFound) {
-		h.log.Warn("invalid pairing code", "machine", body.MachineName, "ip", h.clientIP(r))
+		h.log.WarnContext(r.Context(), "invalid pairing code", "machine", body.MachineName, "ip", h.clientIP(r))
 		writeError(w, "invalid or expired pairing code", http.StatusBadRequest)
 		return
 	}
 	if err != nil {
-		h.log.Error("pair desktop", "err", err)
+		h.log.ErrorContext(r.Context(), "pair desktop", "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	h.log.Info("desktop paired", "machine", body.MachineName, "user", userID)
+	h.log.InfoContext(r.Context(), "desktop paired", "machine", body.MachineName, "user", userID)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"desktop_token": token})
 }

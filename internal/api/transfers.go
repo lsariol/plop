@@ -16,7 +16,7 @@ func (h *Handler) ListTransfers(w http.ResponseWriter, r *http.Request) {
 	userID := usernameFromCtx(r)
 	list, err := h.store.ListTransfers(r.Context(), userID, recentTransfers)
 	if err != nil {
-		h.log.Error("list transfers", "user", userID, "err", err)
+		h.log.ErrorContext(r.Context(), "list transfers", "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -32,7 +32,7 @@ func (h *Handler) GetTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.log.Error("get transfer", "user", userID, "err", err)
+		h.log.ErrorContext(r.Context(), "get transfer", "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -48,11 +48,11 @@ func (h *Handler) CancelTransfer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, "this transfer can no longer be canceled", http.StatusConflict)
 			return
 		}
-		h.log.Error("cancel transfer", "user", userID, "err", err)
+		h.log.ErrorContext(r.Context(), "cancel transfer", "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	h.log.Info("transfer canceled", "id", id, "user", userID)
+	h.log.InfoContext(r.Context(), "transfer canceled", "id", id, "user", userID)
 	h.publishStatus(userID, id, "canceled", "")
 	w.WriteHeader(http.StatusNoContent)
 }

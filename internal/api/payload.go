@@ -28,14 +28,14 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.log.Error("get payload", "id", id, "err", err)
+		h.log.ErrorContext(r.Context(), "get payload", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
 	// A large payload outlasts the server's WriteTimeout, so extend this response's deadline.
 	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(downloadTimeout)); err != nil {
-		h.log.Debug("download: could not extend write deadline", "err", err)
+		h.log.DebugContext(r.Context(), "download: could not extend write deadline", "err", fmt.Errorf("http: %w", err))
 	}
 
 	w.Header().Set("Content-Type", "application/zip")
@@ -52,7 +52,7 @@ func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := zw.Close(); err != nil {
-		h.logDownloadFailure(r, "finish zip", "payload", id, "err", err)
+		h.logDownloadFailure(r, "finish zip", "payload", id, "err", fmt.Errorf("zip: %w", err))
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -66,7 +66,7 @@ func (h *Handler) GetManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.log.Error("get manifest", "id", id, "err", err)
+		h.log.ErrorContext(r.Context(), "get manifest", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -86,7 +86,7 @@ func (h *Handler) AckPayload(w http.ResponseWriter, r *http.Request) {
 			writeError(w, "payload not found", http.StatusNotFound)
 			return
 		}
-		h.log.Error("ack payload", "id", id, "err", err)
+		h.log.ErrorContext(r.Context(), "ack payload", "id", id, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -97,10 +97,10 @@ func (h *Handler) AckPayload(w http.ResponseWriter, r *http.Request) {
 // logDownloadFailure warns when the desktop went away mid-download and errors otherwise.
 func (h *Handler) logDownloadFailure(r *http.Request, msg string, args ...any) {
 	if r.Context().Err() != nil {
-		h.log.Warn(msg+": desktop disconnected", args...)
+		h.log.WarnContext(r.Context(), msg+": desktop disconnected", args...)
 		return
 	}
-	h.log.Error(msg, args...)
+	h.log.ErrorContext(r.Context(), msg, args...)
 }
 
 func addFileToZip(zw *zip.Writer, name, path string) error {
@@ -113,11 +113,12 @@ func addFileToZip(zw *zip.Writer, name, path string) error {
 	// Store, don't deflate: uploads are mostly media that's already compressed.
 	fw, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
 	if err != nil {
-		return err
+		return fmt.Errorf("zip: %w", err)
 	}
-
-	_, err = io.Copy(fw, f)
-	return err
+	if _, err := io.Copy(fw, f); err != nil {
+		return fmt.Errorf("zip: %w", err)
+	}
+	return nil
 }
 
 // markDelivered records a delivery once and tells the browser; the WebSocket and REST acks both use it.
@@ -126,7 +127,7 @@ func (h *Handler) markDelivered(ctx context.Context, id string, d store.Desktop)
 	if err != nil || !newly {
 		return err
 	}
-	h.log.Info("payload delivered", "id", id, "user", d.UserID, "desktop_id", d.ID)
+	h.log.InfoContext(ctx, "payload delivered", "id", id, "user", d.UserID, "desktop_id", d.ID)
 	h.publishStatus(d.UserID, id, "delivered", "")
 	return nil
 }

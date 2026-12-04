@@ -2,6 +2,7 @@ package notify
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -169,7 +170,7 @@ func (c *Client) writePump() {
 			}
 			c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 			if err := c.conn.WriteJSON(msg); err != nil {
-				c.log.Info("desktop write failed", "client_id", c.id, "err", err)
+				c.log.Info("desktop write failed", "client_id", c.id, "err", fmt.Errorf("websocket: %w", err))
 				return
 			}
 		case <-ticker.C:

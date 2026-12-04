@@ -44,11 +44,11 @@ func Migrate(ctx context.Context, connString string, log *slog.Logger) error {
 
 	fsys, err := fs.Sub(migrationsFS, "migrations")
 	if err != nil {
-		return err
+		return fmt.Errorf("migrations: %w", err)
 	}
 	locker, err := lock.NewPostgresSessionLocker()
 	if err != nil {
-		return err
+		return fmt.Errorf("goose: %w", err)
 	}
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, fsys,
 		goose.WithTableName(migrationsTable),
@@ -60,7 +60,7 @@ func Migrate(ctx context.Context, connString string, log *slog.Logger) error {
 
 	results, err := provider.Up(ctx)
 	for _, r := range results {
-		log.Info("migration applied", "migration", r.Source.Path, "took", r.Duration.String())
+		log.Info("migration applied", "migration", r.Source.Path, "duration_ms", r.Duration.Milliseconds())
 	}
 	if err != nil {
 		return fmt.Errorf("database: applying migrations: %w", err)
@@ -114,7 +114,7 @@ func adoptLegacy(ctx context.Context, db *sql.DB, log *slog.Logger) error {
 
 	store, err := database.NewStore(goose.DialectPostgres, migrationsTable)
 	if err != nil {
-		return err
+		return fmt.Errorf("goose: %w", err)
 	}
 	if err := store.CreateVersionTable(ctx, tx); err != nil {
 		return fmt.Errorf("database: creating the migrations table: %w", err)

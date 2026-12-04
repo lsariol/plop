@@ -50,16 +50,16 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	if err := h.store.CreateUser(r.Context(), body.Username, body.Password); err != nil {
 		if errors.Is(err, store.ErrUserExists) {
-			h.log.Warn("register conflict", "user", body.Username, "ip", h.clientIP(r))
+			h.log.WarnContext(r.Context(), "register conflict", "user", body.Username, "ip", h.clientIP(r))
 			writeError(w, "username already taken", http.StatusConflict)
 			return
 		}
-		h.log.Error("register user", "user", body.Username, "err", err)
+		h.log.ErrorContext(r.Context(), "register user", "user", body.Username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	h.log.Info("register", "user", body.Username, "ip", h.clientIP(r))
+	h.log.InfoContext(r.Context(), "register", "user", body.Username, "ip", h.clientIP(r))
 	w.WriteHeader(http.StatusCreated)
 }
 
