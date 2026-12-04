@@ -104,8 +104,6 @@ docker run -d --name plop-test-db -e POSTGRES_PASSWORD=test -e POSTGRES_DB=plop_
 TEST_DATABASE_URL='postgres://postgres:test@localhost:5433/plop_test?sslmode=disable' go test -p 1 ./...
 ```
 
-`scripts/check.sh` runs vet for Linux and Windows and the tests; `.githooks/pre-push` runs it
-before each push once you set `git config core.hooksPath .githooks`.
 `go run ./cmd/genicons` regenerates the icons from `assets/icons/plop1.png`.
 
 ## Deployment

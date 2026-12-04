@@ -2,7 +2,6 @@
 .git
 .gitignore
 .gitattributes
-.githooks
 .vscode
 .env
 .env.*
