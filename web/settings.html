@@ -54,22 +54,23 @@
 
     <!-- Change Password -->
     <div class="card">
-      <div class="form-group" style="margin-bottom: 0;">
+      <form id="changePasswordForm" class="form-group" style="margin-bottom: 0;" novalidate>
         <label>Change Password</label>
         <p class="helper-text" style="text-align:left; margin-bottom: 1rem;">
           Update the password for your Plop account. Your other devices are signed out.
         </p>
         <div style="display:flex; flex-direction:column; gap:0.75rem; margin-bottom:1rem;">
+          <input type="text" name="username" class="account-username" autocomplete="username" hidden>
           <input type="password" id="currentPassword" class="input"
                  placeholder="Current password" autocomplete="current-password">
           <input type="password" id="newPassword" class="input"
                  placeholder="New password (min 8 characters)" autocomplete="new-password" minlength="8">
         </div>
         <div id="passwordStatus" class="status" role="status" aria-live="polite" style="margin-bottom:0.75rem;"></div>
-        <button type="button" class="btn" id="changePasswordBtn" style="width:100%;">
+        <button type="submit" class="btn" id="changePasswordBtn" style="width:100%;">
           Change Password
         </button>
-      </div>
+      </form>
     </div>
 
     <!-- Sign Out -->
@@ -99,10 +100,11 @@
             Delete Account
           </button>
         </div>
-        <div id="deleteAccountConfirm" style="display:none;">
+        <form id="deleteAccountConfirm" style="display:none;" novalidate>
           <p class="helper-text" style="text-align:left; margin-bottom:0.75rem; color: var(--error);">
             Enter your password to confirm deletion.
           </p>
+          <input type="text" name="username" class="account-username" autocomplete="username" hidden>
           <input type="password" id="deletePassword" class="input"
                  placeholder="Your password" autocomplete="current-password"
                  style="margin-bottom:0.75rem;">
@@ -111,12 +113,12 @@
             <button type="button" class="btn btn-outline" id="deleteCancelBtn" style="flex:1;">
               Cancel
             </button>
-            <button type="button" class="btn" id="deleteConfirmBtn"
+            <button type="submit" class="btn" id="deleteConfirmBtn"
                     style="flex:1; background:var(--error); border-color:var(--error);">
               Yes, delete my account
             </button>
           </div>
-        </div>
+        </form>
       </div>
     </div>
 
