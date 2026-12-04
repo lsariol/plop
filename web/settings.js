@@ -1,15 +1,26 @@
 document.addEventListener('DOMContentLoaded', () => {
     loadDesktops();
+    fillUsername();
     document.getElementById('pairBtn').addEventListener('click', generatePairingCode);
     document.getElementById('logoutBtn').addEventListener('click', doLogout);
-    document.getElementById('changePasswordBtn').addEventListener('click', doChangePassword);
+    document.getElementById('changePasswordForm').addEventListener('submit', (e) => { e.preventDefault(); doChangePassword(); });
     document.getElementById('deleteAccountBtn').addEventListener('click', showDeleteConfirm);
     document.getElementById('deleteCancelBtn').addEventListener('click', hideDeleteConfirm);
-    document.getElementById('deleteConfirmBtn').addEventListener('click', doDeleteAccount);
+    document.getElementById('deleteAccountConfirm').addEventListener('submit', (e) => { e.preventDefault(); doDeleteAccount(); });
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') loadDesktops();
     });
 });
+
+// fillUsername tells password managers whose password the forms hold.
+async function fillUsername() {
+    try {
+        const res = await fetch('/session', { credentials: 'include' });
+        if (!res.ok) return;
+        const { username } = await res.json();
+        document.querySelectorAll('.account-username').forEach((el) => { el.value = username || ''; });
+    } catch (_) { /* only a hint for password managers */ }
+}
 
 // ─── Paired Desktops ──────────────────────────────────────────────────────
 
