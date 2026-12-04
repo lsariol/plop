@@ -127,7 +127,10 @@ func checkPayloadDir(dir string) error {
 		return fmt.Errorf("disk: %s isn't writable: %w: check the volume's owner (the server runs as 10001)", dir, err)
 	}
 	f.Close()
-	return os.Remove(f.Name())
+	if err := os.Remove(f.Name()); err != nil {
+		return fmt.Errorf("disk: %w", err)
+	}
+	return nil
 }
 
 // runHealth asks the server in this container; the compose healthcheck runs it.

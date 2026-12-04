@@ -152,7 +152,10 @@ func (s *Store) GetUserDesktops(ctx context.Context, userID string) ([]DesktopIn
 		}
 		list = append(list, d)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("database: list desktops: %w", err)
+	}
+	return list, nil
 }
 
 // DefaultDesktop returns the user's default desktop ID, or "" if they have none.

@@ -355,7 +355,10 @@ func (s *Store) PendingPayloads(ctx context.Context, d Desktop) ([]PayloadReadyM
 			FileCount: len(files),
 		})
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("database: list pending payloads: %w", err)
+	}
+	return result, nil
 }
 
 // writeFile streams r into a new file and returns its size and hex SHA-256.

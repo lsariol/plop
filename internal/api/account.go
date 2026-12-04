@@ -30,7 +30,7 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	ok, err := h.store.Authenticate(r.Context(), username, body.CurrentPassword)
 	if err != nil {
-		h.log.Error("change password: authenticate", "user", username, "err", err)
+		h.log.ErrorContext(r.Context(), "change password: authenticate", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -41,13 +41,13 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	newHash, err := bcrypt.GenerateFromPassword([]byte(body.NewPassword), 12)
 	if err != nil {
-		h.log.Error("change password: hash", "user", username, "err", err)
+		h.log.ErrorContext(r.Context(), "change password: hash", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
 	if err := h.store.UpdatePassword(r.Context(), username, string(newHash)); err != nil {
-		h.log.Error("change password: update", "user", username, "err", err)
+		h.log.ErrorContext(r.Context(), "change password: update", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -55,19 +55,19 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// Every other login ends; this browser gets a fresh session.
 	h.sseHub.CloseUser(username)
 	if err := h.store.DeleteUserSessions(r.Context(), username); err != nil {
-		h.log.Error("change password: end other sessions", "user", username, "err", err)
+		h.log.ErrorContext(r.Context(), "change password: end other sessions", "user", username, "err", err)
 		writeError(w, "your password was changed, but other devices are still signed in: sign out and in again", http.StatusInternalServerError)
 		return
 	}
 	token, err := h.store.CreateSession(r.Context(), username, sessionTTL)
 	if err != nil {
-		h.log.Error("change password: new session", "user", username, "err", err)
+		h.log.ErrorContext(r.Context(), "change password: new session", "user", username, "err", err)
 		h.setSessionCookie(w, r, "")
 	} else {
 		h.setSessionCookie(w, r, token)
 	}
 
-	h.log.Info("password changed", "user", username, "ip", h.clientIP(r))
+	h.log.InfoContext(r.Context(), "password changed", "user", username, "ip", h.clientIP(r))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -89,7 +89,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 
 	ok, err := h.store.Authenticate(r.Context(), username, body.Password)
 	if err != nil {
-		h.log.Error("delete account: authenticate", "user", username, "err", err)
+		h.log.ErrorContext(r.Context(), "delete account: authenticate", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -99,14 +99,14 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.store.DeleteUser(r.Context(), username); err != nil {
-		h.log.Error("delete account: delete user", "user", username, "err", err)
+		h.log.ErrorContext(r.Context(), "delete account: delete user", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
 	h.hub.CloseUser(username)
 	h.sseHub.CloseUser(username)
-	h.log.Info("account deleted", "user", username, "ip", h.clientIP(r))
+	h.log.InfoContext(r.Context(), "account deleted", "user", username, "ip", h.clientIP(r))
 
 	h.setSessionCookie(w, r, "")
 	w.WriteHeader(http.StatusNoContent)

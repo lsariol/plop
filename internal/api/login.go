@@ -26,24 +26,24 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	authenticated, err := h.store.Authenticate(r.Context(), body.Username, body.Password)
 	if err != nil {
-		h.log.Error("authenticate", "user", body.Username, "err", err)
+		h.log.ErrorContext(r.Context(), "authenticate", "user", body.Username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	if !authenticated {
-		h.log.Warn("login failed", "user", body.Username, "ip", h.clientIP(r))
+		h.log.WarnContext(r.Context(), "login failed", "user", body.Username, "ip", h.clientIP(r))
 		writeError(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
 
 	token, err := h.store.CreateSession(r.Context(), body.Username, sessionTTL)
 	if err != nil {
-		h.log.Error("create session", "user", body.Username, "err", err)
+		h.log.ErrorContext(r.Context(), "create session", "user", body.Username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	h.log.Info("login", "user", body.Username, "ip", h.clientIP(r))
+	h.log.InfoContext(r.Context(), "login", "user", body.Username, "ip", h.clientIP(r))
 
 	h.setSessionCookie(w, r, token)
 	w.WriteHeader(http.StatusOK)
@@ -94,12 +94,12 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.store.DeleteSession(r.Context(), cookie.Value); err != nil {
-		h.log.Error("delete session", "err", err)
+		h.log.ErrorContext(r.Context(), "delete session", "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	h.log.Info("logout", "user", usernameFromCtx(r), "ip", h.clientIP(r))
+	h.log.InfoContext(r.Context(), "logout", "user", usernameFromCtx(r), "ip", h.clientIP(r))
 	// Open event streams reconnect; the one from this browser is then refused.
 	h.sseHub.CloseUser(usernameFromCtx(r))
 	h.setSessionCookie(w, r, "")

@@ -104,7 +104,10 @@ func (s *Store) ListTransfers(ctx context.Context, userID string, limit int) ([]
 		}
 		list = append(list, t)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("database: list transfers: %w", err)
+	}
+	return list, nil
 }
 
 // CancelTransfer stops a queued transfer, leaving its files to cleanup; anything else is ErrNotFound.

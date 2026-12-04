@@ -12,7 +12,7 @@ func (h *Handler) GetDesktops(w http.ResponseWriter, r *http.Request) {
 	userID := usernameFromCtx(r)
 	desktops, err := h.store.GetUserDesktops(r.Context(), userID)
 	if err != nil {
-		h.log.Error("get desktops", "user", userID, "err", err)
+		h.log.ErrorContext(r.Context(), "get desktops", "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -35,13 +35,13 @@ func (h *Handler) DeleteDesktop(w http.ResponseWriter, r *http.Request) {
 			writeError(w, "desktop not found", http.StatusNotFound)
 			return
 		}
-		h.log.Error("delete desktop", "desktop_id", desktopID, "user", userID, "err", err)
+		h.log.ErrorContext(r.Context(), "delete desktop", "desktop_id", desktopID, "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
 	h.hub.CloseDesktop(desktopID)
-	h.log.Info("desktop revoked", "desktop_id", desktopID, "user", userID)
+	h.log.InfoContext(r.Context(), "desktop revoked", "desktop_id", desktopID, "user", userID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -55,7 +55,7 @@ func (h *Handler) SetDefaultDesktop(w http.ResponseWriter, r *http.Request) {
 			writeError(w, "desktop not found", http.StatusNotFound)
 			return
 		}
-		h.log.Error("set default desktop", "desktop_id", desktopID, "user", userID, "err", err)
+		h.log.ErrorContext(r.Context(), "set default desktop", "desktop_id", desktopID, "user", userID, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
