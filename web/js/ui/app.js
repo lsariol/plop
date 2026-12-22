@@ -110,7 +110,16 @@ $('backButton').addEventListener('click', () => history.back());
 window.addEventListener('popstate', render);
 $('outdatedButton').addEventListener('click', () => location.reload());
 
-function wake() {
+/** Another tab gave this device other keys, or took them away. */
+let replaced = false;
+account.addEventListener('replaced', () => {
+    replaced = true;
+    location.reload();
+});
+
+async function wake() {
+    await account.checkTabs().catch(() => {}); // the browser's storage may be asleep still
+    if (replaced) return;
     account.events.wake();
     outbox.wake();
 }
@@ -121,7 +130,7 @@ window.addEventListener('online', wake);
 window.addEventListener('pageshow', wake);
 window.addEventListener('focus', wake);
 window.addEventListener('beforeunload', (event) => {
-    if (outbox.busy) event.preventDefault();
+    if (outbox.busy && !replaced) event.preventDefault();
 });
 
 async function start() {
