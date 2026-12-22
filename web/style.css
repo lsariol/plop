@@ -437,6 +437,7 @@ input[aria-invalid="true"] {
 .row-main {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .row-title {
@@ -638,12 +639,6 @@ main:has(#settingsView:not([hidden])) .notices {
 
 .device-id {
   color: var(--soft);
-}
-
-.device-id strong {
-  color: var(--text);
-  font-family: ui-monospace, Menlo, Consolas, monospace;
-  letter-spacing: 0.05em;
 }
 
 /* ─── Dialogs ────────────────────────────────────────────────────────────── */

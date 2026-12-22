@@ -1,7 +1,7 @@
 // Comparing six digits, on a device that's already in the account.
 
-import { shortId } from '../engine/account.js';
-import { $, busy, el, openDialog, setError, setText, show } from './dom.js';
+import { $, busy, openDialog, setError, setText, show } from './dom.js';
+import { deviceText } from './settings.js';
 import { problem } from './words.js';
 
 const dialog = $('compareDialog');
@@ -47,10 +47,11 @@ export function createCompare({ account, introductions }) {
         if (!dialog.open || !peer) return;
 
         const name = account.nameOf(peer);
+        const device = account.device(peer);
         const digits = !comparison?.ended && comparison?.digits;
-        const added = comparison?.agreed && account.device(peer)?.state === 'trusted';
-        setText($('compareTitle'), `Add “${name}”`);
-        $('compareId').replaceChildren('It says it is ', el('strong', {}, shortId(peer)));
+        const added = comparison?.agreed && device?.state === 'trusted';
+        setText($('compareTitle'), `Approve “${name}”`);
+        setText($('compareId'), device ? deviceText(device) : '');
         setText($('compareNumber'), digits || '');
         show($('compareNumber'), Boolean(digits) && !comparison.agreed);
         show($('compareMatch'), Boolean(digits) && !comparison.agreed);

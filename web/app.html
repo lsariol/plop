@@ -119,7 +119,7 @@
           <p id="waitingAgreed" role="status" hidden>Now choose “They match” on your other device too.</p>
           <div class="buttons" id="waitingButtons">
             <button type="button" id="waitingMatch" class="button">They match</button>
-            <button type="button" id="waitingDiffer" class="button quiet">They don't</button>
+            <button type="button" id="waitingDiffer" class="button quiet">They don't match</button>
           </div>
         </div>
         <p id="waitingError" class="error" role="alert" hidden></p>
@@ -226,7 +226,7 @@
     <p id="compareError" class="error" role="alert" hidden></p>
     <div class="buttons">
       <button type="button" id="compareMatch" class="button" hidden>They match</button>
-      <button type="button" id="compareDiffer" class="button quiet" hidden>They don't</button>
+      <button type="button" id="compareDiffer" class="button quiet" hidden>They don't match</button>
       <button type="button" id="compareAgain" class="button" hidden>Compare again</button>
       <button type="button" id="compareClose" class="button quiet">Cancel</button>
     </div>
@@ -237,7 +237,7 @@
       <h2 id="removeTitle" tabindex="-1"></h2>
       <p>It's signed out at once, and what's on its way to it is canceled. To come back it has to be added again.</p>
       <div id="removeLost" hidden>
-        <p>Only that device vouched for these. Keep the ones you know:</p>
+        <p>Only that device approved these, so your devices would stop trusting them too. Keep only those you know.</p>
         <div id="removeChoices"></div>
       </div>
       <p id="removeError" class="error" role="alert" hidden></p>

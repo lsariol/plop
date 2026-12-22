@@ -22,7 +22,7 @@ export function createNotices({ account, introductions, compare, removeDevice })
     });
 
     const button = (text, act, kind = 'quiet') =>
-        el('button', { type: 'button', className: `button small ${kind}`, onclick: ({ currentTarget }) => busy(currentTarget, act) }, text);
+        el('button', { type: 'button', className: `button small ${kind}`, onclick: act }, text);
 
     function isWaiting(device) {
         if (device.state !== 'pending') return false;
@@ -37,31 +37,31 @@ export function createNotices({ account, introductions, compare, removeDevice })
 
     function joining(device) {
         return card(`joining ${device.id}`, `“${device.name}” wants to join your account`,
-            `${deviceText(device)}. If this isn't you, turn it away and choose a new password: whoever it is knows yours.`,
-            button('Compare', () => compare.start(device.id), ''),
-            button('Turn away', async () => {
+            `${deviceText(device)}. Approve it only if it's yours and you're signing in on it right now. If not, turn it away and choose a new password: whoever it is knows yours.`,
+            button('Approve', () => compare.start(device.id), ''),
+            button('Turn away', ({ currentTarget }) => busy(currentTarget, async () => {
                 try {
                     await introductions.refuse(device.id);
                 } catch (err) {
                     tell(problem(err));
                 }
-            }, 'danger'));
+            }), 'danger'));
     }
 
     function fromNotice(notice) {
         const { kind, device, name, by, at } = notice;
         const ok = button('OK', () => account.dismiss(notice));
-        const who = device && `“${name}” (${shortId(device)})`;
+        const who = device && `“${name}” (code ${shortId(device)})`;
         switch (kind) {
             case 'added':
-                return card(notice.key, 'A device was added', `${who} was added by ${names(by)}. If you don't know it, remove it.`,
+                return card(notice.key, 'A device was added', `${who} was approved by ${names(by)}. If you don't know it, remove it.`,
                     ok, button('Remove it', () => removeDevice(device), 'danger'));
             case 'removed':
                 return card(notice.key, 'A device was removed', `${who} was removed by ${names(by)}.`, ok);
             case 'lost':
                 return card(notice.key, `This device no longer trusts “${name}”`,
-                    `The device that had added ${who} was removed. If you know it, compare a number to add it again.`,
-                    account.device(device) ? button('Compare', () => compare.start(device), '') : null, ok);
+                    `The device that had approved ${who} was removed. If you know it, approve it again.`,
+                    account.device(device) ? button('Approve', () => compare.start(device), '') : null, ok);
             default:
                 return card(notice.key, 'Your password was changed',
                     `${by ? `It was changed on ${by === 'this device' ? by : `“${by}”`}` : 'The server changed it'}, ${when(at)}. If that wasn't you, choose a new one in Settings and check your devices.`, ok);

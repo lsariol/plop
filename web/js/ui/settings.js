@@ -7,7 +7,7 @@ import { $, ask, busy, el, openDialog, setError, setText, show, updateList } fro
 import { ago, duration, names, problem, size } from './words.js';
 
 /** What a device says it is and the part of its ID that nobody can make up. */
-export const deviceText = (d) => [platformName(d.platform), shortId(d.id)].filter(Boolean).join(', ');
+export const deviceText = (d) => [platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
 export function createSettings({ account, introductions, outbox, compare, invite, tell }) {
     let removing = null;
@@ -64,14 +64,14 @@ export function createSettings({ account, introductions, outbox, compare, invite
         await account.removeDevice(removing, new Set(chosen().filter((c) => c.value === 'keep').map((c) => c.name)));
     });
 
-    /** Asks before removing a device, and what to do with those only it vouched for. */
+    /** Asks before removing a device, and what to do with those only it approved. */
     function removeDevice(id) {
         const lost = account.lostWith(id);
         removing = id;
         setText($('removeTitle'), `Remove “${account.nameOf(id)}”?`);
         show($('removeLost'), lost.length > 0);
         $('removeChoices').replaceChildren(...lost.map((d) => el('fieldset', { className: 'choice' },
-            el('legend', {}, el('strong', {}, d.name), el('br'), el('span', { className: 'soft' }, `${deviceText(d)}, added by ${names(account.approversOf(d.id))}`)),
+            el('legend', {}, el('strong', {}, d.name), el('br'), el('span', { className: 'soft' }, `${deviceText(d)}, approved by ${names(account.approversOf(d.id))}`)),
             el('div', { className: 'options' },
                 el('label', {}, el('input', { type: 'radio', name: d.id, value: 'keep' }), 'Keep'),
                 el('label', {}, el('input', { type: 'radio', name: d.id, value: 'remove' }), 'Remove too')))));
@@ -82,28 +82,22 @@ export function createSettings({ account, introductions, outbox, compare, invite
     function stateOf(d) {
         if (d.id === account.me) return 'This device';
         if (d.state === 'pending') return `Wants to join, since ${ago(d.created_at)}`;
-        if (!account.trusted.has(d.id)) return "This device doesn't trust it. If you know it, compare a number.";
+        if (!account.trusted.has(d.id)) return "This device doesn't trust it. If you know it, approve it.";
         if (!d.keysValid) return "Its keys don't check out, so nothing is sent to it.";
         const by = account.approversOf(d.id);
-        return by.length > 0 ? `Added by ${names(by)}` : '';
+        return by.length > 0 ? `Approved by ${names(by)}` : '';
     }
 
     function buttonsFor(d) {
         const button = (text, act, kind = 'quiet') => el('button', {
-            type: 'button', className: `button small ${kind}`, 'aria-label': `${text} ${d.name}`, onclick: ({ currentTarget }) => busy(currentTarget, act),
+            type: 'button', className: `button small ${kind}`, 'aria-label': `${text} ${d.name}`, onclick: act,
         }, text);
         if (d.state === 'pending') {
-            return [button('Compare', () => compare.start(d.id), ''), button('Turn away', async () => {
-                try {
-                    await introductions.refuse(d.id);
-                } catch (err) {
-                    tell(problem(err));
-                }
-            }, 'danger')];
+            return [button('Approve', () => compare.start(d.id), ''), button('Turn away', ({ currentTarget }) => run(currentTarget, () => introductions.refuse(d.id)), 'danger')];
         }
         const buttons = [button('Rename', () => rename(d))];
         if (d.id === account.me) return buttons;
-        if (!account.trusted.has(d.id)) buttons.unshift(button('Compare', () => compare.start(d.id), ''));
+        if (!account.trusted.has(d.id)) buttons.unshift(button('Approve', () => compare.start(d.id), ''));
         buttons.push(button('Remove', () => removeDevice(d.id), 'danger'));
         return buttons;
     }

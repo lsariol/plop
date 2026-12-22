@@ -54,7 +54,7 @@ export function createInvite({ account, introductions, compare, removeDevice }) 
         updateList($('inviteWaiting'), waiting, (d) => d.id,
             (d) => el('li', { className: 'row' },
                 el('div', { className: 'row-main' }, el('p', { className: 'row-title' }), el('p', { className: 'row-text' })),
-                el('button', { type: 'button', className: 'button small', onclick: () => { dialog.close(); compare.start(d.id); } }, 'Compare')),
+                el('button', { type: 'button', className: 'button small', onclick: () => { dialog.close(); compare.start(d.id); } }, 'Approve')),
             (row, d) => {
                 setText(row.querySelector('.row-title'), `“${d.name}” wants to join`);
                 setText(row.querySelector('.row-text'), deviceText(d));
