@@ -14,6 +14,8 @@ const STATES = {
 /** Problems with the files themselves, which sending again wouldn't solve. */
 const FILE_PROBLEMS = ['changed', 'unreadable'];
 
+const OUTDATED = 'Plop on that device is too old. Update it there, then send it again.';
+
 const FAILED = {
     changed: 'a file changed or moved. Choose it again.',
     unreadable: "a file can't be read any more. Choose it again.",
@@ -26,7 +28,10 @@ const FAILED = {
     destination_revoked: 'that device was removed from your account.',
     destination_gone: "that device isn't in your account any more.",
     sender_revoked: 'this device was removed from the account.',
-    disk_full: 'the disk there is full.',
+    unsupported_version: OUTDATED,
+    unsupported_codec: OUTDATED,
+    ...Object.fromEntries(['invalid_signature', 'cannot_open', 'invalid_manifest', 'invalid_chunk', 'wrong_size', 'invalid_trailer', 'digest_mismatch']
+        .map((reason) => [reason, 'it arrived damaged and was thrown away. Send it again.'])),
 };
 
 function words(send, account) {
