@@ -109,7 +109,8 @@ func main() {
 	stop()
 
 	log.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Docker kills the container 10 seconds after SIGTERM.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Warn("shutdown cut short", "err", fmt.Errorf("http: %w", err))
