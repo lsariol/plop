@@ -325,3 +325,15 @@ func TestTrailerCountsFiles(t *testing.T) {
 		t.Error("accepted for two files")
 	}
 }
+
+// A newer version may change any field but v.
+func TestNewerVersions(t *testing.T) {
+	s := NewSealer(NewID(), NewContentKey())
+	newer := []byte(`{"v":2,"files":"elsewhere","digests":7}`)
+	if _, err := OpenManifest(s, s.SealManifest(newer)); !errors.Is(err, ErrVersion) {
+		t.Errorf("a newer manifest: %v", err)
+	}
+	if _, err := OpenTrailer(s, s.SealTrailer(newer), 1); !errors.Is(err, ErrVersion) {
+		t.Errorf("a newer trailer: %v", err)
+	}
+}
