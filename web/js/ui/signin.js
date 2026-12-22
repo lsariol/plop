@@ -130,7 +130,8 @@ export function createSignIn({ account }) {
     }
 
     $('deviceName').value = suggestedName();
-    show($('pasteButton'), ['ios', 'ipados', 'android'].includes(platform()));
+    const canPaste = ['ios', 'ipados', 'android'].includes(platform());
+    show($('pasteButton'), canPaste);
     $('pasteButton').addEventListener('click', paste);
     $('codeForm').addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -165,7 +166,12 @@ export function createSignIn({ account }) {
             const why = WHY[account.signedOutWhy];
             setText($('signInWhy'), why ?? '');
             show($('signInWhy'), Boolean(why));
-            setText($('signInTitle'), account.signedOutWhy === 'expired' ? 'Sign in again' : 'Set up this device');
+            // After an expired sign-in the password is what's needed, else a code.
+            const again = account.signedOutWhy === 'expired';
+            setText($('signInTitle'), again ? 'Sign in again' : 'Set up this device');
+            $('signInView').classList.toggle('again', again);
+            $('passwordButton').classList.toggle('quiet', !again);
+            $('codeButton').classList.toggle('quiet', again || canPaste);
         },
     };
 }

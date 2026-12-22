@@ -39,6 +39,7 @@ export function createWaiting({ account, introductions }) {
 
     return {
         render() {
+            if (account.phase !== 'waiting') return;
             const { comparison } = introductions;
             const name = account.own?.name ?? 'this device';
             setText($('waitingText'), text(name));

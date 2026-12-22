@@ -29,7 +29,11 @@ export class Introductions extends EventTarget {
         super();
         this.account = account;
         account.addEventListener('pairing', ({ detail }) => this.#inTurn(() => this.#take(detail.device_id, detail)));
-        account.addEventListener('connected', () => this.#inTurn(() => this.#catchUp()));
+        account.addEventListener('connected', () => {
+            // Once this device is let in, there's nothing left to compare.
+            if (account.phase === 'ready' && this.comparison?.joining) this.closeComparison();
+            this.#inTurn(() => this.#catchUp());
+        });
         account.addEventListener('forgotten', () => {
             this.invitation = this.comparison = null;
             this.scan = null;
@@ -232,7 +236,9 @@ export class Introductions extends EventTarget {
             return;
         }
         const nonceB = b64(randomBytes(32));
-        this.comparison = { device: account.me, peer: from, commit, nonceB, digits: null, agreed: false, ended: null };
+        this.comparison = {
+            device: account.me, peer: from, joining: account.phase === 'waiting', commit, nonceB, digits: null, agreed: false, ended: null,
+        };
         this.changed();
         await this.#send(account.me, { step: 'nonce_b', nonce: nonceB });
     }

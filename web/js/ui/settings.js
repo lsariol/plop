@@ -198,6 +198,7 @@ export function createSettings({ account, introductions, outbox, compare, invite
     return {
         removeDevice,
         render() {
+            if (account.phase !== 'ready') return;
             show($('settingsOffline'), !account.connected);
             renderDevices();
             renderFacts();

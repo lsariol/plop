@@ -7,10 +7,13 @@ import { deviceText } from './settings.js';
 import { names, problem, when } from './words.js';
 
 const INSTALL_DISMISSED = 'plop-install-dismissed';
+/** A device that scanned a QR code only waits for a moment, which is nothing to tell. */
+const MOMENT = 3_000;
 
 export function createNotices({ account, introductions, compare, removeDevice }) {
     let installPrompt = null;
     let told = null; // something to say once
+    const firstSeen = new Map(); // when each waiting device showed up
 
     window.addEventListener('beforeinstallprompt', (event) => {
         event.preventDefault();
@@ -20,6 +23,15 @@ export function createNotices({ account, introductions, compare, removeDevice })
 
     const button = (text, act, kind = 'quiet') =>
         el('button', { type: 'button', className: `button small ${kind}`, onclick: ({ currentTarget }) => busy(currentTarget, act) }, text);
+
+    function isWaiting(device) {
+        if (device.state !== 'pending') return false;
+        if (!firstSeen.has(device.id)) {
+            firstSeen.set(device.id, Date.now());
+            setTimeout(render, MOMENT);
+        }
+        return Date.now() - firstSeen.get(device.id) >= MOMENT;
+    }
 
     const card = (key, title, text, ...buttons) => ({ key, title, text, buttons });
 
@@ -82,7 +94,7 @@ export function createNotices({ account, introductions, compare, removeDevice })
         }
         const cards = [
             told && card(`told ${told}`, told, '', button('OK', () => tell(null))),
-            ...account.devices.filter((d) => d.state === 'pending').map(joining),
+            ...account.devices.filter(isWaiting).map(joining),
             ...account.notices.map(fromNotice),
             install(),
         ].filter(Boolean);
