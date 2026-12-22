@@ -718,6 +718,7 @@ progress::-moz-progress-bar {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  margin-bottom: 12px;
 }
 
 .notices:empty {
@@ -726,7 +727,7 @@ progress::-moz-progress-bar {
 
 main:has(#settingsView:not([hidden])) .notices {
   max-width: 480px;
-  margin: 0 auto;
+  margin: 0 auto 12px;
 }
 
 .facts {
