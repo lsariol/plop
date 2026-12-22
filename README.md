@@ -1,15 +1,18 @@
 # Plop
 
-Send a message, photo or file from your phone or browser straight into a folder on your Windows PC.
+Send a message, photo or file from your phone or browser to your own PC, encrypted before it leaves the phone.
 
 ## Features
 
 - Send text, files, or both from a web app you can install on your phone, and choose which of your computers gets it.
-- Paste screenshots or text, see upload progress, and follow each send until it's delivered, with the option to cancel one that's still waiting.
-- Tag a send to pick the folder it lands in on the PC; untagged sends go to a default folder.
-- Pair a Windows PC with a one-time code; revoking it in Settings disconnects it at once.
-- Every delivery is checked against a list of its files, sizes and SHA-256 checksums before it's saved and acknowledged, and files appear in their folder all at once.
-- Sends wait on the server until the computer collects them or they expire.
+- Everything is encrypted on the sending device, and only the chosen computer can open it. The server never sees messages, tags, file names or files.
+- Add a phone by scanning a QR code, or any device by comparing six digits on both. Remove one in Settings, and nothing is sent to it any more.
+- Send large files. After a lost connection a send goes on where it stopped, and "Delivered" shows only once the computer has confirmed it with its signature.
+- Tag a send to pick the folder it lands in on the PC.
+- A forgotten password can be replaced from any device you've added.
+
+The Windows client in this repository still uses the older API, which stays available for one more
+release. It doesn't receive what the new web app sends.
 
 ## Requirements
 
@@ -27,25 +30,32 @@ psql -U postgres -f scripts/db/setup.sql \
      -v migrator_password=devmigrator -v app_password=devapp -v reader_password=devreader
 ```
 
-Then start the server with sign-up open, so you can create your account:
+Then start the server:
 
 ```bash
 cp .env.exmaple .env   # then set the passwords in the two database URLs
-APP_ENV=dev ALLOW_REGISTRATION=true go run ./cmd/server
+APP_ENV=dev go run ./cmd/server
 ```
 
-It listens on port 8080 and applies migrations at startup. Open <http://localhost:8080>,
-create an account, then turn `ALLOW_REGISTRATION` off again. `go run ./cmd/server health`
-exits 0 while the server is up.
+It listens on port 8080 and applies migrations at startup. In a second terminal, make a code
+that lets one person create an account:
 
-To build the desktop client:
+```bash
+go run ./cmd/server invite
+```
+
+Open <http://localhost:8080>, choose **Create an account** and enter the code. To add a phone,
+choose **Add a phone or computer** in Settings and point the phone's camera at the QR code. The
+phone needs HTTPS, so this works once the server has a public address. The web app needs a
+current version of Safari, Chrome or Edge.
+
+To build the Windows client for the older API:
 
 ```bash
 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o plop.exe ./cmd/desktop
 ```
 
-On first launch it opens a setup page in your browser: enter the server's address and a
-pairing code from the web app's Settings page. The client keeps `config.toml`, its token
+A client that's already paired keeps working. It keeps `config.toml`, its token
 (`.desktop_token`), its log and a record of delivered sends beside `plop.exe`. Folder rules
 can be changed from the tray menu's Settings and apply at once.
 
@@ -63,7 +73,7 @@ The server reads everything from the environment, or from a `.env` file in the w
 | `MAX_UPLOAD_MB` | `50` | Largest single send, files and message together |
 | `MAX_PENDING_MB` | `500` | Most undelivered data per user; `0` for no limit |
 | `MAX_PENDING_PAYLOADS` | `50` | Most undelivered sends per user; `0` for no limit |
-| `ALLOW_REGISTRATION` | `false` | Whether anyone can create an account |
+| `ALLOW_REGISTRATION` | `false` | Whether anyone can create an account through the older API, without a code |
 | `PUBLIC_ORIGIN` | | The site's public address, such as `https://plop.example.com` |
 | `TRUSTED_PROXY` | `false` | `true` behind Cloudflare: the client address comes from `CF-Connecting-IP` |
 | `APP_ENV` | | `dev` for readable logs |
@@ -71,9 +81,8 @@ The server reads everything from the environment, or from a `.env` file in the w
 | `LOG_FORMAT` | `json` | `json` or `text` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
-These settings limit the sends of the web app and the desktop client. Transfers through
-version 1 of the API, under `/api/v1`, have limits of their own for each account, kept in the
-database: 1000 MB and 50 transfers waiting, 10 GB for one transfer, held for 24 hours.
+The `PAYLOAD_TTL_HOURS` and `MAX_` settings limit sends through the older API. The web app uses
+version 1, under `/api/v1`, whose limits belong to each account and are kept in the database: 1000 MB and 50 transfers waiting, 10 GB for one transfer, held for 24 hours.
 
 A setting that can't be parsed stops the server at startup with a message naming it.
 Behind a proxy that limits request size, keep `MAX_UPLOAD_MB` below that limit: Cloudflare's
@@ -86,8 +95,8 @@ The server's binary also runs these commands, for example with
 
 | Command | What it does |
 |---|---|
-| `plop invite` | Prints a one-time code that lets one person create an account through `/api/v1` |
-| `plop reset-account <username>` | Removes the password and every device of someone who is locked out, and prints a one-time code that sets a new password through `POST /api/v1/auth/reset` |
+| `plop invite` | Prints a one-time code that lets one person create an account |
+| `plop reset-account <username>` | Removes the password and every device of someone who is locked out, and prints a one-time code that sets a new password |
 | `plop health` | Exits 0 while the server is up |
 | `plop help [command]` | Explains the commands |
 
@@ -95,24 +104,28 @@ Codes are shown once; the server keeps only their hash.
 
 ## Privacy and retention
 
-Plop relays your sends; it doesn't encrypt them end to end. Use HTTPS between the browser,
-the server and the PC. On the server:
+The web app encrypts everything on the device that sends it. The server holds the encrypted
+pieces until the chosen computer has them or they expire, then deletes them.
 
-- Files and the message wait in `PAYLOAD_DIR` and the database until the chosen computer
-  has them or they expire, then they're deleted.
-- A record of each send (status, destination, file names and sizes, no contents) is kept
-  for 7 days, so the web app can show it.
-- Logs hold user names, addresses, tags and send IDs, never contents or passwords.
-- Session and desktop tokens are looked up by their SHA-256.
+- What the server can see: user names, device names, which device sends to which, when, and
+  about how much. It can't see messages, tags, file names or contents.
+- A record of each send, without its contents, is kept for 7 days.
+- Devices check each other's keys themselves, so the server can't quietly add one of its own to
+  what your phone trusts.
+- The web app itself comes from the server, so whoever runs it could change the app. Run your
+  own, or use one from somebody you trust.
+- Logs hold user names, addresses and send IDs, never contents or passwords. Passwords, session
+  tokens and codes are stored only as hashes.
 
-Anyone who runs the server can read waiting sends. The desktop client marks received files
-as downloaded from the internet, so Windows warns before running them.
+Sends through the older API aren't encrypted end to end: whoever runs the server can read those
+while they wait, and their tags are logged.
 
 ## Development
 
 ```bash
 go test -race ./...
-docker build --target test .   # gofmt, vet and the tests, as before a deploy
+node --test "web/test/*.test.js"   # the web app's encryption, against protocol/vectors
+docker build --target test .   # gofmt, vet and all tests, as before a deploy
 ```
 
 Database tests run when `TEST_DATABASE_URL` points at a throwaway Postgres database; they
@@ -125,7 +138,8 @@ docker run -d --name plop-test-db -e POSTGRES_PASSWORD=test -e POSTGRES_DB=plop_
 TEST_DATABASE_URL='postgres://postgres:test@localhost:5433/plop_test?sslmode=disable' go test -p 1 ./...
 ```
 
-`go run ./cmd/genicons` regenerates the icons from `assets/icons/plop1.png`.
+The web app in `web/` is plain JavaScript without a build step. `go run ./cmd/genicons` redraws
+its icons with the colors at the top of `web/style.css`.
 
 ## Deployment
 
