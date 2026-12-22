@@ -8,6 +8,7 @@ const PREFIX = 'plop-';
 const CACHE = PREFIX + BUILD;
 const PAGE = '/app';
 const PATIENCE = 4_000;
+const CHUNK = 4 * 1024 * 1024;
 
 /** Keeps this version's files and its page, or nothing at all if one of them can't be had. */
 async function keepEverything() {
@@ -22,6 +23,9 @@ async function keepEverything() {
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
+    // Otherwise this worker is shown every upload, and holds on to it for a while.
+    event.addRoutes?.({ condition: { urlPattern: { pathname: '/api/*' } }, source: 'network' })
+        ?.catch((err) => console.warn('Uploads still pass through the service worker', err));
     event.waitUntil(keepEverything());
 });
 
@@ -53,6 +57,9 @@ async function openPage(request) {
 // service worker, their bodies were cut short on an iPhone.
 self.addEventListener('fetch', (event) => {
     const { request } = event;
+    // Without addRoutes, as in Safari, nothing tells the browser how much memory the uploads seen here
+    // take: a large file would fill it. Asking for as much makes it clean up.
+    if (request.method === 'PUT') new ArrayBuffer(CHUNK);
     const url = new URL(request.url);
     if (request.method !== 'GET' || url.origin !== location.origin) return;
     if (request.mode === 'navigate' && url.pathname === PAGE) {
