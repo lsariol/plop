@@ -14,6 +14,7 @@ import * as setup from './setup.js';
 import { createSignIn } from './signin.js';
 import { createUpdater } from './update.js';
 import { createWaiting } from './waiting.js';
+import { problem } from './words.js';
 
 const account = new Account();
 const introductions = new Introductions(account);
@@ -135,7 +136,7 @@ async function start() {
 
 start().catch((err) => {
     console.error(err);
-    setText($('signInWhy'), "Plop couldn't open what it keeps in this browser. Private windows often don't allow it. Try a normal window.");
+    setText($('signInWhy'), problem(err));
     show($('signInWhy'), true);
     show($('signInView'), true);
 });

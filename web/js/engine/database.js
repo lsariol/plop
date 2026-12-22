@@ -1,21 +1,36 @@
 // What this device keeps in the browser: named values, and a record of each send.
 
+import { ApiError } from './api.js';
+
 const NAME = 'plop';
 const VALUES = 'values';
 const SENDS = 'sends';
+const CANCEL = 'cancel ';
+/** Opening takes a moment, but sometimes a browser never answers. */
+const PATIENCE = 3_000;
 
 let connection;
 
 function connect() {
     connection ??= new Promise((resolve, reject) => {
         const request = indexedDB.open(NAME, 1);
+        let late = false;
+        const patience = setTimeout(() => {
+            late = true;
+            reject(new Error('storage: the browser did not answer'));
+        }, PATIENCE);
         request.onupgradeneeded = () => {
             request.result.createObjectStore(VALUES);
             request.result.createObjectStore(SENDS, { keyPath: 'key' });
         };
-        request.onerror = () => reject(request.error);
+        request.onerror = () => {
+            clearTimeout(patience);
+            reject(request.error);
+        };
         request.onsuccess = () => {
+            clearTimeout(patience);
             const db = request.result;
+            if (late) return db.close();
             db.onclose = () => { connection = undefined; };
             db.onversionchange = () => { db.close(); connection = undefined; };
             resolve(db);
@@ -43,7 +58,14 @@ async function run(stores, mode, act) {
         return await attempt(stores, mode, act);
     } catch {
         connection = undefined;
-        return attempt(stores, mode, act);
+    }
+    try {
+        return await attempt(stores, mode, act);
+    } catch (err) {
+        connection = undefined;
+        if (err?.name === 'QuotaExceededError') throw new ApiError('storage_full', "This device's storage is full.");
+        console.warn('storage:', err);
+        throw new ApiError('no_keys', "This browser can't keep this device's keys.");
     }
 }
 

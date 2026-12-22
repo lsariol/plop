@@ -37,6 +37,8 @@ const PROBLEMS = {
     client_too_old: 'This version of Plop is too old. Close it and open it again.',
     signed_out: "You're signed out. Sign in again.",
     no_keys: "This browser can't keep this device's keys, which Plop needs. Private windows often can't. Try a normal window, or a newer browser.",
+    storage_full: "This device's storage is full. Free some space, then try again.",
+    other_tab: 'Plop was set up again in another tab.',
     start_over: 'This device was removed from the account earlier, so it needs a new code.',
     wrong_state: 'That took too long or was stopped. Start again.',
     too_many_tries: 'These two devices were compared three times already. Turn this one away and let it sign in again.',

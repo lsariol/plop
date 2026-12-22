@@ -3,7 +3,8 @@
 import { MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT } from '../engine/content.js';
 import { utf8, wellFormed } from '../engine/bytes.js';
 import { $, el, icon, setError, setText, show, updateList } from './dom.js';
-import { count, duration, size } from './words.js';
+import { local } from './storage.js';
+import { count, duration, problem, size } from './words.js';
 
 const DRAFT = 'plop-draft';
 /** Bigger pictures would take too much memory just for a thumbnail. */
@@ -24,22 +25,18 @@ export function createComposer({ account, outbox, onSent }) {
     function saveDraft() {
         const names = files.length > 0 ? files.map((f) => f.file.name) : chosenBefore;
         const draft = { text: $('message').value, tags, destination, files: names };
-        try {
-            localStorage.setItem(DRAFT, JSON.stringify(draft));
-        } catch (err) {
-            console.warn("The draft couldn't be kept", err);
-        }
+        local.set(DRAFT, JSON.stringify(draft));
     }
 
     function loadDraft() {
         try {
-            const draft = JSON.parse(localStorage.getItem(DRAFT));
+            const draft = JSON.parse(local.get(DRAFT));
             if (!draft) return;
             $('message').value = draft.text;
             ({ tags, destination } = draft);
             chosenBefore = draft.files;
         } catch {
-            localStorage.removeItem(DRAFT);
+            local.remove(DRAFT);
         }
     }
 
