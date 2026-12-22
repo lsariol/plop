@@ -63,7 +63,7 @@ export function createRecent({ account, outbox, composer }) {
         if (action === 'cancel') return outbox.cancel(send);
         if (action === 'retry') return outbox.retry(send);
         if (!composer.isEmpty && !await ask('Replace what you were writing?', 'Your unsent message and files make room for this one.', 'Replace')) return;
-        composer.edit(send);
+        await composer.edit(send);
         await outbox.dismiss(send);
         window.scrollTo({ top: 0 });
     }

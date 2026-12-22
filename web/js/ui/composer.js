@@ -16,14 +16,14 @@ export function createComposer({ account, outbox, onSent }) {
     let files = []; // {key, file, thumbnail}
     let tags = [];
     let destination = null;
-    let chosenBefore = []; // names of files from before Plop was closed
+    let chosenBefore = []; // names of files that have to be chosen again
     let nextKey = 0;
 
     // ─── The draft ────────────────────────────────────────────────────────
 
     /** Keeps what was typed for when Plop is closed. Files can't be kept, only their names. */
     function saveDraft() {
-        const names = files.length > 0 ? files.map((f) => f.file.name) : chosenBefore;
+        const names = [...files.map((f) => f.file.name), ...chosenBefore];
         const draft = { text: $('message').value, tags, destination, files: names };
         local.set(DRAFT, JSON.stringify(draft));
     }
@@ -128,11 +128,18 @@ export function createComposer({ account, outbox, onSent }) {
 
     function fill(content) {
         clear();
-        $('message').value = record.text;
-        tags = [...record.tags];
+        $('message').value = content.text;
+        tags = [...content.tags];
+        addFiles(content.files);
+    }
+
+    /** Puts a failed send back here to change it, without the files that can't be read any more. */
+    async function edit(send) {
+        const { record, content } = send;
+        const { readable, lost } = await send.sortFiles();
         if (account.canSendTo(record.destination)) destination = record.destination;
-        if (content) addFiles(content.files);
-        else if (record.files > 0) chosenBefore = [record.title];
+        fill({ text: record.text, tags: record.tags, files: readable });
+        chosenBefore = content || record.files === 0 ? lost.map((f) => f.name) : [record.title];
         saveDraft();
         render();
         $('message').focus();

@@ -55,6 +55,7 @@ const slots = new Slots(CHUNKS_AT_ONCE);
 class Send {
     trouble = null; // why it isn't getting on right now
     transfer = null; // its keys, pieces and progress, once prepared
+    spoiled = null; // the file that changed or couldn't be read
     #uploaded = 0; // bytes of the pieces the server has
     #underway = new Map(); // how much of the chunks being uploaded has left
 
@@ -132,10 +133,17 @@ class Send {
     /** Reads, seals and uploads one piece of a file. */
     async upload(piece, account, signal, onProgress) {
         const { id, sealer, hashes, compress, done } = this.transfer;
-        const data = await read(this.content.files[piece.file], piece);
-        const hash = await sha256(data);
-        if (hashes[piece.chunk] && b64(hashes[piece.chunk]) !== b64(hash)) throw new ApiError('changed', 'A file changed.');
-        hashes[piece.chunk] = hash;
+        const file = this.content.files[piece.file];
+        let data;
+        try {
+            data = await read(file, piece);
+            const hash = await sha256(data);
+            if (hashes[piece.chunk] && b64(hashes[piece.chunk]) !== b64(hash)) throw new ApiError('changed', 'A file changed.');
+            hashes[piece.chunk] = hash;
+        } catch (err) {
+            this.spoiled = file;
+            throw err;
+        }
 
         const coded = await encodePiece(data, compress[piece.file]);
         if (!isCompressed(coded)) compress[piece.file] = false;
@@ -156,6 +164,17 @@ class Send {
         } finally {
             this.#underway.delete(piece.chunk);
         }
+    }
+
+    /** Splits its files into those that can still be read and those that have to be chosen again. */
+    async sortFiles() {
+        const readable = [];
+        const lost = [];
+        for (const file of this.content?.files ?? []) {
+            const works = file !== this.spoiled && await file.slice(0, 1).arrayBuffer().then(() => true, () => false);
+            (works ? readable : lost).push(file);
+        }
+        return { readable, lost };
     }
 
     async trailer() {
