@@ -12,7 +12,6 @@ export const MAX_TEXT = 256 * 1024;
 export const MAX_TAGS = 20;
 export const MAX_TAG_LENGTH = 50;
 export const MAX_FILES = 1000;
-export const MAX_SEALED_MANIFEST = 1024 * 1024;
 
 const SEAL_OVERHEAD = 12 + 16;
 const CODEC_STORED = 0;

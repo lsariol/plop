@@ -434,10 +434,6 @@ input:not([type="radio"]):focus, textarea:focus {
   overflow: hidden;
 }
 
-input[aria-invalid="true"] {
-  border-color: var(--error);
-}
-
 .drop-title, .drop-hint, .for-dropping {
   display: none;
 }
