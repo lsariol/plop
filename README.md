@@ -30,7 +30,7 @@ psql -U postgres -f scripts/db/setup.sql \
 Then start the server with sign-up open, so you can create your account:
 
 ```bash
-cp .env.exmaple .env   # then set the passwords in the two database URLs
+cp .env.example .env   # then set the passwords in the two database URLs
 APP_ENV=dev ALLOW_REGISTRATION=true go run ./cmd/server
 ```
 
