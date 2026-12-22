@@ -1,0 +1,489 @@
+// This device's place in its account: its keys, its sign-in, and which other devices it trusts.
+
+import * as database from './database.js';
+import { ApiError, request } from './api.js';
+import { b64, randomBytes, unb64 } from './bytes.js';
+import { CLOSED_REVOKED, CLOSED_TOO_OLD, EventStream } from './events.js';
+import { keysAreValid, makeKeys, openKeys } from './keys.js';
+import { joinToken } from './pairing.js';
+import { platform } from './platform.js';
+import { lostWithout, makeStatement, statementIsValid, statementKey, trustedBy } from './trust.js';
+
+/** What this app can do, for the devices that send to it. */
+const CAPABILITIES = { protocol: 1, codecs: ['stored', 'gzip'], direct: false, receive: false, max_file_bytes: null };
+
+const SIGN_IN_PATHS = { password: '/auth/login', invite: '/auth/register', reset: '/auth/reset', code: '/auth/join', link: '/auth/join' };
+
+/** The start of a device's ID, as "3F9A 02C7". The server chooses a device's name, but can't choose this. */
+export function shortId(id) {
+    const hex = Array.from(unb64(id).subarray(0, 4), (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    return `${hex.slice(0, 4)} ${hex.slice(4)}`;
+}
+
+/**
+ * Dispatches "change" whenever something shown may have changed, "connected" each time it's in touch
+ * with the server again, "forgotten" when its data was erased, and "transfer" and "pairing" for those events.
+ */
+export class Account extends EventTarget {
+    phase = 'starting'; // then 'signed-out', 'waiting' or 'ready'
+    signedOutWhy = null; // 'expired', 'removed', 'again', 'refused' or 'unusable'
+    outdated = false; // the server no longer accepts this version of the app
+    connected = false;
+
+    id = null;
+    username = '';
+    identity = null;
+    info = null; // the account's policy and how much of it is used
+    devices = [];
+    trusted = new Set();
+    statements = new Map();
+    notices = [];
+
+    #seenKeys = {}; // the newest encryption key of each device, so an old one can't come back
+    #known; // names of the devices trusted the last time, or undefined before the first
+    #session = 0; // counts sign-ins, so a late answer to an earlier one changes nothing
+    #loading = null;
+    #loadAgain = false;
+
+    constructor() {
+        super();
+        this.events = new EventStream({
+            onConnected: () => {
+                this.connected = true;
+                this.refresh();
+                this.dispatchEvent(new Event('connected'));
+            },
+            onLost: () => {
+                this.connected = false;
+                this.changed();
+            },
+            onMessage: (message) => this.#receive(message),
+            onRefused: (code) => this.#refused(
+                code === CLOSED_REVOKED ? 'device_revoked' : code === CLOSED_TOO_OLD ? 'client_too_old' : 'signed_out'),
+        });
+    }
+
+    get me() {
+        return this.identity?.id;
+    }
+
+    get own() {
+        return this.device(this.me);
+    }
+
+    device(id) {
+        return this.devices.find((d) => d.id === id);
+    }
+
+    /** Whether something may be sent to a device: it must be trusted here, not only by the server. */
+    canSendTo(id) {
+        const d = this.device(id);
+        return Boolean(d && id !== this.me && this.trusted.has(id) && d.state === 'trusted' && d.keysValid && d.capabilities?.receive);
+    }
+
+    get destinations() {
+        return this.devices.filter((d) => this.canSendTo(d.id));
+    }
+
+    changed() {
+        this.dispatchEvent(new Event('change'));
+    }
+
+    // ─── Starting ─────────────────────────────────────────────────────────
+
+    async start() {
+        const [keys, saved] = await Promise.all([database.get('keys'), database.get('account')]);
+        if (keys) {
+            try {
+                this.identity = await openKeys(keys);
+            } catch (err) {
+                console.warn("This device's keys can't be used", err);
+                await this.#forget();
+                this.signedOutWhy = 'unusable';
+            }
+        }
+        if (!this.identity) {
+            // A session without keys is of no use. Usually there is none.
+            request('POST', '/auth/logout').catch(() => {});
+        }
+        if (!this.identity || !saved) return this.#enter('signed-out');
+        await this.#open(saved);
+    }
+
+    async #open(saved) {
+        Object.assign(this, { id: saved.id, username: saved.username });
+        const [statements, seenKeys, known, notices, devices] = await Promise.all(
+            ['statements', 'seenKeys', 'known', 'notices', 'devices'].map((key) => database.get(key)));
+        this.statements = new Map((statements ?? []).map((s) => [statementKey(s), s]));
+        this.#seenKeys = seenKeys ?? {};
+        this.#known = known;
+        this.notices = notices ?? [];
+        this.devices = (devices ?? []).map((d) => ({ ...d, online: false }));
+        this.trusted = trustedBy(this.me, [...this.statements.values()]);
+        this.#enter(saved.trusted ? 'ready' : 'waiting');
+    }
+
+    #enter(phase) {
+        this.phase = phase;
+        if (phase === 'signed-out') {
+            this.#session++;
+            this.events.stop();
+        } else {
+            this.signedOutWhy = null;
+            this.events.start();
+        }
+        this.changed();
+    }
+
+    // ─── Signing in ───────────────────────────────────────────────────────
+
+    /**
+     * Signs in and registers this device. The fields depend on the way: "password" (username, password),
+     * "invite" (and invite), "reset" (and code), "code" (code) or "link" (id and secret of a QR code).
+     */
+    async signIn(way, fields, name) {
+        let username = await this.#startSession(way, fields);
+        // After an operator's reset, this device mustn't go on trusting the lost ones.
+        if (way === 'reset') await this.#forget();
+        let device = await this.#register(name);
+
+        const saved = await database.get('account');
+        if (device.state === 'pending' && saved?.trusted) {
+            // It was trusted before and isn't now, so it starts over as a new device.
+            await request('DELETE', '/devices/self');
+            await this.#forget();
+            if (way !== 'password') throw new ApiError('start_over', 'This device was removed from the account earlier.');
+            username = await this.#startSession(way, fields);
+            device = await this.#register(name);
+        }
+        await database.set('account', { id: this.id, username, trusted: device.state === 'trusted' });
+        await this.#open(await database.get('account'));
+    }
+
+    async #startSession(way, fields) {
+        const body = way === 'link' ? { pairing_id: fields.id, join_token: b64(await joinToken(fields)) } : fields;
+        return (await request('POST', SIGN_IN_PATHS[way], { ...body, transport: 'cookie' })).username;
+    }
+
+    /** Registers this device's keys, or signs a device the account knows in again. */
+    async #register(name) {
+        for (let tries = 1; ; tries++) {
+            try {
+                const { challenge, account_id: account } = await request('POST', '/auth/challenge');
+                const saved = await database.get('account');
+                if (saved && saved.id !== account) await this.#forget(); // someone else signs in here
+                this.identity ??= await this.#newIdentity();
+                this.id = account;
+                const { device } = await request('POST', '/devices', {
+                    kind: 'web', platform: platform(), name, capabilities: CAPABILITIES,
+                    ...await this.identity.statement(account), challenge, proof: await this.identity.proof(account, challenge),
+                });
+                return device;
+            } catch (err) {
+                if (err.code === 'device_revoked') await this.#forget();
+                else if (!err.temporary) throw err;
+                if (tries === 3) throw err;
+            }
+        }
+    }
+
+    /** Makes keys, and returns them as read back from storage, so they're known to have been kept. */
+    async #newIdentity() {
+        try {
+            await database.set('keys', await makeKeys());
+            const identity = await openKeys(await database.get('keys'));
+            navigator.storage?.persist?.().catch(() => {});
+            return identity;
+        } catch (err) {
+            console.warn("This browser can't keep a device's keys", err);
+            await database.remove('keys').catch(() => {});
+            throw new ApiError('no_keys', "This browser can't keep this device's keys.");
+        }
+    }
+
+    /** Erases everything this device keeps, its keys included. */
+    async #forget() {
+        await database.clear();
+        this.identity = this.id = this.info = null;
+        this.username = '';
+        this.devices = [];
+        this.trusted = new Set();
+        this.statements = new Map();
+        this.notices = [];
+        this.#seenKeys = {};
+        this.#known = undefined;
+        this.dispatchEvent(new Event('forgotten'));
+    }
+
+    // ─── Requests ─────────────────────────────────────────────────────────
+
+    /** Makes a request as this device, and signs out if the server says it's no longer welcome. */
+    call(method, path, body) {
+        return this.watch(request(method, path, body));
+    }
+
+    async watch(answer) {
+        const session = this.#session;
+        try {
+            return await answer;
+        } catch (err) {
+            if (session === this.#session) await this.#refused(err.code);
+            throw err;
+        }
+    }
+
+    async #refused(code) {
+        if (code === 'client_too_old') {
+            this.outdated = true;
+            return this.changed();
+        }
+        const wasReady = this.phase === 'ready';
+        if (!wasReady && this.phase !== 'waiting') return;
+        if (code === 'device_revoked' || (code === 'not_trusted' && wasReady)) {
+            this.#enter('signed-out');
+            await this.#forget();
+            this.signedOutWhy = code === 'device_revoked' ? 'removed' : 'again';
+            request('DELETE', '/devices/self').catch(() => {}); // clears the cookie
+        } else if (code === 'signed_out') {
+            this.#enter('signed-out');
+            this.signedOutWhy = wasReady ? 'expired' : 'refused';
+            if (!wasReady) await database.remove('account', 'joining', 'attempts');
+        }
+        this.changed();
+    }
+
+    #receive(message) {
+        switch (message.type) {
+            case 'devices':
+            case 'account':
+            case 'pairing_request':
+                this.refresh();
+                break;
+            case 'presence': {
+                const d = this.device(message.device_id);
+                if (d) d.online = message.online;
+                this.changed();
+                break;
+            }
+            case 'transfer':
+            case 'pairing':
+                this.dispatchEvent(new CustomEvent(message.type, { detail: message }));
+                break;
+        }
+    }
+
+    // ─── Devices ──────────────────────────────────────────────────────────
+
+    /** Asks the server how everything stands. Calls made meanwhile share one more round. */
+    refresh() {
+        this.#loadAgain = true;
+        this.#loading ??= this.#loadUntilCurrent().finally(() => { this.#loading = null; });
+        return this.#loading;
+    }
+
+    async #loadUntilCurrent() {
+        while (this.#loadAgain) {
+            this.#loadAgain = false;
+            try {
+                if (this.phase === 'waiting') await this.#loadWaiting();
+                else if (this.phase === 'ready') await this.#load();
+            } catch (err) {
+                if (!(err instanceof ApiError)) throw err;
+            }
+        }
+    }
+
+    async #loadWaiting() {
+        const { devices } = await this.call('GET', '/devices');
+        this.devices = await this.#checkKeys(devices);
+        if (this.own?.state !== 'trusted') return this.changed();
+        await database.set('account', { id: this.id, username: this.username, trusted: true });
+        await database.remove('joining', 'attempts');
+        this.phase = 'ready';
+        this.dispatchEvent(new Event('connected'));
+        await this.#load();
+    }
+
+    async #load() {
+        const [info, { devices, statements }] = await Promise.all([this.call('GET', '/account'), this.call('GET', '/devices')]);
+        if (devices.some((d) => d.id === this.me && d.state === 'pending')) return this.#refused('not_trusted');
+
+        await this.addStatements(statements);
+        this.devices = await this.#checkKeys(devices);
+        this.info = info;
+        await this.#noticeDevices();
+        await this.#noticePassword(info);
+        await database.set('devices', this.devices);
+        this.changed();
+    }
+
+    /** Marks the devices whose keys they signed themselves and are no older than those seen before. */
+    async #checkKeys(devices) {
+        let news = false;
+        const checked = await Promise.all(devices.map(async (d) => {
+            const seen = this.#seenKeys[d.id];
+            const goesBack = seen && (d.key_no < seen.keyNo || (d.key_no === seen.keyNo && d.enc_pub !== seen.encPub));
+            const keysValid = !goesBack && await keysAreValid(this.id, d);
+            if (keysValid && seen?.keyNo !== d.key_no) {
+                this.#seenKeys[d.id] = { keyNo: d.key_no, encPub: d.enc_pub };
+                news = true;
+            }
+            return { ...d, keysValid };
+        }));
+        if (news) await database.set('seenKeys', this.#seenKeys);
+        return checked;
+    }
+
+    /** Keeps every valid statement for good, so the server can't make this device forget one. */
+    async addStatements(statements) {
+        let news = false;
+        for (const s of statements) {
+            if (this.statements.has(statementKey(s)) || !await statementIsValid(this.id, s)) continue;
+            this.statements.set(statementKey(s), s);
+            news = true;
+        }
+        if (!news) return;
+        await database.set('statements', [...this.statements.values()]);
+        this.trusted = trustedBy(this.me, [...this.statements.values()]);
+    }
+
+    /** Signs and shares [kind, device ID] pairs. */
+    async #declare(...pairs) {
+        const statements = await Promise.all(pairs.map(([kind, id]) => makeStatement(this.identity, this.id, kind, id)));
+        await this.call('POST', '/devices/statements', { statements });
+        await this.addStatements(statements);
+    }
+
+    /** Takes over an approval this device just gave, about which its person needs no notice. */
+    async approved(statement) {
+        await this.addStatements([statement]);
+        if (this.#known) this.#known[statement.subject] = this.nameOf(statement.subject);
+        await this.refresh();
+    }
+
+    nameOf(id) {
+        if (id === this.me) return 'this device';
+        return this.device(id)?.name ?? this.#known?.[id] ?? `a removed device (${shortId(id)})`;
+    }
+
+    #signersAbout(kind, id) {
+        return [...this.statements.values()].filter((s) => s.kind === kind && s.subject === id).map((s) => s.by);
+    }
+
+    /** The names of the trusted devices that approved a device. */
+    approversOf(id) {
+        return this.#signersAbout('approval', id).filter((by) => this.trusted.has(by)).map((by) => this.nameOf(by));
+    }
+
+    // ─── Notices ──────────────────────────────────────────────────────────
+
+    /** Tells about devices that others added or removed since the last look. */
+    async #noticeDevices() {
+        const before = this.#known;
+        const now = {};
+        for (const d of this.devices) {
+            if (d.id !== this.me && this.trusted.has(d.id)) now[d.id] = d.name;
+        }
+        for (const id of Object.keys(before ? now : {})) {
+            if (!(id in before)) this.#notice({ kind: 'added', device: id, name: now[id], by: this.approversOf(id) });
+        }
+        for (const [id, name] of Object.entries(before ?? {})) {
+            if (this.trusted.has(id)) continue;
+            const by = this.#signersAbout('revocation', id);
+            if (by.length === 0) this.#notice({ kind: 'lost', device: id, name });
+            else if (!by.includes(this.me) && !by.includes(id)) this.#notice({ kind: 'removed', device: id, name, by: by.map((b) => this.nameOf(b)) });
+        }
+        this.#known = now;
+        await Promise.all([database.set('known', now), database.set('notices', this.notices)]);
+    }
+
+    async #noticePassword({ password_changed_at: at, password_changed_by: by }) {
+        const last = await database.get('passwordChangedAt');
+        if (last !== undefined && last !== at && by !== this.me) {
+            this.#notice({ kind: 'password', at, by: by && this.nameOf(by) });
+            await database.set('notices', this.notices);
+        }
+        if (last !== at) await database.set('passwordChangedAt', at);
+    }
+
+    /** Adds a notice in place of an earlier one about the same device, or the password. */
+    #notice(notice) {
+        this.notices = [...this.notices.filter((n) => n.device !== notice.device), { ...notice, key: b64(randomBytes(6)) }];
+    }
+
+    async dismiss(notice) {
+        this.notices = this.notices.filter((n) => n.key !== notice.key);
+        await database.set('notices', this.notices);
+        this.changed();
+    }
+
+    // ─── Changes from Settings ────────────────────────────────────────────
+
+    async rename(id, name) {
+        await this.call('PATCH', `/devices/${id}`, { name });
+        await this.refresh();
+    }
+
+    /** The devices that would go with a removed one, because only it vouched for them. */
+    lostWith(id) {
+        return lostWithout(this.me, [...this.statements.values()], id)
+            .map((lost) => this.device(lost)).filter((d) => d && d.state !== 'revoked');
+    }
+
+    /** Removes a device, and those lost with it whose IDs aren't in `keep`. */
+    async removeDevice(id, keep) {
+        const lost = this.lostWith(id).map((d) => d.id);
+        const gone = [...lost.filter((l) => !keep.has(l)), id];
+        await this.#declare(...lost.filter((l) => keep.has(l)).map((l) => ['approval', l]), ...gone.map((g) => ['revocation', g]));
+        await this.refresh();
+    }
+
+    /** The other devices that know each other only through this one. */
+    dependents() {
+        const statements = [...this.statements.values()];
+        const others = this.devices.filter((d) => d.id !== this.me && this.trusted.has(d.id) && d.state === 'trusted');
+        return others.filter((d) => lostWithout(d.id, statements, this.me).some((id) => others.some((o) => o.id === id)));
+    }
+
+    /** Removes this device from the account for good. */
+    async leave() {
+        await this.#lastly(async () => {
+            if (this.phase === 'ready') await this.#declare(['revocation', this.me]);
+            await request('DELETE', '/devices/self');
+        });
+        await this.#forget();
+        this.changed();
+    }
+
+    /** Ends this sign-in. The device keeps its keys and its place in the account. */
+    async signOut() {
+        await this.#lastly(() => request('POST', '/auth/logout'));
+        // A sign-in with the app's older version may be left over.
+        fetch('/auth/logout', { method: 'POST' }).catch(() => {});
+    }
+
+    async deleteAccount(password) {
+        await this.#lastly(() => request('DELETE', '/account', { password }));
+        await this.#forget();
+        this.changed();
+    }
+
+    /** Does something that ends the session, and isn't surprised when the server closes the connection. */
+    async #lastly(act) {
+        this.events.stop();
+        try {
+            await act();
+        } catch (err) {
+            if (err.code !== 'signed_out' && err.code !== 'device_revoked') {
+                this.events.start();
+                throw err;
+            }
+        }
+        this.#enter('signed-out');
+    }
+
+    async changePassword(password) {
+        await this.call('PUT', '/auth/password', { new: password });
+        await this.refresh();
+    }
+}
