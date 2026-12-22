@@ -4,6 +4,7 @@ import { shortId } from '../engine/account.js';
 import { platform, isInstalled } from '../engine/platform.js';
 import { $, busy, el, updateList } from './dom.js';
 import { deviceText } from './settings.js';
+import { local } from './storage.js';
 import { names, problem, when } from './words.js';
 
 const INSTALL_DISMISSED = 'plop-install-dismissed';
@@ -12,6 +13,7 @@ const MOMENT = 3_000;
 
 export function createNotices({ account, introductions, compare, removeDevice }) {
     let installPrompt = null;
+    let dismissed = false;
     let told = null; // something to say once
     const firstSeen = new Map(); // when each waiting device showed up
 
@@ -69,9 +71,10 @@ export function createNotices({ account, introductions, compare, removeDevice })
     }
 
     function install() {
-        if (platform() !== 'android' || isInstalled() || localStorage.getItem(INSTALL_DISMISSED)) return null;
+        if (platform() !== 'android' || isInstalled() || dismissed || local.get(INSTALL_DISMISSED)) return null;
         const done = () => {
-            localStorage.setItem(INSTALL_DISMISSED, 'yes');
+            local.set(INSTALL_DISMISSED, 'yes');
+            dismissed = true;
             render();
         };
         const later = button('Not now', done);
@@ -94,6 +97,8 @@ export function createNotices({ account, introductions, compare, removeDevice })
         }
         const cards = [
             told && card(`told ${told}`, told, '', button('OK', () => tell(null))),
+            account.storageFull && card('storage', "This device's storage is full",
+                "Plop can't keep what changed about your devices. Free some space, then open Plop again."),
             ...account.devices.filter(isWaiting).map(joining),
             ...account.notices.map(fromNotice),
             install(),

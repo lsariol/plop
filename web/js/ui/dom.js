@@ -40,6 +40,12 @@ export function setError(element, text) {
     show(element, Boolean(text));
 }
 
+/** Moves the focus on when what had it is gone, so the keyboard and a screen reader don't start over. */
+export function refocus(element) {
+    const active = document.activeElement;
+    if (active === document.body || active.getClientRects().length === 0) element?.focus();
+}
+
 /** Runs something started by a button, which can't be pressed again until it's done. */
 export async function busy(button, act) {
     if (button.disabled) return;

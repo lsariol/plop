@@ -3,18 +3,18 @@
 import { clientName } from '../engine/api.js';
 import { shortId } from '../engine/account.js';
 import { platformName } from '../engine/platform.js';
-import { $, ask, busy, el, openDialog, setError, setText, show, updateList } from './dom.js';
+import { $, ask, busy, el, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
 import { ago, duration, names, problem, size } from './words.js';
 
 /** What a device says it is and the part of its ID that nobody can make up. */
 export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
-export function createSettings({ account, introductions, outbox, compare, invite, tell }) {
+export function createSettings({ account, introductions, outbox, composer, compare, invite, tell }) {
     let removing = null;
     let renaming = null;
 
-    /** Connects a dialog's form to what it does. It closes when that worked. */
-    function form(name, act, own) {
+    /** Connects a dialog's form to what it does. It closes when that worked, and `next` gets the focus if its button is gone. */
+    function form(name, act, { own, next } = {}) {
         const dialog = $(`${name}Dialog`);
         const button = $(`${name}Button`);
         $(`${name}Form`).addEventListener('submit', async (event) => {
@@ -22,7 +22,9 @@ export function createSettings({ account, introductions, outbox, compare, invite
             await busy(button, async () => {
                 setError($(`${name}Error`), null);
                 try {
-                    if (await act() !== false) dialog.close();
+                    if (await act() === false) return;
+                    dialog.close();
+                    refocus(next?.());
                 } catch (err) {
                     setError($(`${name}Error`), problem(err, own));
                 }
@@ -44,7 +46,7 @@ export function createSettings({ account, introductions, outbox, compare, invite
             return false;
         }
         await account.rename(renaming, name);
-    });
+    }, { next: () => [...$('deviceList').children].find((row) => row.dataset.key.startsWith(renaming))?.querySelector('[aria-label^="Rename"]') });
 
     function rename(d) {
         renaming = d.id;
@@ -62,7 +64,7 @@ export function createSettings({ account, introductions, outbox, compare, invite
             return false;
         }
         await account.removeDevice(removing, new Set(chosen().filter((c) => c.value === 'keep').map((c) => c.name)));
-    });
+    }, { next: () => ($('settingsView').hidden ? $('sendTitle') : $('devicesTitle')) });
 
     /** Asks before removing a device, and what to do with those only it approved. */
     function removeDevice(id) {
@@ -140,7 +142,7 @@ export function createSettings({ account, introductions, outbox, compare, invite
     const openDelete = form('delete', async () => {
         await account.deleteAccount($('deletePassword').value);
         $('deletePassword').value = '';
-    }, { forbidden: "That password isn't right." });
+    }, { own: { forbidden: "That password isn't right." } });
 
     /** Runs what a button in Settings does, and says so when it didn't work. */
     const run = (button, act) => busy(button, async () => {
@@ -151,12 +153,16 @@ export function createSettings({ account, introductions, outbox, compare, invite
         }
     });
 
-    async function stopSending(title) {
-        const sending = outbox.sends.filter((s) => s.state === 'sending');
-        if (sending.length === 0) return true;
-        if (!await ask(title, 'Something is still being sent. It would be canceled.', 'Go on')) return false;
-        for (const send of sending) await outbox.cancel(send);
-        return true;
+    const beingSent = () => outbox.sends.filter((s) => s.state === 'sending');
+
+    async function stopSending() {
+        for (const send of beingSent()) await outbox.cancel(send);
+    }
+
+    /** Signing out leaves nothing to read here. Asks first if that would lose something. */
+    async function maySignOut() {
+        if (composer.isEmpty && outbox.sends.every((s) => s.state === 'delivered')) return true;
+        return ask('Sign out?', `Your draft and the list of what you sent are erased from this device.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} What's waiting for a device that's offline still arrives.`, 'Sign out');
     }
 
     $('addDevice').addEventListener('click', () => invite.start());
@@ -166,13 +172,19 @@ export function createSettings({ account, introductions, outbox, compare, invite
     });
     $('deleteAccount').addEventListener('click', openDelete);
     $('signOut').addEventListener('click', () => run($('signOut'), async () => {
-        if (await stopSending('Sign out?')) await account.signOut();
+        if (!await maySignOut()) return;
+        await stopSending();
+        await account.signOut();
+        composer.erase();
+        await outbox.clear();
     }));
     $('leave').addEventListener('click', () => run($('leave'), async () => {
         const dependents = account.dependents().map((d) => `“${d.name}”`);
-        const text = 'Plop forgets everything here. To use it again, this device has to be added like a new one.'
+        const text = `Plop forgets everything here.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} To use it again, this device has to be added like a new one.`
             + (dependents.length > 0 ? ` ${names(dependents)} know each other only through this device: afterwards they can't send to each other until you compare a number there.` : '');
-        if (await ask('Remove this device from your account?', text, 'Remove', true) && await stopSending('Remove this device?')) await account.leave();
+        if (!await ask('Remove this device from your account?', text, 'Remove', true)) return;
+        await stopSending();
+        await account.leave();
     }));
 
     function renderFacts() {

@@ -18,30 +18,33 @@ export async function verify(signPub, message, signature) {
 }
 
 /**
- * Makes a new device's keys in the form they're stored in. Safari loses a stored X25519 key, so that
- * one is kept wrapped under a key that can't leave the browser.
+ * Makes a new device's keys in the form they're stored in. Safari loses a stored X25519 key: there it's
+ * kept `wrapped` under a key that can't leave the browser.
  */
-export async function makeKeys() {
+export async function makeKeys({ wrapped = false } = {}) {
     const sign = await subtle.generateKey(ED25519, false, ['sign', 'verify']);
-    const enc = await subtle.generateKey(X25519, true, ['deriveBits']);
-    const wrapper = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['wrapKey', 'unwrapKey']);
-    const iv = randomBytes(12);
+    const enc = await subtle.generateKey(X25519, wrapped, ['deriveBits']);
     return {
         signKey: sign.privateKey,
         signPub: new Uint8Array(await subtle.exportKey('raw', sign.publicKey)),
-        wrapper,
-        iv,
-        wrappedEncKey: new Uint8Array(await subtle.wrapKey('jwk', enc.privateKey, wrapper, { name: 'AES-GCM', iv })),
+        ...(wrapped ? await wrap(enc.privateKey) : { encKey: enc.privateKey }),
         encPub: new Uint8Array(await subtle.exportKey('raw', enc.publicKey)),
         keyNo: 1,
     };
 }
 
+async function wrap(encKey) {
+    const wrapper = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['wrapKey', 'unwrapKey']);
+    const iv = randomBytes(12);
+    return { wrapper, iv, wrappedEncKey: new Uint8Array(await subtle.wrapKey('jwk', encKey, wrapper, { name: 'AES-GCM', iv })) };
+}
+
 /** What a device can do with its stored keys. It's used once, to be sure the browser kept them well. */
 export async function openKeys(stored) {
     const { signKey, signPub, wrapper, iv, wrappedEncKey, encPub, keyNo } = stored;
-    if (!signKey || !wrapper) throw new Error("The browser didn't keep this device's keys.");
-    const encKey = await subtle.unwrapKey('jwk', wrappedEncKey, wrapper, { name: 'AES-GCM', iv }, X25519, false, ['deriveBits']);
+    if (!signKey || !(stored.encKey || wrapper)) throw new Error("The browser didn't keep this device's keys.");
+    const encKey = stored.encKey
+        ?? await subtle.unwrapKey('jwk', wrappedEncKey, wrapper, { name: 'AES-GCM', iv }, X25519, false, ['deriveBits']);
     const identity = new Identity({ signKey, signPub, encKey, encPub, keyNo, id: b64(await deviceId(signPub)) });
 
     const message = randomBytes(32);

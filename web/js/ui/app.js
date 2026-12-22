@@ -14,6 +14,7 @@ import * as setup from './setup.js';
 import { createSignIn } from './signin.js';
 import { createUpdater } from './update.js';
 import { createWaiting } from './waiting.js';
+import { problem } from './words.js';
 
 const account = new Account();
 const introductions = new Introductions(account);
@@ -27,7 +28,7 @@ const invite = createInvite({ account, introductions, compare, removeDevice });
 const notices = createNotices({ account, introductions, compare, removeDevice });
 const composer = createComposer({ account, outbox, onSent: () => $('recentTitle').scrollIntoView({ block: 'nearest' }) });
 const recent = createRecent({ account, outbox, composer });
-const settings = createSettings({ account, introductions, outbox, compare, invite, tell: notices.tell });
+const settings = createSettings({ account, introductions, outbox, composer, compare, invite, tell: notices.tell });
 
 const VIEWS = ['signInView', 'waitingView', 'sendView', 'settingsView'];
 let shown = null;
@@ -96,7 +97,7 @@ function renderSoon() {
 
 const updater = createUpdater({
     canReload: () => !outbox.busy && !outbox.holdsFiles && !composer.holdsFiles && !signIn.inUse && account.phase !== 'starting'
-        && !document.querySelector('dialog[open], input:focus, textarea:focus'),
+        && !introductions.busy && !document.querySelector('dialog[open], input:focus, textarea:focus'),
 });
 
 [account, introductions, outbox].forEach((part) => part.addEventListener('change', renderSoon));
@@ -109,7 +110,16 @@ $('backButton').addEventListener('click', () => history.back());
 window.addEventListener('popstate', render);
 $('outdatedButton').addEventListener('click', () => location.reload());
 
-function wake() {
+/** Another tab gave this device other keys, or took them away. */
+let replaced = false;
+account.addEventListener('replaced', () => {
+    replaced = true;
+    location.reload();
+});
+
+async function wake() {
+    await account.checkTabs().catch(() => {}); // the browser's storage may be asleep still
+    if (replaced) return;
     account.events.wake();
     outbox.wake();
 }
@@ -120,7 +130,7 @@ window.addEventListener('online', wake);
 window.addEventListener('pageshow', wake);
 window.addEventListener('focus', wake);
 window.addEventListener('beforeunload', (event) => {
-    if (outbox.busy) event.preventDefault();
+    if (outbox.busy && !replaced) event.preventDefault();
 });
 
 async function start() {
@@ -135,7 +145,7 @@ async function start() {
 
 start().catch((err) => {
     console.error(err);
-    setText($('signInWhy'), "Plop couldn't open what it keeps in this browser. Private windows often don't allow it. Try a normal window.");
+    setText($('signInWhy'), problem(err));
     show($('signInWhy'), true);
     show($('signInView'), true);
 });

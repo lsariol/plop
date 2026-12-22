@@ -3,7 +3,8 @@
 import { MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT } from '../engine/content.js';
 import { utf8, wellFormed } from '../engine/bytes.js';
 import { $, el, icon, setError, setText, show, updateList } from './dom.js';
-import { count, duration, size } from './words.js';
+import { local } from './storage.js';
+import { count, duration, problem, size } from './words.js';
 
 const DRAFT = 'plop-draft';
 /** Bigger pictures would take too much memory just for a thumbnail. */
@@ -15,31 +16,27 @@ export function createComposer({ account, outbox, onSent }) {
     let files = []; // {key, file, thumbnail}
     let tags = [];
     let destination = null;
-    let chosenBefore = []; // names of files from before Plop was closed
+    let chosenBefore = []; // names of files that have to be chosen again
     let nextKey = 0;
 
     // ─── The draft ────────────────────────────────────────────────────────
 
     /** Keeps what was typed for when Plop is closed. Files can't be kept, only their names. */
     function saveDraft() {
-        const names = files.length > 0 ? files.map((f) => f.file.name) : chosenBefore;
+        const names = [...files.map((f) => f.file.name), ...chosenBefore];
         const draft = { text: $('message').value, tags, destination, files: names };
-        try {
-            localStorage.setItem(DRAFT, JSON.stringify(draft));
-        } catch (err) {
-            console.warn("The draft couldn't be kept", err);
-        }
+        local.set(DRAFT, JSON.stringify(draft));
     }
 
     function loadDraft() {
         try {
-            const draft = JSON.parse(localStorage.getItem(DRAFT));
+            const draft = JSON.parse(local.get(DRAFT));
             if (!draft) return;
             $('message').value = draft.text;
             ({ tags, destination } = draft);
             chosenBefore = draft.files;
         } catch {
-            localStorage.removeItem(DRAFT);
+            local.remove(DRAFT);
         }
     }
 
@@ -117,26 +114,38 @@ export function createComposer({ account, outbox, onSent }) {
         return null;
     }
 
-    function send() {
+    async function send() {
         addTag();
         const text = wellFormed($('message').value);
-        const problem = objection(text);
-        setError($('composerError'), problem);
-        if (problem) return;
-        outbox.send(account.device(destination), { text: text.trim() ? text : '', tags, files: files.map((f) => f.file) });
+        const wrong = objection(text);
+        setError($('composerError'), wrong);
+        if (wrong) return;
+        const content = { text: text.trim() ? text : '', tags, files: files.map((f) => f.file) };
         clear();
         render();
+        try {
+            await outbox.send(account.device(destination), content);
+        } catch (err) {
+            fill(content);
+            return setError($('composerError'), problem(err));
+        }
         onSent();
     }
 
-    /** Puts a failed send back here to change it. */
-    function edit({ record, content }) {
+    function fill(content) {
         clear();
-        $('message').value = record.text;
-        tags = [...record.tags];
+        $('message').value = content.text;
+        tags = [...content.tags];
+        addFiles(content.files);
+    }
+
+    /** Puts a failed send back here to change it, without the files that can't be read any more. */
+    async function edit(send) {
+        const { record, content } = send;
+        const { readable, lost } = await send.sortFiles();
         if (account.canSendTo(record.destination)) destination = record.destination;
-        if (content) addFiles(content.files);
-        else if (record.files > 0) chosenBefore = [record.title];
+        fill({ text: record.text, tags: record.tags, files: readable });
+        chosenBefore = content || record.files === 0 ? lost.map((f) => f.name) : [record.title];
         saveDraft();
         render();
         $('message').focus();
@@ -241,15 +250,17 @@ export function createComposer({ account, outbox, onSent }) {
     });
 
     loadDraft();
-    account.addEventListener('forgotten', () => {
+    function erase() {
         clear();
         destination = null;
         saveDraft();
-    });
+    }
+    account.addEventListener('forgotten', erase);
 
     return {
         render,
         edit,
+        erase,
         get isEmpty() { return !$('message').value.trim() && files.length === 0; },
         get holdsFiles() { return files.length > 0; },
     };

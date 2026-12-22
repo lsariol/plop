@@ -12,7 +12,13 @@ import { lostWithout, makeStatement, statementIsValid, statementKey, trustedBy }
 /** What this app can do, for the devices that send to it. */
 const CAPABILITIES = { protocol: 1, codecs: ['stored', 'gzip'], direct: false, receive: false, max_file_bytes: null };
 
+const KEYS_LOCK = 'plop-keys';
+const OLD_SESSION = 'oldSession';
+
 const SIGN_IN_PATHS = { password: '/auth/login', invite: '/auth/register', reset: '/auth/reset', code: '/auth/join', link: '/auth/join' };
+
+/** Runs something that makes, erases or checks this device's keys, in one tab at a time. */
+const inTurn = (act) => (navigator.locks ? navigator.locks.request(KEYS_LOCK, act) : act());
 
 /** The start of a device's ID, as "3F9A 02C7". The server chooses a device's name, but can't choose this. */
 export function shortId(id) {
@@ -22,13 +28,15 @@ export function shortId(id) {
 
 /**
  * Dispatches "change" whenever something shown may have changed, "connected" each time it's in touch
- * with the server again, "forgotten" when its data was erased, and "transfer" and "pairing" for those events.
+ * with the server again, "forgotten" when its data was erased, "replaced" when another tab changed its
+ * keys, and "transfer" and "pairing" for those events.
  */
 export class Account extends EventTarget {
     phase = 'starting'; // then 'signed-out', 'waiting' or 'ready'
     signedOutWhy = null; // 'expired', 'removed', 'again', 'refused', 'tries' or 'unusable'
     outdated = false; // the server no longer accepts this version of the app
     connected = false;
+    storageFull = false; // what this device learned last couldn't be kept
 
     id = null;
     username = '';
@@ -104,8 +112,11 @@ export class Account extends EventTarget {
         }
         if (!this.identity) {
             // A session without keys is of no use. Usually there is none.
-            request('POST', '/auth/logout').catch(() => {});
+            inTurn(async () => {
+                if (!await database.get('keys')) await request('POST', '/auth/logout');
+            }).catch(() => {});
         }
+        if (await database.get(OLD_SESSION)) this.#endOldSession();
         if (!this.identity || !saved) return this.#enter('signed-out');
         await this.#open(saved);
     }
@@ -135,13 +146,40 @@ export class Account extends EventTarget {
         this.changed();
     }
 
+    // ─── Several tabs ─────────────────────────────────────────────────────
+
+    /** Changes this device's keys, unless another tab did so first: then this one has to start over. */
+    #alone(act) {
+        return inTurn(async () => {
+            if (!await this.#keysChanged()) return act();
+            this.dispatchEvent(new Event('replaced'));
+            throw new ApiError('other_tab', 'Plop was set up again in another tab.');
+        });
+    }
+
+    async #keysChanged() {
+        if (this.phase === 'starting') return false;
+        const keys = await database.get('keys');
+        const kept = keys && b64(keys.signPub);
+        return kept !== (this.identity ? b64(this.identity.signPub) : undefined);
+    }
+
+    /** Looks whether another tab changed this device's keys. */
+    async checkTabs() {
+        if (await inTurn(() => this.#keysChanged())) this.dispatchEvent(new Event('replaced'));
+    }
+
     // ─── Signing in ───────────────────────────────────────────────────────
 
     /**
      * Signs in and registers this device. The fields depend on the way: "password" (username, password),
      * "invite" (and invite), "reset" (and code), "code" (code) or "link" (id and secret of a QR code).
      */
-    async signIn(way, fields, name) {
+    signIn(way, fields, name) {
+        return this.#alone(() => this.#signIn(way, fields, name));
+    }
+
+    async #signIn(way, fields, name) {
         let username = await this.#startSession(way, fields);
         // After an operator's reset, this device mustn't go on trusting the lost ones.
         if (way === 'reset') await this.#forget();
@@ -157,6 +195,16 @@ export class Account extends EventTarget {
         if (way === 'link') await database.set('joining', fields); // its secret is needed until this device is trusted
         await database.set('account', { id: this.id, username, trusted: device.state === 'trusted' });
         await this.#open(await database.get('account'));
+        this.#endOldSession();
+    }
+
+    /** Ends a sign-in of the app from before v0.5.0, which has a cookie of its own. It's tried again at the next start until it worked. */
+    async #endOldSession() {
+        try {
+            await database.set(OLD_SESSION, true);
+            const { ok, status } = await fetch('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(30_000) });
+            if (ok || status === 401) await database.remove(OLD_SESSION);
+        } catch { /* no connection */ }
     }
 
     /**
@@ -200,16 +248,19 @@ export class Account extends EventTarget {
 
     /** Makes keys, and returns them as read back from storage, so they're known to have been kept. */
     async #newIdentity() {
-        try {
-            await database.set('keys', await makeKeys());
-            const identity = await openKeys(await database.get('keys'));
-            navigator.storage?.persist?.().catch(() => {});
-            return identity;
-        } catch (err) {
-            console.warn("This browser can't keep a device's keys", err);
-            await database.remove('keys').catch(() => {});
-            throw new ApiError('no_keys', "This browser can't keep this device's keys.");
+        for (const wrapped of [false, true]) {
+            try {
+                await database.set('keys', await makeKeys({ wrapped }));
+                const identity = await openKeys(await database.get('keys'));
+                navigator.storage?.persist?.().catch(() => {});
+                return identity;
+            } catch (err) {
+                await database.remove('keys').catch(() => {});
+                if (err.code === 'storage_full') throw err;
+                if (wrapped) console.warn("This browser can't keep a device's keys", err);
+            }
         }
+        throw new ApiError('no_keys', "This browser can't keep this device's keys.");
     }
 
     /** Erases everything this device keeps, its keys included. */
@@ -217,6 +268,7 @@ export class Account extends EventTarget {
         await database.clear();
         this.identity = this.id = this.info = null;
         this.username = '';
+        this.storageFull = false;
         this.devices = [];
         this.trusted = new Set();
         this.statements = new Map();
@@ -251,16 +303,35 @@ export class Account extends EventTarget {
         const wasReady = this.phase === 'ready';
         if (!wasReady && this.phase !== 'waiting') return;
         if (code === 'device_revoked' || (code === 'not_trusted' && wasReady)) {
-            this.#enter('signed-out');
-            await this.#forget();
-            this.signedOutWhy = code === 'device_revoked' ? 'removed' : 'again';
-            request('DELETE', '/devices/self').catch(() => {}); // clears the cookie
-        } else if (code === 'signed_out') {
+            return this.#wasRemoved(code === 'device_revoked' ? 'removed' : 'again');
+        }
+        if (code === 'signed_out') {
             this.#enter('signed-out');
             this.signedOutWhy = wasReady ? 'expired' : 'refused';
-            if (!wasReady) await database.remove('account', 'joining', 'attempts');
+            if (!wasReady) {
+                this.statements = new Map();
+                this.trusted = new Set();
+                await database.remove('account', 'joining', 'attempts', 'statements');
+            }
         }
         this.changed();
+    }
+
+    async #wasRemoved(why) {
+        const session = this.#session;
+        try {
+            await this.#alone(async () => {
+                if (session !== this.#session) return;
+                this.#enter('signed-out');
+                await this.#forget();
+                this.signedOutWhy = why;
+                this.changed();
+                this.#endOldSession();
+                await request('DELETE', '/devices/self').catch(() => {}); // clears the cookie
+            });
+        } catch (err) {
+            if (err.code !== 'other_tab') throw err;
+        }
     }
 
     #receive(message) {
@@ -324,8 +395,18 @@ export class Account extends EventTarget {
         this.info = info;
         await this.#noticeDevices();
         await this.#noticePassword(info);
-        await database.set('devices', this.devices);
+        await this.#keep({ devices: this.devices });
         this.changed();
+    }
+
+    /** Keeps values for the next start. Without room for them, this device goes on with what it knows. */
+    async #keep(values) {
+        try {
+            for (const [key, value] of Object.entries(values)) await database.set(key, value);
+        } catch (err) {
+            if (err.code !== 'storage_full') throw err;
+            this.storageFull = true;
+        }
     }
 
     /** Marks the devices whose keys they signed themselves and are no older than those seen before. */
@@ -341,7 +422,7 @@ export class Account extends EventTarget {
             }
             return { ...d, keysValid };
         }));
-        if (news) await database.set('seenKeys', this.#seenKeys);
+        if (news) await this.#keep({ seenKeys: this.#seenKeys });
         return checked;
     }
 
@@ -354,8 +435,9 @@ export class Account extends EventTarget {
             news = true;
         }
         if (!news) return;
-        await database.set('statements', [...this.statements.values()]);
-        this.trusted = trustedBy(this.me, [...this.statements.values()]);
+        const all = [...this.statements.values()];
+        this.trusted = trustedBy(this.me, all);
+        await this.#keep({ statements: all });
     }
 
     /** Signs and shares [kind, device ID] pairs. */
@@ -405,16 +487,16 @@ export class Account extends EventTarget {
             else if (!by.includes(this.me) && !by.includes(id)) this.#notice({ kind: 'removed', device: id, name, by: by.map((b) => this.nameOf(b)) });
         }
         this.#known = now;
-        await Promise.all([database.set('known', now), database.set('notices', this.notices)]);
+        await this.#keep({ known: now, notices: this.notices });
     }
 
     async #noticePassword({ password_changed_at: at, password_changed_by: by }) {
         const last = await database.get('passwordChangedAt');
         if (last !== undefined && last !== at && by !== this.me) {
             this.#notice({ kind: 'password', at, by: by && this.nameOf(by) });
-            await database.set('notices', this.notices);
+            await this.#keep({ notices: this.notices });
         }
-        if (last !== at) await database.set('passwordChangedAt', at);
+        if (last !== at) await this.#keep({ passwordChangedAt: at });
     }
 
     /** Adds a notice in place of an earlier one about the same device, or the password. */
@@ -424,7 +506,7 @@ export class Account extends EventTarget {
 
     async dismiss(notice) {
         this.notices = this.notices.filter((n) => n.key !== notice.key);
-        await database.set('notices', this.notices);
+        await this.#keep({ notices: this.notices });
         this.changed();
     }
 
@@ -458,25 +540,32 @@ export class Account extends EventTarget {
 
     /** Removes this device from the account for good. */
     async leave(why = null) {
-        await this.#lastly(async () => {
-            if (this.phase === 'ready') await this.#declare(['revocation', this.me]);
-            await request('DELETE', '/devices/self');
+        await this.#alone(async () => {
+            await this.#lastly(async () => {
+                if (this.phase === 'ready') {
+                    const statements = [await makeStatement(this.identity, this.id, 'revocation', this.me)];
+                    await request('POST', '/devices/statements', { statements });
+                }
+                await request('DELETE', '/devices/self');
+            });
+            await this.#forget();
         });
-        await this.#forget();
         this.signedOutWhy = why;
         this.changed();
+        this.#endOldSession();
     }
 
     /** Ends this sign-in. The device keeps its keys and its place in the account. */
     async signOut() {
         await this.#lastly(() => request('POST', '/auth/logout'));
-        // A sign-in with the app's older version may be left over.
-        fetch('/auth/logout', { method: 'POST' }).catch(() => {});
+        this.#endOldSession();
     }
 
     async deleteAccount(password) {
-        await this.#lastly(() => request('DELETE', '/account', { password }));
-        await this.#forget();
+        await this.#alone(async () => {
+            await this.#lastly(() => request('DELETE', '/account', { password }));
+            await this.#forget();
+        });
         this.changed();
     }
 

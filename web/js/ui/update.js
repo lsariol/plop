@@ -1,5 +1,7 @@
 // Taking a new version of Plop by itself, but only when nothing would be lost.
 
+import { session } from './storage.js';
+
 const TRIED = 'plop-tried-version';
 
 /** This page's version, which is part of its scripts' address. */
@@ -21,8 +23,7 @@ export function createUpdater({ canReload }) {
     function reload() {
         if (!waiting || !canReload()) return;
         // Once for each version, in case the server and what's kept here don't agree.
-        if (sessionStorage.getItem(TRIED) === waiting) return;
-        sessionStorage.setItem(TRIED, waiting);
+        if (session.get(TRIED) === waiting || !session.set(TRIED, waiting)) return;
         location.reload();
     }
 

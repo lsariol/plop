@@ -1,6 +1,7 @@
 // The setup code of a QR code, on its way from the phone page to the app in the same tab.
 
 import { parsePairing } from '../engine/pairing.js';
+import { session } from './storage.js';
 
 const KEY = 'plop-setup';
 
@@ -15,9 +16,9 @@ export function takeFromAddress() {
     const code = location.hash.slice(1);
     if (!code) return;
     history.replaceState(null, '', location.pathname);
-    if (readSetupCode(code)) sessionStorage.setItem(KEY, code);
+    if (readSetupCode(code)) session.set(KEY, code);
 }
 
-export const kept = () => sessionStorage.getItem(KEY);
+export const kept = () => session.get(KEY);
 
-export const forget = () => sessionStorage.removeItem(KEY);
+export const forget = () => session.remove(KEY);
