@@ -130,7 +130,7 @@
 
     <!-- Sending, and what was sent -->
     <section id="sendView" class="view columns" aria-label="Send" hidden>
-      <h1 class="unseen">Send</h1>
+      <h1 id="sendTitle" class="unseen" tabindex="-1">Send</h1>
 
       <form id="composer" novalidate>
         <fieldset id="destinations" class="field">
@@ -168,7 +168,7 @@
       </form>
 
       <section class="recent" aria-labelledby="recentTitle">
-        <h2 id="recentTitle">Recent</h2>
+        <h2 id="recentTitle" tabindex="-1">Recent</h2>
         <p id="recentHint" class="hint" hidden>Keep Plop open until everything is sent.</p>
         <ul id="recentList" class="rows"></ul>
         <p id="recentEmpty" class="muted">What you send from this device shows up here.</p>
@@ -182,7 +182,7 @@
       <p id="settingsOffline" class="hint" role="status" hidden>Plop can't reach the server right now. This may not be up to date.</p>
 
       <section aria-labelledby="devicesTitle">
-        <h2 id="devicesTitle">Devices</h2>
+        <h2 id="devicesTitle" tabindex="-1">Devices</h2>
         <ul id="deviceList" class="rows"></ul>
         <button type="button" id="addDevice" class="button">Add a phone or computer</button>
       </section>

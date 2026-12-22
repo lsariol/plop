@@ -1,6 +1,6 @@
 // The list of what this device sent, and how each send stands.
 
-import { $, ask, busy, el, icon, setText, show, updateList } from './dom.js';
+import { $, ask, busy, el, icon, refocus, setText, show, updateList } from './dom.js';
 import { size } from './words.js';
 
 /** Problems that sending the same again wouldn't solve. */
@@ -69,13 +69,20 @@ export function createRecent({ account, outbox, composer }) {
         window.scrollTo({ top: 0 });
     }
 
+    async function remove(send) {
+        const place = outbox.sends.indexOf(send);
+        await outbox.dismiss(send);
+        const rows = $('recentList').children;
+        refocus(rows[Math.min(place, rows.length - 1)]?.querySelector('button') ?? $('recentTitle'));
+    }
+
     function make(send) {
         const { record } = send;
         const finished = record.state !== 'sending' && record.state !== 'ready';
         return el('li', {},
             el('div', { className: 'row-main' }, el('p', { className: 'row-title' }, record.title), el('p', { className: 'row-text' })),
             el('span', { className: 'state' }),
-            finished && el('button', { type: 'button', className: 'icon-button', 'aria-label': `Remove ${record.title} from the list`, onclick: () => outbox.dismiss(send) }, icon('close')),
+            finished && el('button', { type: 'button', className: 'icon-button', 'aria-label': `Remove ${record.title} from the list`, onclick: () => remove(send) }, icon('close')),
             record.state === 'sending' && el('progress', { max: 100, value: 0, 'aria-label': `Sending ${record.title}` }),
             actions(send).length > 0 && el('div', { className: 'buttons' }, ...actions(send).map((action) =>
                 el('button', { type: 'button', className: 'button small quiet', onclick: ({ currentTarget }) => busy(currentTarget, () => act(action, send)) }, ACTIONS[action]))));

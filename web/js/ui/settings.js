@@ -3,7 +3,7 @@
 import { clientName } from '../engine/api.js';
 import { shortId } from '../engine/account.js';
 import { platformName } from '../engine/platform.js';
-import { $, ask, busy, el, openDialog, setError, setText, show, updateList } from './dom.js';
+import { $, ask, busy, el, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
 import { ago, duration, names, problem, size } from './words.js';
 
 /** What a device says it is and the part of its ID that nobody can make up. */
@@ -13,8 +13,8 @@ export function createSettings({ account, introductions, outbox, composer, compa
     let removing = null;
     let renaming = null;
 
-    /** Connects a dialog's form to what it does. It closes when that worked. */
-    function form(name, act, own) {
+    /** Connects a dialog's form to what it does. It closes when that worked, and `next` gets the focus if its button is gone. */
+    function form(name, act, { own, next } = {}) {
         const dialog = $(`${name}Dialog`);
         const button = $(`${name}Button`);
         $(`${name}Form`).addEventListener('submit', async (event) => {
@@ -22,7 +22,9 @@ export function createSettings({ account, introductions, outbox, composer, compa
             await busy(button, async () => {
                 setError($(`${name}Error`), null);
                 try {
-                    if (await act() !== false) dialog.close();
+                    if (await act() === false) return;
+                    dialog.close();
+                    refocus(next?.());
                 } catch (err) {
                     setError($(`${name}Error`), problem(err, own));
                 }
@@ -44,7 +46,7 @@ export function createSettings({ account, introductions, outbox, composer, compa
             return false;
         }
         await account.rename(renaming, name);
-    });
+    }, { next: () => [...$('deviceList').children].find((row) => row.dataset.key.startsWith(renaming))?.querySelector('[aria-label^="Rename"]') });
 
     function rename(d) {
         renaming = d.id;
@@ -62,7 +64,7 @@ export function createSettings({ account, introductions, outbox, composer, compa
             return false;
         }
         await account.removeDevice(removing, new Set(chosen().filter((c) => c.value === 'keep').map((c) => c.name)));
-    });
+    }, { next: () => ($('settingsView').hidden ? $('sendTitle') : $('devicesTitle')) });
 
     /** Asks before removing a device, and what to do with those only it approved. */
     function removeDevice(id) {
@@ -140,7 +142,7 @@ export function createSettings({ account, introductions, outbox, composer, compa
     const openDelete = form('delete', async () => {
         await account.deleteAccount($('deletePassword').value);
         $('deletePassword').value = '';
-    }, { forbidden: "That password isn't right." });
+    }, { own: { forbidden: "That password isn't right." } });
 
     /** Runs what a button in Settings does, and says so when it didn't work. */
     const run = (button, act) => busy(button, async () => {

@@ -123,6 +123,12 @@ export function createComposer({ account, outbox, onSent }) {
         const content = { text: text.trim() ? text : '', tags, files: files.map((f) => f.file) };
         clear();
         render();
+        try {
+            await outbox.send(account.device(destination), content);
+        } catch (err) {
+            fill(content);
+            return setError($('composerError'), problem(err));
+        }
         onSent();
     }
 
