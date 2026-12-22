@@ -32,9 +32,9 @@ function describe(send, account) {
     const route = `To ${name}${send.size > 0 ? `, ${size(send.size)}` : ''}`;
     switch (state) {
         case 'sending':
-            if (send.trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'doubtful'];
-            if (send.trouble) return ['Waiting', 'No connection. It goes on by itself.', 'doubtful'];
-            return [`${Math.floor(send.progress * 100)}%`, route];
+            if (send.trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'sending doubtful'];
+            if (send.trouble) return ['Waiting', 'No connection. It goes on by itself.', 'sending doubtful'];
+            return [`${Math.floor(send.progress * 100)}%`, route, 'sending'];
         case 'ready':
             return account.device(destination)?.online ? ['On its way', route] : ['Waiting', `${name} gets it when it's back online.`];
         case 'delivered':
@@ -81,7 +81,7 @@ export function createRecent({ account, outbox, composer }) {
 
     function update(row, send) {
         const [state, details, kind = ''] = describe(send, account);
-        row.className = `row ${send.state} ${kind}`;
+        row.className = `row ${kind}`;
         setText(row.querySelector('.state'), state);
         setText(row.querySelector('.row-text'), details);
         const progress = row.querySelector('progress');
