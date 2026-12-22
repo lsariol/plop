@@ -28,7 +28,7 @@ const FAILED = {
 };
 
 /** How a send stands: a word for the edge of its row, what's below its name, and how it looks. */
-function describe(send, account) {
+function describe(send, account, outbox) {
     const { state, reason, destinationName: name, destination } = send.record;
     const route = `To ${name}${send.size > 0 ? `, ${size(send.size)}` : ''}`;
     switch (state) {
@@ -41,6 +41,7 @@ function describe(send, account) {
         case 'delivered':
             return reason === 'unproven' ? ['Not confirmed', `The server says ${name} has it, but that couldn't be checked.`, 'doubtful'] : ['Delivered', route, 'delivered'];
         case 'canceled':
+            if (outbox.isCanceling(send)) return ['Canceling', `This needs a connection. Until then ${name} may still get it.`, 'doubtful'];
             return reason === 'declined' ? ['Turned down', `${name} didn't take it.`] : ['Canceled', route];
         case 'expired':
             return ["Didn't send", `${name} didn't come online in time.`, 'failed'];
@@ -81,7 +82,7 @@ export function createRecent({ account, outbox, composer }) {
     }
 
     function update(row, send) {
-        const [state, details, kind = ''] = describe(send, account);
+        const [state, details, kind = ''] = describe(send, account, outbox);
         row.className = `row ${kind}`;
         setText(row.querySelector('.state'), state);
         setText(row.querySelector('.row-text'), details);
@@ -89,13 +90,14 @@ export function createRecent({ account, outbox, composer }) {
         if (progress) progress.value = send.progress * 100;
     }
 
-    const said = new Map(); // the state of each send a screen reader was told
+    const said = new Map(); // what a screen reader was told about each send
 
     function announce() {
         for (const send of outbox.sends) {
-            if (said.get(send.key) === send.state) continue;
-            if (said.has(send.key) || send.state === 'sending') setText($('recentStatus'), `${send.record.title}: ${describe(send, account).slice(0, 2).join('. ')}`);
-            said.set(send.key, send.state);
+            const now = `${send.state} ${outbox.isCanceling(send)}`;
+            if (said.get(send.key) === now) continue;
+            if (said.has(send.key) || send.state === 'sending') setText($('recentStatus'), `${send.record.title}: ${describe(send, account, outbox).slice(0, 2).join('. ')}`);
+            said.set(send.key, now);
         }
     }
 

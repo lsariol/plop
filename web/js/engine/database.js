@@ -79,6 +79,13 @@ export const allSends = () => run(SENDS, 'readonly', (t) => t.objectStore(SENDS)
 export const saveSend = (record) => run(SENDS, 'readwrite', (t) => t.objectStore(SENDS).put(record));
 export const removeSend = (key) => run(SENDS, 'readwrite', (t) => t.objectStore(SENDS).delete(key));
 
+/** The records of sends whose transfers the server must still be told to cancel. */
+export const cancels = () => run(VALUES, 'readonly', (t) => t.objectStore(VALUES).getAll(IDBKeyRange.bound(CANCEL, `${CANCEL}\uffff`)));
+export const saveCancel = (record) => set(CANCEL + record.transfer, record);
+export const removeCancel = (transfer) => remove(CANCEL + transfer);
+
+export const clearSends = () => run(SENDS, 'readwrite', (t) => { t.objectStore(SENDS).clear(); });
+
 export const clear = () => run([VALUES, SENDS], 'readwrite', (t) => {
     t.objectStore(VALUES).clear();
     t.objectStore(SENDS).clear();
