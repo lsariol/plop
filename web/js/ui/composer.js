@@ -114,20 +114,19 @@ export function createComposer({ account, outbox, onSent }) {
         return null;
     }
 
-    function send() {
+    async function send() {
         addTag();
         const text = wellFormed($('message').value);
-        const problem = objection(text);
-        setError($('composerError'), problem);
-        if (problem) return;
-        outbox.send(account.device(destination), { text: text.trim() ? text : '', tags, files: files.map((f) => f.file) });
+        const wrong = objection(text);
+        setError($('composerError'), wrong);
+        if (wrong) return;
+        const content = { text: text.trim() ? text : '', tags, files: files.map((f) => f.file) };
         clear();
         render();
         onSent();
     }
 
-    /** Puts a failed send back here to change it. */
-    function edit({ record, content }) {
+    function fill(content) {
         clear();
         $('message').value = record.text;
         tags = [...record.tags];

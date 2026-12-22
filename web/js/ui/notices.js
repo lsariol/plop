@@ -97,6 +97,8 @@ export function createNotices({ account, introductions, compare, removeDevice })
         }
         const cards = [
             told && card(`told ${told}`, told, '', button('OK', () => tell(null))),
+            account.storageFull && card('storage', "This device's storage is full",
+                "Plop can't keep what changed about your devices. Free some space, then open Plop again."),
             ...account.devices.filter(isWaiting).map(joining),
             ...account.notices.map(fromNotice),
             install(),

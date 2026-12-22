@@ -29,6 +29,7 @@ export class Account extends EventTarget {
     signedOutWhy = null; // 'expired', 'removed', 'again', 'refused', 'tries' or 'unusable'
     outdated = false; // the server no longer accepts this version of the app
     connected = false;
+    storageFull = false; // what this device learned last couldn't be kept
 
     id = null;
     username = '';
@@ -220,6 +221,7 @@ export class Account extends EventTarget {
         await database.clear();
         this.identity = this.id = this.info = null;
         this.username = '';
+        this.storageFull = false;
         this.devices = [];
         this.trusted = new Set();
         this.statements = new Map();
@@ -327,8 +329,18 @@ export class Account extends EventTarget {
         this.info = info;
         await this.#noticeDevices();
         await this.#noticePassword(info);
-        await database.set('devices', this.devices);
+        await this.#keep({ devices: this.devices });
         this.changed();
+    }
+
+    /** Keeps values for the next start. Without room for them, this device goes on with what it knows. */
+    async #keep(values) {
+        try {
+            for (const [key, value] of Object.entries(values)) await database.set(key, value);
+        } catch (err) {
+            if (err.code !== 'storage_full') throw err;
+            this.storageFull = true;
+        }
     }
 
     /** Marks the devices whose keys they signed themselves and are no older than those seen before. */
@@ -344,7 +356,7 @@ export class Account extends EventTarget {
             }
             return { ...d, keysValid };
         }));
-        if (news) await database.set('seenKeys', this.#seenKeys);
+        if (news) await this.#keep({ seenKeys: this.#seenKeys });
         return checked;
     }
 
@@ -357,8 +369,9 @@ export class Account extends EventTarget {
             news = true;
         }
         if (!news) return;
-        await database.set('statements', [...this.statements.values()]);
-        this.trusted = trustedBy(this.me, [...this.statements.values()]);
+        const all = [...this.statements.values()];
+        this.trusted = trustedBy(this.me, all);
+        await this.#keep({ statements: all });
     }
 
     /** Signs and shares [kind, device ID] pairs. */
@@ -408,16 +421,16 @@ export class Account extends EventTarget {
             else if (!by.includes(this.me) && !by.includes(id)) this.#notice({ kind: 'removed', device: id, name, by: by.map((b) => this.nameOf(b)) });
         }
         this.#known = now;
-        await Promise.all([database.set('known', now), database.set('notices', this.notices)]);
+        await this.#keep({ known: now, notices: this.notices });
     }
 
     async #noticePassword({ password_changed_at: at, password_changed_by: by }) {
         const last = await database.get('passwordChangedAt');
         if (last !== undefined && last !== at && by !== this.me) {
             this.#notice({ kind: 'password', at, by: by && this.nameOf(by) });
-            await database.set('notices', this.notices);
+            await this.#keep({ notices: this.notices });
         }
-        if (last !== at) await database.set('passwordChangedAt', at);
+        if (last !== at) await this.#keep({ passwordChangedAt: at });
     }
 
     /** Adds a notice in place of an earlier one about the same device, or the password. */
@@ -427,7 +440,7 @@ export class Account extends EventTarget {
 
     async dismiss(notice) {
         this.notices = this.notices.filter((n) => n.key !== notice.key);
-        await database.set('notices', this.notices);
+        await this.#keep({ notices: this.notices });
         this.changed();
     }
 

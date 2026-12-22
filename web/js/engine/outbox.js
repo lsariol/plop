@@ -260,7 +260,7 @@ export class Outbox extends EventTarget {
 
     // ─── Sending ──────────────────────────────────────────────────────────
 
-    /** Sends a message and files to a device. The draft is kept with it, in case it fails. */
+    /** Sends a message and files to a device. The draft is kept with it, in case it fails. Without room for that it isn't sent. */
     async send(destination, content) {
         const record = {
             key: b64(randomBytes(9)), at: Date.now(), state: 'sending', reason: null, destination: destination.id,
@@ -270,6 +270,13 @@ export class Outbox extends EventTarget {
         const send = new Send(record, content);
         this.sends.unshift(send);
         this.changed();
+        try {
+            await database.saveSend(record);
+        } catch (err) {
+            this.sends = this.sends.filter((s) => s !== send);
+            this.changed();
+            throw err;
+        }
         this.#start(send);
         return send;
     }
@@ -510,7 +517,7 @@ export class Outbox extends EventTarget {
         }
         send.trouble = null;
         send.attempt?.abort();
-        await this.#save(send);
+        await this.#save(send).catch((err) => console.warn("How a send ended couldn't be kept", err));
     }
 
     async #save(send) {

@@ -14,6 +14,7 @@ const FAILED = {
     closed: 'Plop was closed before everything was sent.',
     content_lost: 'The server lost part of it. Send it again.',
     chunks_lost: 'Part of it was lost on the way. Send it again.',
+    storage_full: "This device's storage is full. Free some space, then send it again.",
     quota_full: 'Too much is waiting for your devices already. Try again when some of it has arrived.',
     too_large: 'This is more than your account takes at once.',
     destination_offline: 'That device is offline. Open Plop there first.',
