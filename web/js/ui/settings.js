@@ -7,11 +7,12 @@ import { $, ask, busy, el, openDialog, setError, setText, show, updateList } fro
 import { ago, duration, names, problem, size } from './words.js';
 
 /** What a device says it is and the part of its ID that nobody can make up. */
-export const deviceText = (d) => [platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
+export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
 export function createSettings({ account, introductions, outbox, compare, invite, tell }) {
     let removing = null;
     let renaming = null;
+    let apart = null; // a timer, while there's no connection
 
     /** Connects a dialog's form to what it does. It closes when that worked. */
     function form(name, act, own) {
@@ -189,11 +190,22 @@ export function createSettings({ account, introductions, outbox, compare, invite
         setText($('versionLine'), `Plop ${clientName().slice('web/'.length)}`);
     }
 
+    /** Connecting takes a moment, which is nothing to tell. */
+    function showConnection() {
+        if (!account.connected) {
+            apart ??= setTimeout(() => show($('settingsOffline'), !account.connected), 3_000);
+            return;
+        }
+        clearTimeout(apart);
+        apart = null;
+        show($('settingsOffline'), false);
+    }
+
     return {
         removeDevice,
         render() {
             if (account.phase !== 'ready') return;
-            show($('settingsOffline'), !account.connected);
+            showConnection();
             renderDevices();
             renderFacts();
         },

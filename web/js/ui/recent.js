@@ -11,8 +11,8 @@ const STATES = {
     failed: { icon: 'problem', kind: 'failed' },
 };
 
-/** Problems with the files themselves, which sending again wouldn't solve. */
-const FILE_PROBLEMS = ['changed', 'unreadable'];
+/** Problems that sending the same again wouldn't solve. */
+const LASTING = ['changed', 'unreadable', 'destination_revoked', 'destination_gone'];
 
 const OUTDATED = 'Plop on that device is too old. Update it there, then send it again.';
 
@@ -58,7 +58,7 @@ function actions(send) {
     const { state, reason } = send.record;
     if (state === 'sending' || state === 'ready') return ['cancel'];
     if (state === 'delivered') return [];
-    return send.canRetry && !FILE_PROBLEMS.includes(reason) ? ['retry', 'edit'] : ['edit'];
+    return send.canRetry && !LASTING.includes(reason) ? ['retry', 'edit'] : ['edit'];
 }
 
 const ACTIONS = { cancel: 'Cancel', retry: 'Send again', edit: 'Edit' };

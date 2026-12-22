@@ -57,6 +57,15 @@ export function createSignIn({ account }) {
         show($('useInvite'), mode !== 'invite');
         show($('useReset'), mode !== 'reset');
         setError($('passwordError'), null);
+        markMainButton();
+    }
+
+    /** One button stands out: a code's, unless the password form is what's needed. */
+    function markMainButton() {
+        const usesPassword = mode !== 'password' || account.signedOutWhy === 'expired';
+        $('passwordButton').classList.toggle('quiet', !usesPassword);
+        $('pasteButton').classList.toggle('quiet', usesPassword);
+        $('codeButton').classList.toggle('quiet', usesPassword || canPaste);
     }
 
     async function submitPassword() {
@@ -170,8 +179,7 @@ export function createSignIn({ account }) {
             const again = account.signedOutWhy === 'expired';
             setText($('signInTitle'), again ? 'Sign in again' : 'Set up this device');
             $('signInView').classList.toggle('again', again);
-            $('passwordButton').classList.toggle('quiet', !again);
-            $('codeButton').classList.toggle('quiet', again || canPaste);
+            markMainButton();
         },
     };
 }

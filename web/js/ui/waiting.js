@@ -30,7 +30,7 @@ export function createWaiting({ account, introductions }) {
         if (comparison?.ended) return ENDED[comparison.ended];
         if (comparison?.digits) return `“${account.nameOf(comparison.peer)}” wants to add this device.`;
         if (comparison) return `Connecting to “${account.nameOf(comparison.peer)}”.`;
-        const compare = `open Plop's Settings on a device you already use, and choose “Approve” next to “${name}”.`;
+        const compare = `open Plop's Settings on a device you already use, and choose “Approve” next to ${name ? `“${name}”` : 'this one'}.`;
         if (scan === 'going') return `Finishing up. Keep the QR code open on your other device. If nothing happens, ${compare}`;
         if (scan === 'failed') return `The QR code ran out. To go on without it, ${compare}`;
         if (scan === 'misled') return `The QR code doesn't match the device that made it, so it wasn't used. To go on without it, ${compare}`;
@@ -41,8 +41,7 @@ export function createWaiting({ account, introductions }) {
         render() {
             if (account.phase !== 'waiting') return;
             const { comparison } = introductions;
-            const name = account.own?.name ?? 'this device';
-            setText($('waitingText'), text(name));
+            setText($('waitingText'), text(account.own?.name));
             setText($('waitingId'), account.own ? deviceText(account.own) : '');
             const digits = !comparison?.ended && comparison?.digits;
             show($('waitingDigits'), Boolean(digits));

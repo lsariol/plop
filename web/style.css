@@ -270,7 +270,8 @@ button {
 }
 
 .buttons .button {
-  flex: 1 1 130px;
+  flex: 1 1 auto;
+  padding-inline: 14px;
 }
 
 .icon-button {
@@ -402,8 +403,8 @@ input[aria-invalid="true"] {
   border-style: solid;
 }
 
-.again #passwordForm {
-  order: -1;
+.again > :not(h1, #signInWhy, #passwordForm) {
+  order: 1;
 }
 
 /* ─── Rows: destinations, files, devices, sends ──────────────────────────── */
@@ -659,11 +660,11 @@ dialog::backdrop {
   background: var(--shade);
 }
 
-dialog, dialog form, #inviteCode {
+dialog, dialog form, #inviteCode, #waitingDigits, #removeLost {
   gap: 14px;
 }
 
-dialog[open], dialog form, #inviteCode {
+dialog[open], dialog form, #inviteCode, #waitingDigits, #removeLost {
   display: flex;
   flex-direction: column;
 }

@@ -7,7 +7,7 @@ export function size(bytes) {
     for (const [unit, name] of SIZES) {
         if (bytes >= unit) return `${(bytes / unit).toFixed(bytes >= unit * 10 ? 0 : 1).replace('.0', '')} ${name}`;
     }
-    return `${bytes} bytes`;
+    return bytes === 1 ? '1 byte' : `${bytes} bytes`;
 }
 
 export const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
