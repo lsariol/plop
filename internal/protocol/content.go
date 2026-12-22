@@ -90,6 +90,18 @@ func (m *Manifest) Seal(s *Sealer) (Bytes, error) {
 	return sealed, nil
 }
 
+// checkVersion comes before the rest is read, since a newer version may have changed any other field.
+func checkVersion(plain []byte) error {
+	var v struct{ V int }
+	if err := json.Unmarshal(plain, &v); err != nil {
+		return fmt.Errorf("protocol: version: %w", err)
+	}
+	if v.V != 1 {
+		return ErrVersion
+	}
+	return nil
+}
+
 // OpenManifest opens and checks a manifest.
 func OpenManifest(s *Sealer, sealed []byte) (*Manifest, error) {
 	if len(sealed) > MaxSealedManifest {
@@ -97,6 +109,9 @@ func OpenManifest(s *Sealer, sealed []byte) (*Manifest, error) {
 	}
 	plain, err := s.OpenManifest(sealed)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkVersion(plain); err != nil {
 		return nil, err
 	}
 	var m Manifest
@@ -233,12 +248,12 @@ func OpenTrailer(s *Sealer, sealed []byte, files int) (*Trailer, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkVersion(plain); err != nil {
+		return nil, err
+	}
 	var t Trailer
 	if err := json.Unmarshal(plain, &t); err != nil {
 		return nil, fmt.Errorf("protocol: trailer: %w", err)
-	}
-	if t.V != 1 {
-		return nil, ErrVersion
 	}
 	if len(t.Digests) != files {
 		return nil, errors.New("protocol: the trailer doesn't match the manifest")
