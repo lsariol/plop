@@ -2,6 +2,27 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
+## v0.4.0 (2026-12-22)
+
+The server learns a new protocol, version 1, next to the one today's apps use. Transfers through it are encrypted on the sending device and readable only on the receiving one. No released app uses it yet, and nothing changes for the web app or the Windows client.
+
+### Added
+
+- Version 1 of the API, under `/api/v1`: end-to-end encrypted transfers in chunks that resume after a dropped connection, devices with keys of their own, and pairing by link or short code. A device that signs in with only the password waits until a trusted one approves it.
+- Each account has limits of its own for version 1: how much may wait on the server, for how long, and the largest transfer. `plop limits <username>` shows and changes them.
+- `plop invite` prints a one-time code that lets one person create an account through version 1.
+- `plop reset-account <username>` lets someone who is locked out back in: it removes the password and every device, and prints a one-time code that sets a new password.
+- `PLOP_VERSION` sets the version the server reports to its clients.
+
+### Changed
+
+- Sessions and paired computers are kept only as hashes of their tokens; the raw ones are cleared from the database.
+- Rate limits count an IPv6 network (a `/64`) as one address.
+
+### Fixed
+
+- Signing in with the old password while it was being changed could leave that session signed in.
+
 ## v0.3.0 (2026-12-22)
 
 A small update with security fixes.
