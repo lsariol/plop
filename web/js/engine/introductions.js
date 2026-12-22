@@ -45,6 +45,11 @@ export class Introductions extends EventTarget {
         this.dispatchEvent(new Event('change'));
     }
 
+    /** Whether two devices are getting to know each other right now. */
+    get busy() {
+        return Boolean(this.invitation || (this.scan === 'going' && this.account.phase === 'waiting') || (this.comparison && !this.comparison.ended));
+    }
+
     /** One step at a time, in the order they came. */
     #inTurn(act) {
         const result = this.#queue.then(act);

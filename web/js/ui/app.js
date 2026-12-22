@@ -97,7 +97,7 @@ function renderSoon() {
 
 const updater = createUpdater({
     canReload: () => !outbox.busy && !outbox.holdsFiles && !composer.holdsFiles && !signIn.inUse && account.phase !== 'starting'
-        && !document.querySelector('dialog[open], input:focus, textarea:focus'),
+        && !introductions.busy && !document.querySelector('dialog[open], input:focus, textarea:focus'),
 });
 
 [account, introductions, outbox].forEach((part) => part.addEventListener('change', renderSoon));
