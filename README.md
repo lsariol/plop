@@ -8,7 +8,7 @@ Send a message, photo or file from your phone or browser to your own PC, encrypt
 - Everything is encrypted on the sending device, and only the chosen computer can open it. The server never sees messages, tags, file names or files.
 - Add a phone by scanning a QR code, or any device by comparing six digits on both. Remove one in Settings, and nothing is sent to it any more.
 - Send large files. After a lost connection a send goes on where it stopped, and "Delivered" shows only once the computer has confirmed it with its signature.
-- Tag a send to pick the folder it lands in on the PC.
+- Tag a send, and the PC keeps the tags with it.
 - A forgotten password can be replaced from any device you've added.
 
 The Windows client in this repository still uses the older API, which stays available for one more
