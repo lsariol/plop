@@ -1,18 +1,17 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/netip"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/lsariol/plop/internal/auth"
 	"github.com/lsariol/plop/internal/config"
 	"github.com/lsariol/plop/internal/notify"
+	"github.com/lsariol/plop/internal/request"
 	"github.com/lsariol/plop/internal/sse"
 	"github.com/lsariol/plop/internal/store"
 )
@@ -26,9 +25,12 @@ type Handler struct {
 	log        *slog.Logger
 	webVersion string // hash of embedded web assets; injected into sw.js CACHE_NAME
 	pages      map[string][]byte
+
+	signOutEverywhere func(ctx context.Context, username string) error
 }
 
-func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Store, cfg config.Config, log *slog.Logger) *Handler {
+// New's signOutEverywhere ends every session of a user, in all versions of the API.
+func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Store, signOutEverywhere func(context.Context, string) error, cfg config.Config, log *slog.Logger) *Handler {
 	version := computeWebVersion()
 	return &Handler{
 		pool:       pool,
@@ -39,6 +41,8 @@ func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Stor
 		log:        log,
 		webVersion: version,
 		pages:      renderPages(version),
+
+		signOutEverywhere: signOutEverywhere,
 	}
 }
 
@@ -61,16 +65,6 @@ func desktopFromCtx(r *http.Request) store.Desktop {
 	return store.Desktop{ID: id, UserID: u}
 }
 
-// clientIP is CF-Connecting-IP behind the trusted proxy (anyone can send the other headers), else the peer.
 func (h *Handler) clientIP(r *http.Request) string {
-	if h.cfg.TrustedProxy {
-		if ip, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
-			return ip.String()
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
+	return request.ClientIP(r, h.cfg.TrustedProxy)
 }

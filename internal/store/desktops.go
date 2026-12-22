@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // CreatePairingCode issues a single-use code, revoking the user's earlier ones and never reusing anyone's.
@@ -88,19 +87,15 @@ func (s *Store) CreateDesktop(ctx context.Context, userID, name string) (string,
 	return createDesktop(ctx, s.pool, userID, name)
 }
 
-// execer is a pool or a transaction.
-type execer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func createDesktop(ctx context.Context, db execer, userID, name string) (string, error) {
+func createDesktop(ctx context.Context, db DB, userID, name string) (string, error) {
 	id := uuid.New().String()
 	token := generateToken(32)
+	// The token column only satisfies older releases; it holds the hash too.
 	_, err := db.Exec(ctx,
 		`INSERT INTO desktops (id, user_id, name, token, token_hash, is_default)
-         VALUES ($1, $2, $3, $4, $5,
+         VALUES ($1, $2, $3, $4, $4,
                  NOT EXISTS (SELECT 1 FROM desktops WHERE user_id = $2 AND is_default))`,
-		id, userID, name, token, HashToken(token),
+		id, userID, name, HashToken(token),
 	)
 	if err != nil {
 		return "", fmt.Errorf("database: insert desktop: %w", err)
@@ -257,6 +252,25 @@ func (s *Store) DeleteDesktop(ctx context.Context, desktopID, userID string) err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("database: delete desktop: %w", err)
+	}
+	return nil
+}
+
+// RemoveSignInsAndDesktops takes away everything through which a user's devices reach the older API. Their
+// payloads' records stay.
+func RemoveSignInsAndDesktops(ctx context.Context, tx pgx.Tx, username string) error {
+	for _, step := range []struct{ what, sql string }{
+		{"end the sessions", `DELETE FROM sessions WHERE username = $1`},
+		// Before the desktops, so that one being paired right now is among them.
+		{"delete the pairing codes", `DELETE FROM pairing_codes WHERE user_id = $1`},
+		{"cancel the payloads", `UPDATE payloads
+             SET status = 'canceled', acked = true, finished_at = now(), text = '', last_error = 'account reset'
+             WHERE user_id = $1 AND status = 'queued'`},
+		{"delete the desktops", `DELETE FROM desktops WHERE user_id = $1`},
+	} {
+		if _, err := tx.Exec(ctx, step.sql, username); err != nil {
+			return fmt.Errorf("database: %s: %w", step.what, err)
+		}
 	}
 	return nil
 }

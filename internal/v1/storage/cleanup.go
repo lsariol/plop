@@ -1,0 +1,182 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/lsariol/plop/internal/protocol"
+)
+
+const (
+	// recordTTL is how long a finished transfer's record is kept.
+	recordTTL = 7 * 24 * time.Hour
+	// waitingTTL is how long a device may wait for approval.
+	waitingTTL = 24 * time.Hour
+	// strayAge keeps the sweep away from chunks still being written.
+	strayAge = time.Hour
+	// cleanupBatch bounds the transfers handled in one pass.
+	cleanupBatch = 500
+)
+
+// ExpireTransfers ends transfers whose time ran out.
+func (s *Store) ExpireTransfers(ctx context.Context) (ended []Transfer, err error) {
+	err = s.inTx(ctx, "expire transfers", func(tx pgx.Tx) error {
+		// Skipping locked rows can't deadlock with a revocation; the next pass gets them.
+		due, err := collectTransfers(tx.Query(ctx,
+			`SELECT `+transferColumns+` FROM transfers
+              WHERE state IN ('open', 'ready') AND expires_at <= $1
+              ORDER BY expires_at LIMIT $2 FOR UPDATE SKIP LOCKED`, s.now(), cleanupBatch))
+		if err != nil {
+			return err
+		}
+		for _, t := range due {
+			if t, err = s.finishOne(ctx, tx, t, Expired, ""); err != nil {
+				return err
+			}
+			ended = append(ended, t)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ended, nil
+}
+
+// RemoveFinishedContent deletes files left behind by transfers that ended.
+func (s *Store) RemoveFinishedContent(ctx context.Context) error {
+	left, err := collectTransfers(s.pool.Query(ctx,
+		`SELECT `+transferColumns+` FROM transfers WHERE finished_at IS NOT NULL AND content_removed_at IS NULL LIMIT $1`, cleanupBatch))
+	if err != nil {
+		return dbError("list finished transfers", err)
+	}
+	s.RemoveContent(ctx, left...)
+	return nil
+}
+
+// RemoveWaitingDevices drops devices nobody approved, and returns the accounts they were in.
+func (s *Store) RemoveWaitingDevices(ctx context.Context) ([]protocol.ID, error) {
+	accounts, err := collectIDs(s.pool.Query(ctx,
+		`DELETE FROM devices WHERE state = 'pending' AND created_at <= $1 RETURNING account_id`, s.now().Add(-waitingTTL)))
+	return accounts, dbError("remove waiting devices", err)
+}
+
+// DeleteExpired deletes the records whose time is over.
+func (s *Store) DeleteExpired(ctx context.Context) error {
+	now := s.now()
+	for _, pass := range []struct {
+		what, sql string
+		before    time.Time
+	}{
+		{"old transfers", `DELETE FROM transfers WHERE finished_at <= $1 AND content_removed_at IS NOT NULL`, now.Add(-recordTTL)},
+		{"expired sessions", `DELETE FROM device_sessions WHERE expires_at <= $1`, now},
+		{"expired pairings", `DELETE FROM pairings WHERE expires_at <= $1`, now},
+		{"old pairing messages", `DELETE FROM pairing_messages m WHERE NOT EXISTS (
+             SELECT 1 FROM pairing_messages o
+              WHERE o.account_id = m.account_id AND o.device_id = m.device_id AND o.created_at > $1)`, now.Add(-pairingTTL)},
+		{"expired invites", `DELETE FROM invites WHERE expires_at <= $1`, now},
+	} {
+		if _, err := s.pool.Exec(ctx, pass.sql, pass.before); err != nil {
+			return dbError("delete "+pass.what, err)
+		}
+	}
+	return nil
+}
+
+// SweepFolders removes the chunks of transfers that ended or whose account is gone.
+func (s *Store) SweepFolders(ctx context.Context) error {
+	// Folders first: one is only ever made for a transfer that's already in the database.
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(entries) == 0) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("disk: list the transfers' folders: %w", err)
+	}
+	unfinished, err := collectTransfers(s.pool.Query(ctx, `SELECT `+transferColumns+` FROM transfers WHERE state IN ('open', 'ready')`))
+	if err != nil {
+		return dbError("list unfinished transfers", err)
+	}
+	keep := make(map[string]bool, len(unfinished))
+	for _, t := range unfinished {
+		keep[filepath.Base(s.transferDir(t.Account, t.ID))] = true
+	}
+	for _, e := range entries {
+		if _, _, ours := parseTransferDir(e.Name()); !ours || keep[e.Name()] {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(s.dir, e.Name())); err != nil {
+			s.log.Warn("orphaned chunks not removed, will retry", "dir", e.Name(), "err", fmt.Errorf("disk: %w", err))
+		}
+	}
+	return nil
+}
+
+// SweepStrays removes files in unfinished transfers' folders that no record claims, left by a crash.
+func (s *Store) SweepStrays(ctx context.Context) error {
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("disk: list the transfers' folders: %w", err)
+	}
+	for _, e := range entries {
+		if account, id, ours := parseTransferDir(e.Name()); ours {
+			if err := s.sweepTransfer(ctx, account, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) sweepTransfer(ctx context.Context, account, id protocol.ID) error {
+	return s.inTx(ctx, "sweep a transfer", func(tx pgx.Tx) error {
+		// The lock keeps a new copy of a chunk from taking a stray's name meanwhile.
+		t, err := s.lockTransfer(ctx, tx, account, id)
+		var refused *Refusal
+		if errors.As(err, &refused) || (err == nil && t.final()) {
+			return nil // SweepFolders takes the whole folder
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT n FROM transfer_chunks WHERE account_id = $1 AND transfer_id = $2`, account[:], id[:])
+		if err != nil {
+			return err
+		}
+		stored, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
+		claimed := make(map[string]bool, len(stored))
+		for _, n := range stored {
+			claimed[strconv.FormatInt(n, 10)] = true
+		}
+		dir := s.transferDir(account, id)
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			return nil // gone since it was listed
+		}
+		for _, f := range files {
+			info, err := f.Info()
+			if err != nil || claimed[f.Name()] || (strings.HasSuffix(f.Name(), tempSuffix) && s.now().Sub(info.ModTime()) < strayAge) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(dir, f.Name())); err != nil {
+				s.log.Warn("stray chunk not removed, will retry", "transfer_id", id.String(), "err", fmt.Errorf("disk: %w", err))
+			}
+		}
+		return nil
+	})
+}

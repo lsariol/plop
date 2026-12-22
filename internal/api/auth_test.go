@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lsariol/plop/internal/config"
+	"github.com/lsariol/plop/internal/store"
 )
 
 func TestUsernamePattern(t *testing.T) {
@@ -34,8 +35,8 @@ func TestUsernamePattern(t *testing.T) {
 		{"new\nline", false},
 	}
 	for _, tt := range tests {
-		if got := usernamePattern.MatchString(tt.name); got != tt.ok {
-			t.Errorf("usernamePattern(%q) = %v, want %v", tt.name, got, tt.ok)
+		if got := store.UsernameProblem(tt.name) == ""; got != tt.ok {
+			t.Errorf("UsernameProblem(%q) accepted = %v, want %v", tt.name, got, tt.ok)
 		}
 	}
 }
@@ -52,8 +53,8 @@ func TestPasswordProblem(t *testing.T) {
 		{strings.Repeat("é", 37), true}, // 74 bytes: the limit is bytes, not characters
 	}
 	for _, tt := range tests {
-		if got := passwordProblem(tt.pw) != ""; got != tt.wantErr {
-			t.Errorf("passwordProblem(%d bytes) problem = %v, want %v", len(tt.pw), got, tt.wantErr)
+		if got := store.PasswordProblem(tt.pw) != ""; got != tt.wantErr {
+			t.Errorf("PasswordProblem(%d bytes) problem = %v, want %v", len(tt.pw), got, tt.wantErr)
 		}
 	}
 }

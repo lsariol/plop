@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/lsariol/plop/internal/store"
 )
 
 func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -21,20 +23,20 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "current_password and new_password are required", http.StatusBadRequest)
 		return
 	}
-	if msg := passwordProblem(body.NewPassword); msg != "" {
+	if msg := store.PasswordProblem(body.NewPassword); msg != "" {
 		writeError(w, "new "+msg, http.StatusBadRequest)
 		return
 	}
 
 	username := usernameFromCtx(r)
 
-	ok, err := h.store.Authenticate(r.Context(), username, body.CurrentPassword)
+	oldHash, err := h.store.CheckPassword(r.Context(), username, body.CurrentPassword)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "change password: authenticate", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if !ok {
+	if oldHash == "" {
 		writeError(w, "current password is incorrect", http.StatusForbidden)
 		return
 	}
@@ -46,20 +48,25 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.UpdatePassword(r.Context(), username, string(newHash)); err != nil {
+	changed, err := h.store.UpdatePassword(r.Context(), username, oldHash, string(newHash))
+	if err != nil {
 		h.log.ErrorContext(r.Context(), "change password: update", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if !changed {
+		writeError(w, "current password is incorrect", http.StatusForbidden)
 		return
 	}
 
 	// Every other login ends; this browser gets a fresh session.
 	h.sseHub.CloseUser(username)
-	if err := h.store.DeleteUserSessions(r.Context(), username); err != nil {
+	if err := h.signOutEverywhere(r.Context(), username); err != nil {
 		h.log.ErrorContext(r.Context(), "change password: end other sessions", "user", username, "err", err)
 		writeError(w, "your password was changed, but other devices are still signed in: sign out and in again", http.StatusInternalServerError)
 		return
 	}
-	token, err := h.store.CreateSession(r.Context(), username, sessionTTL)
+	token, err := h.store.SignIn(r.Context(), username, string(newHash), sessionTTL)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "change password: new session", "user", username, "err", err)
 		h.setSessionCookie(w, r, "")

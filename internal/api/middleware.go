@@ -6,12 +6,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lsariol/blackboxlog"
+
+	"github.com/lsariol/plop/internal/request"
 )
 
 // Middleware wraps the routes in security headers, request logging and the cross-origin check, outermost first.
@@ -83,23 +84,13 @@ func RejectCrossOrigin(publicOrigin string, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		site := r.Header.Get("Sec-Fetch-Site")
-		origin := r.Header.Get("Origin")
-		if (site != "" && site != "same-origin" && site != "none") || (origin != "" && !isOwnOrigin(origin, publicOrigin, r)) {
+		// v1 decides for itself: its errors look different, and a bearer token may come from any origin.
+		if !strings.HasPrefix(r.URL.Path, "/api/v1/") && request.IsCrossOrigin(r, publicOrigin) {
 			writeError(w, "cross-site request refused", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// isOwnOrigin reports whether origin is PUBLIC_ORIGIN, or else the request's host.
-func isOwnOrigin(origin, publicOrigin string, r *http.Request) bool {
-	if publicOrigin != "" {
-		return origin == publicOrigin
-	}
-	u, err := url.Parse(origin)
-	return err == nil && u.Host == r.Host
 }
 
 // SecurityHeaders sets the CSP and other headers, and no-store on everything but static files and sw.js.

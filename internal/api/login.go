@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/lsariol/plop/internal/request"
 )
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
@@ -22,22 +24,23 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authenticated, err := h.store.Authenticate(r.Context(), body.Username, body.Password)
+	hash, err := h.store.CheckPassword(r.Context(), body.Username, body.Password)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "authenticate", "user", body.Username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if !authenticated {
+	token := ""
+	if hash != "" {
+		if token, err = h.store.SignIn(r.Context(), body.Username, hash, sessionTTL); err != nil {
+			h.log.ErrorContext(r.Context(), "create session", "user", body.Username, "err", err)
+			writeError(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if token == "" {
 		h.log.WarnContext(r.Context(), "login failed", "user", body.Username, "ip", h.clientIP(r))
 		writeError(w, "invalid credentials", http.StatusUnauthorized)
-		return
-	}
-
-	token, err := h.store.CreateSession(r.Context(), body.Username, sessionTTL)
-	if err != nil {
-		h.log.ErrorContext(r.Context(), "create session", "user", body.Username, "err", err)
-		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -60,16 +63,11 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, r *http.Request, token
 		Name:     "session",
 		Value:    token,
 		HttpOnly: true,
-		Secure:   h.isHTTPS(r),
+		Secure:   request.IsHTTPS(r, h.cfg.TrustedProxy),
 		SameSite: http.SameSiteLaxMode,
 		Path:     "/",
 		MaxAge:   maxAge,
 	})
-}
-
-// isHTTPS reports whether the browser used HTTPS; X-Forwarded-Proto counts only behind the trusted proxy.
-func (h *Handler) isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || (h.cfg.TrustedProxy && r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
 func (h *Handler) ServeLogin(w http.ResponseWriter, r *http.Request) {

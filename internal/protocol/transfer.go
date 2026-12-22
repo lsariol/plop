@@ -47,9 +47,8 @@ func (r Route) signedBytes(sealedKey, sealedManifest []byte) []byte {
 	return tuple("transfer", r.Account[:], r.Transfer[:], r.Sender[:], r.Destination[:], u64(r.KeyNo), k[:], m[:])
 }
 
-func (r Route) receiptBytes(sealedManifest []byte, result string) []byte {
-	m := sha256.Sum256(sealedManifest)
-	return tuple("receipt", r.Account[:], r.Transfer[:], r.Sender[:], r.Destination[:], m[:], []byte(result))
+func (r Route) receiptBytes(manifestHash [32]byte, result string) []byte {
+	return tuple("receipt", r.Account[:], r.Transfer[:], r.Sender[:], r.Destination[:], manifestHash[:], []byte(result))
 }
 
 // SignTransfer signs the sealed key and manifest as the sender.
@@ -64,12 +63,17 @@ func VerifyTransfer(r Route, senderSignPub, sealedKey, sealedManifest, sig []byt
 
 // SignReceipt signs what became of a transfer as its destination.
 func (i *Identity) SignReceipt(r Route, sealedManifest []byte, result string) Bytes {
-	return ed25519.Sign(i.Sign, r.receiptBytes(sealedManifest, result))
+	return ed25519.Sign(i.Sign, r.receiptBytes(sha256.Sum256(sealedManifest), result))
 }
 
 // VerifyReceipt checks a receipt against the destination's signing key.
 func VerifyReceipt(r Route, destSignPub, sealedManifest []byte, result string, sig []byte) error {
-	return verify(destSignPub, r.receiptBytes(sealedManifest, result), sig)
+	return VerifyReceiptHash(r, destSignPub, sha256.Sum256(sealedManifest), result, sig)
+}
+
+// VerifyReceiptHash is VerifyReceipt for a server that has deleted the manifest and kept its SHA-256.
+func VerifyReceiptHash(r Route, destSignPub []byte, manifestHash [32]byte, result string, sig []byte) error {
+	return verify(destSignPub, r.receiptBytes(manifestHash, result), sig)
 }
 
 // ContentKey is a transfer's own key, sealed to its destination.

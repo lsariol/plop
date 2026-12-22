@@ -21,11 +21,13 @@ import (
 	"github.com/lsariol/plop/internal/notify"
 	"github.com/lsariol/plop/internal/sse"
 	"github.com/lsariol/plop/internal/store"
+	v1 "github.com/lsariol/plop/internal/v1"
+	"github.com/lsariol/plop/internal/v1/storage"
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "health" {
-		os.Exit(runHealth())
+	if len(os.Args) > 1 {
+		os.Exit(runCommand(os.Args[1], os.Args[2:]))
 	}
 
 	// Production has no .env file; a broken one locally is an error.
@@ -70,7 +72,8 @@ func main() {
 
 	hub := notify.NewHub(log)
 	sseHub := sse.NewHub()
-	h := api.New(pool, hub, sseHub, s, cfg, log)
+	v1Storage := storage.New(pool, cfg.PayloadDir, time.Now, log)
+	h := api.New(pool, hub, sseHub, s, v1Storage.SignOutEverywhere, cfg, log)
 
 	requireSession := func(next http.Handler) http.Handler {
 		return auth.RequireSession(s, next)
@@ -79,8 +82,27 @@ func main() {
 		return auth.RequireDesktopToken(s, next)
 	}
 
+	v1Server := v1.New(v1.Config{
+		Users:         s,
+		Storage:       v1Storage,
+		Version:       cfg.Version,
+		PublicOrigin:  cfg.PublicOrigin,
+		TrustedProxy:  cfg.TrustedProxy,
+		Now:           time.Now,
+		Heartbeat:     30 * time.Second,
+		Oldest:        v1.OldestClients,
+		Log:           log,
+		UserSignedOut: sseHub.CloseUser,
+		UserRemoved: func(username string) {
+			hub.CloseUser(username)
+			sseHub.CloseUser(username)
+		},
+	})
+	go v1Server.Run(ctx)
+
 	mux := http.NewServeMux()
 	api.RegisterRoutes(mux, h, ctx, requireSession, requireClient)
+	mux.Handle("/api/v1/", v1Server)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
@@ -92,9 +114,14 @@ func main() {
 	}
 
 	// Shutdown doesn't wait for WebSockets (hijacked) or event streams; end them.
+	eventsClosed := make(chan struct{})
 	srv.RegisterOnShutdown(func() {
+		defer close(eventsClosed)
 		hub.CloseAll()
 		sseHub.CloseAll()
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		v1Server.CloseEvents(closeCtx)
 	})
 
 	go func() {
@@ -115,6 +142,7 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Warn("shutdown cut short", "err", fmt.Errorf("http: %w", err))
 	}
+	<-eventsClosed
 	log.Info("shutdown complete")
 }
 
@@ -132,24 +160,4 @@ func checkPayloadDir(dir string) error {
 		return fmt.Errorf("disk: %w", err)
 	}
 	return nil
-}
-
-// runHealth asks the server in this container; the compose healthcheck runs it.
-func runHealth() int {
-	port := os.Getenv("SERVER_PORT")
-	if port == "" {
-		port = "8080"
-	}
-	client := http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://localhost:" + port + "/health")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ health: %v\n", err)
-		return 1
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(os.Stderr, "✗ health: the server answered %s\n", resp.Status)
-		return 1
-	}
-	return 0
 }
