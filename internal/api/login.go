@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/lsariol/plop/internal/request"
 )
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
@@ -60,16 +62,11 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, r *http.Request, token
 		Name:     "session",
 		Value:    token,
 		HttpOnly: true,
-		Secure:   h.isHTTPS(r),
+		Secure:   request.IsHTTPS(r, h.cfg.TrustedProxy),
 		SameSite: http.SameSiteLaxMode,
 		Path:     "/",
 		MaxAge:   maxAge,
 	})
-}
-
-// isHTTPS reports whether the browser used HTTPS; X-Forwarded-Proto counts only behind the trusted proxy.
-func (h *Handler) isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || (h.cfg.TrustedProxy && r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
 func (h *Handler) ServeLogin(w http.ResponseWriter, r *http.Request) {

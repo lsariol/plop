@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
-	"sync"
 )
 
 // ErrUserExists is returned by CreateUser when the username is already taken.
@@ -24,15 +25,49 @@ var dummyHash = sync.OnceValue(func() []byte {
 
 const bcryptCost = 12
 
-func (s *Store) CreateUser(ctx context.Context, username, password string) error {
+var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{1,39}$`)
+
+// UsernameProblem says why a new username is unacceptable, or "".
+func UsernameProblem(username string) string {
+	if !usernamePattern.MatchString(username) {
+		return "username must be 2–40 characters: lowercase letters, numbers, dots, dashes or underscores"
+	}
+	return ""
+}
+
+// PasswordProblem says why a new password is unacceptable, including over bcrypt's 72 bytes, or "".
+func PasswordProblem(pw string) string {
+	switch {
+	case len(pw) < 8:
+		return "password must be at least 8 characters"
+	case len(pw) > 72:
+		return "password must be at most 72 bytes"
+	}
+	return ""
+}
+
+// HashPassword returns the bcrypt hash a password is stored as.
+func HashPassword(password string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	if err != nil {
-		return fmt.Errorf("bcrypt: hash password: %w", err)
+		return "", fmt.Errorf("bcrypt: hash password: %w", err)
 	}
+	return string(hash), nil
+}
 
+func (s *Store) CreateUser(ctx context.Context, username, password string) error {
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	return InsertUser(ctx, s.pool, username, hash)
+}
+
+// InsertUser adds a user, or returns ErrUserExists.
+func InsertUser(ctx context.Context, db DB, username, passwordHash string) error {
 	// Refuse names that differ from an existing one only by case.
 	var taken bool
-	if err := s.pool.QueryRow(ctx,
+	if err := db.QueryRow(ctx,
 		`SELECT EXISTS(SELECT 1 FROM users WHERE lower(username) = lower($1))`,
 		username,
 	).Scan(&taken); err != nil {
@@ -42,9 +77,9 @@ func (s *Store) CreateUser(ctx context.Context, username, password string) error
 		return ErrUserExists
 	}
 
-	_, err = s.pool.Exec(ctx,
+	_, err := db.Exec(ctx,
 		`INSERT INTO users (username, password_hash) VALUES ($1, $2)`,
-		username, string(hash),
+		username, passwordHash,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError

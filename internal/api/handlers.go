@@ -3,16 +3,14 @@ package api
 import (
 	"encoding/json"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/netip"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/lsariol/plop/internal/auth"
 	"github.com/lsariol/plop/internal/config"
 	"github.com/lsariol/plop/internal/notify"
+	"github.com/lsariol/plop/internal/request"
 	"github.com/lsariol/plop/internal/sse"
 	"github.com/lsariol/plop/internal/store"
 )
@@ -61,16 +59,6 @@ func desktopFromCtx(r *http.Request) store.Desktop {
 	return store.Desktop{ID: id, UserID: u}
 }
 
-// clientIP is CF-Connecting-IP behind the trusted proxy (anyone can send the other headers), else the peer.
 func (h *Handler) clientIP(r *http.Request) string {
-	if h.cfg.TrustedProxy {
-		if ip, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
-			return ip.String()
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
+	return request.ClientIP(r, h.cfg.TrustedProxy)
 }

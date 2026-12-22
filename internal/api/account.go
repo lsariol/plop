@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/lsariol/plop/internal/store"
 )
 
 func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -21,7 +23,7 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "current_password and new_password are required", http.StatusBadRequest)
 		return
 	}
-	if msg := passwordProblem(body.NewPassword); msg != "" {
+	if msg := store.PasswordProblem(body.NewPassword); msg != "" {
 		writeError(w, "new "+msg, http.StatusBadRequest)
 		return
 	}
