@@ -19,6 +19,23 @@ func HashToken(token string) string {
 }
 
 func (s *Store) CreateSession(ctx context.Context, username string, ttl time.Duration) (string, error) {
+	return createSession(ctx, s.pool, username, ttl)
+}
+
+// SignIn starts a session for a user whose password was checked, or returns "" if it changed meanwhile.
+func (s *Store) SignIn(ctx context.Context, username, passwordHash string, ttl time.Duration) (token string, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		held, err := HoldPassword(ctx, tx, username, passwordHash)
+		if err != nil || !held {
+			return err
+		}
+		token, err = createSession(ctx, tx, username, ttl)
+		return err
+	})
+	return token, err
+}
+
+func createSession(ctx context.Context, db DB, username string, ttl time.Duration) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("crypto/rand: generate token: %w", err)
@@ -26,7 +43,7 @@ func (s *Store) CreateSession(ctx context.Context, username string, ttl time.Dur
 	token := hex.EncodeToString(b)
 
 	// The token column only satisfies older releases; it holds the hash too.
-	_, err := s.pool.Exec(ctx,
+	_, err := db.Exec(ctx,
 		`INSERT INTO sessions (token, token_hash, username, expires_at)
          VALUES ($1, $1, $2, now() + $3::interval)`,
 		HashToken(token), username, ttl.String(),
@@ -67,23 +84,22 @@ func (s *Store) DeleteSession(ctx context.Context, token string) error {
 // DeleteUserSessions signs a user out everywhere, after a password change.
 func (s *Store) DeleteUserSessions(ctx context.Context, username string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return EndSignIns(ctx, tx, username, nil)
+		return EndSignIns(ctx, tx, username)
 	})
 }
 
-// EndSignIns ends every sign-in a user's old password could have made: browser sessions, but the v1 one
-// whose token hash is keep, sign-ins without a device, and devices still waiting for approval.
-func EndSignIns(ctx context.Context, tx pgx.Tx, username string, keep []byte) error {
+// EndSignIns ends what a user's old password alone could have started: browser sessions, and in v1 sign-ins
+// and devices still waiting for approval.
+func EndSignIns(ctx context.Context, tx pgx.Tx, username string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE username = $1`, username); err != nil {
 		return fmt.Errorf("database: end the user's sessions: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM device_sessions s USING accounts a
-         WHERE a.id = s.account_id AND a.username = $1
-           AND (s.cookie OR s.signin) AND s.token_hash IS DISTINCT FROM $2`,
-		username, keep,
+         WHERE a.id = s.account_id AND a.username = $1 AND s.signin`,
+		username,
 	); err != nil {
-		return fmt.Errorf("database: end the user's v1 sessions: %w", err)
+		return fmt.Errorf("database: end the user's v1 sign-ins: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM devices d USING accounts a

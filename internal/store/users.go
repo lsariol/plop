@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,7 +18,7 @@ import (
 // ErrUserExists is returned by CreateUser when the username is already taken.
 var ErrUserExists = errors.New("username already taken")
 
-// dummyHash makes a login for an unknown user cost as much as for a known one.
+// dummyHash makes a login for an unknown user, or one without a password, cost as much as for others.
 var dummyHash = sync.OnceValue(func() []byte {
 	h, _ := bcrypt.GenerateFromPassword([]byte("plop-dummy-password"), bcryptCost)
 	return h
@@ -91,15 +92,46 @@ func InsertUser(ctx context.Context, db DB, username, passwordHash string) error
 	return nil
 }
 
-func (s *Store) UpdatePassword(ctx context.Context, username, newHash string) error {
-	_, err := s.pool.Exec(ctx,
-		`UPDATE users SET password_hash = $1 WHERE username = $2`,
-		newHash, username,
-	)
-	if err != nil {
+// UpdatePassword replaces the password whose hash is oldHash; if it changed meanwhile, changed is false.
+func (s *Store) UpdatePassword(ctx context.Context, username, oldHash, newHash string) (changed bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if changed, err = lockPassword(ctx, tx, username, oldHash, "FOR NO KEY UPDATE"); err != nil || !changed {
+			return err
+		}
+		return SetPassword(ctx, tx, username, newHash, nil, time.Now())
+	})
+	return changed, err
+}
+
+// SetPassword saves a password and notes for v1's clients when it changed, and which of their devices did it.
+func SetPassword(ctx context.Context, tx pgx.Tx, username, passwordHash string, device []byte, now time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $1 WHERE username = $2`, passwordHash, username); err != nil {
 		return fmt.Errorf("database: update password: %w", err)
 	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE accounts SET password_changed_at = $2, password_changed_by = $3 WHERE username = $1`, username, now, device,
+	); err != nil {
+		return fmt.Errorf("database: note the password change: %w", err)
+	}
 	return nil
+}
+
+// HoldPassword reports whether passwordHash is still the user's, and keeps it so until tx ends. Checking a
+// password takes a while, and what it allows mustn't happen once it was changed or reset.
+func HoldPassword(ctx context.Context, tx pgx.Tx, username, passwordHash string) (bool, error) {
+	return lockPassword(ctx, tx, username, passwordHash, "FOR SHARE")
+}
+
+func lockPassword(ctx context.Context, tx pgx.Tx, username, passwordHash, lock string) (bool, error) {
+	err := tx.QueryRow(ctx,
+		`SELECT 1 FROM users WHERE username = $1 AND password_hash = $2 `+lock, username, passwordHash).Scan(new(int))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("database: check the password again: %w", err)
+	}
+	return true, nil
 }
 
 // DeleteUser deletes a user and everything theirs, then their files, leaving failures to the orphan sweep.
@@ -144,18 +176,26 @@ func (s *Store) DeleteUser(ctx context.Context, username string) error {
 }
 
 func (s *Store) Authenticate(ctx context.Context, username, password string) (bool, error) {
-	var hash string
-	err := s.pool.QueryRow(ctx,
+	hash, err := s.CheckPassword(ctx, username, password)
+	return hash != "", err
+}
+
+// CheckPassword returns the hash the password matches, or "" if it's wrong. A user without a password
+// after a reset has an empty hash, which nothing matches.
+func (s *Store) CheckPassword(ctx context.Context, username, password string) (hash string, err error) {
+	err = s.pool.QueryRow(ctx,
 		`SELECT password_hash FROM users WHERE username = $1`,
 		username,
 	).Scan(&hash)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("database: query user: %w", err)
+	}
+	if hash == "" {
 		bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
-		return false, nil
+		return "", nil
 	}
-	if err != nil {
-		return false, fmt.Errorf("database: query user: %w", err)
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+		return "", nil
 	}
-	err = bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
-	return err == nil, nil
+	return hash, nil
 }

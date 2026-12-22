@@ -256,6 +256,25 @@ func (s *Store) DeleteDesktop(ctx context.Context, desktopID, userID string) err
 	return nil
 }
 
+// RemoveSignInsAndDesktops takes away everything through which a user's devices reach the older API. Their
+// payloads' records stay.
+func RemoveSignInsAndDesktops(ctx context.Context, tx pgx.Tx, username string) error {
+	for _, step := range []struct{ what, sql string }{
+		{"end the sessions", `DELETE FROM sessions WHERE username = $1`},
+		// Before the desktops, so that one being paired right now is among them.
+		{"delete the pairing codes", `DELETE FROM pairing_codes WHERE user_id = $1`},
+		{"cancel the payloads", `UPDATE payloads
+             SET status = 'canceled', acked = true, finished_at = now(), text = '', last_error = 'account reset'
+             WHERE user_id = $1 AND status = 'queued'`},
+		{"delete the desktops", `DELETE FROM desktops WHERE user_id = $1`},
+	} {
+		if _, err := tx.Exec(ctx, step.sql, username); err != nil {
+			return fmt.Errorf("database: %s: %w", step.what, err)
+		}
+	}
+	return nil
+}
+
 func (s *Store) DeleteExpiredPairingCodes(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM pairing_codes WHERE expires_at < now()`)
 	if err != nil {

@@ -14,10 +14,13 @@ CREATE TABLE plop.accounts (
     pending_bytes         BIGINT      NOT NULL DEFAULT 1048576000 CHECK (pending_bytes >= 0),
     pending_transfers     INTEGER     NOT NULL DEFAULT 50 CHECK (pending_transfers >= 0),
     max_transfer_bytes    BIGINT      NOT NULL DEFAULT 10737418240 CHECK (max_transfer_bytes >= 0),
-    -- Set by an operator's reset: the next device needs the code, until one is trusted.
-    reset_required        BOOLEAN     NOT NULL DEFAULT false,
+    -- An operator's reset empties users.password_hash, which no password matches,
+    -- until the code sets a new one.
+    reset_at              TIMESTAMPTZ,
     reset_code_hash       BYTEA,
     reset_code_expires_at TIMESTAMPTZ,
+    password_changed_at   TIMESTAMPTZ,
+    password_changed_by   BYTEA, -- a device, or NULL for the reset code and the older API
     created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK ((policy = 'vault') = (hold_seconds IS NULL))
 );

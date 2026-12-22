@@ -30,13 +30,13 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	username := usernameFromCtx(r)
 
-	ok, err := h.store.Authenticate(r.Context(), username, body.CurrentPassword)
+	oldHash, err := h.store.CheckPassword(r.Context(), username, body.CurrentPassword)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "change password: authenticate", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if !ok {
+	if oldHash == "" {
 		writeError(w, "current password is incorrect", http.StatusForbidden)
 		return
 	}
@@ -48,9 +48,14 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.UpdatePassword(r.Context(), username, string(newHash)); err != nil {
+	changed, err := h.store.UpdatePassword(r.Context(), username, oldHash, string(newHash))
+	if err != nil {
 		h.log.ErrorContext(r.Context(), "change password: update", "user", username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if !changed {
+		writeError(w, "current password is incorrect", http.StatusForbidden)
 		return
 	}
 
@@ -61,7 +66,7 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "your password was changed, but other devices are still signed in: sign out and in again", http.StatusInternalServerError)
 		return
 	}
-	token, err := h.store.CreateSession(r.Context(), username, sessionTTL)
+	token, err := h.store.SignIn(r.Context(), username, string(newHash), sessionTTL)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "change password: new session", "user", username, "err", err)
 		h.setSessionCookie(w, r, "")

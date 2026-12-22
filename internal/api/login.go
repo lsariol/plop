@@ -24,22 +24,23 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authenticated, err := h.store.Authenticate(r.Context(), body.Username, body.Password)
+	hash, err := h.store.CheckPassword(r.Context(), body.Username, body.Password)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "authenticate", "user", body.Username, "err", err)
 		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if !authenticated {
+	token := ""
+	if hash != "" {
+		if token, err = h.store.SignIn(r.Context(), body.Username, hash, sessionTTL); err != nil {
+			h.log.ErrorContext(r.Context(), "create session", "user", body.Username, "err", err)
+			writeError(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if token == "" {
 		h.log.WarnContext(r.Context(), "login failed", "user", body.Username, "ip", h.clientIP(r))
 		writeError(w, "invalid credentials", http.StatusUnauthorized)
-		return
-	}
-
-	token, err := h.store.CreateSession(r.Context(), body.Username, sessionTTL)
-	if err != nil {
-		h.log.ErrorContext(r.Context(), "create session", "user", body.Username, "err", err)
-		writeError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
