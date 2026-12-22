@@ -1,4 +1,4 @@
-// genicons generates the PWA icons and favicon.ico from assets/icons/plop1.png; run it from the project root.
+// genicons draws the logo in every size the web app needs, in the colors of its stylesheet. Run it from the project root.
 package main
 
 import (
@@ -6,72 +6,77 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
-	"image/color"
-	"image/draw"
 	"image/png"
 	"log"
 	"os"
+	"regexp"
 )
 
 func main() {
-	src, err := loadPNG("assets/icons/plop1.png")
+	colors, err := stylesheetColors("web/style.css")
 	if err != nil {
-		log.Fatalf("load source image: %v", err)
+		log.Fatal(err)
 	}
 
-	if err := os.MkdirAll("web/icons", 0755); err != nil {
-		log.Fatalf("create web/icons: %v", err)
-	}
-
-	for _, size := range []struct {
-		path string
-		px   int
+	for _, icon := range []struct {
+		path    string
+		px      int
+		drawing drawing
+		rounded bool
 	}{
-		{"web/icons/icon-192.png", 192},
-		{"web/icons/icon-512.png", 512},
+		{"web/icons/icon-192.png", 192, big, true},
+		{"web/icons/icon-512.png", 512, big, true},
+		{"web/icons/maskable-512.png", 512, maskable(big), false},
+		{"web/icons/apple-touch-icon.png", 180, big, false}, // an iPhone rounds it itself
 	} {
-		if err := savePNG(resizeNN(src, size.px), size.path); err != nil {
-			log.Fatalf("write %s: %v", size.path, err)
+		var data bytes.Buffer
+		if err := png.Encode(&data, raster(icon.drawing, colors, icon.px, icon.rounded)); err != nil {
+			log.Fatalf("draw %s: %v", icon.path, err)
 		}
-		fmt.Printf("wrote %s\n", size.path)
+		write(icon.path, data.Bytes())
 	}
 
-	icoImages := []image.Image{
-		resizeNN(src, 16),
-		resizeNN(src, 32),
-		resizeNN(src, 48),
-	}
-	if err := writeICO("web/favicon.ico", icoImages); err != nil {
-		log.Fatalf("write favicon.ico: %v", err)
-	}
-	fmt.Println("wrote web/favicon.ico")
+	write("web/icons/logo.svg", []byte(svg(medium, colors)))
+	write("web/favicon.svg", []byte(svg(tiny, colors)))
 
-	if err := writeICO("desktop/tray/icon.ico", icoImages); err != nil {
-		log.Fatalf("write desktop/tray/icon.ico: %v", err)
+	var images []image.Image
+	for _, px := range []int{16, 32, 48} {
+		images = append(images, raster(sized(px), colors, px, true))
 	}
-	fmt.Println("wrote desktop/tray/icon.ico")
-	fmt.Println("done.")
+	ico, err := encodeICO(images)
+	if err != nil {
+		log.Fatalf("draw favicon.ico: %v", err)
+	}
+	write("web/favicon.ico", ico)
 }
 
-// resizeNN resizes src to size×size using nearest-neighbor sampling.
-func resizeNN(src image.Image, size int) image.Image {
-	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
-	draw.Draw(dst, dst.Bounds(), image.NewUniform(color.Transparent), image.Point{}, draw.Src)
-
-	sb := src.Bounds()
-	sw, sh := float64(sb.Dx()), float64(sb.Dy())
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			sx := int(float64(x)/float64(size)*sw) + sb.Min.X
-			sy := int(float64(y)/float64(size)*sh) + sb.Min.Y
-			dst.Set(x, y, src.At(sx, sy))
-		}
+func write(path string, data []byte) {
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		log.Fatal(err)
 	}
-	return dst
+	fmt.Printf("wrote %s\n", path)
 }
 
-// writeICO writes an ICO file of embedded PNG images, which browsers and Windows accept.
-func writeICO(path string, images []image.Image) error {
+var colorVariable = regexp.MustCompile(`--(icon-bg|ripple|drop):\s*(#[0-9A-Fa-f]{6});`)
+
+// stylesheetColors reads the logo's colors from the variables at the top of the stylesheet.
+func stylesheetColors(path string) (palette, error) {
+	css, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	colors := palette{}
+	for _, m := range colorVariable.FindAllStringSubmatch(string(css), -1) {
+		colors[m[1]] = m[2]
+	}
+	if len(colors) != 3 {
+		return nil, fmt.Errorf("%s: expected --icon-bg, --ripple and --drop, found %d of them", path, len(colors))
+	}
+	return colors, nil
+}
+
+// encodeICO returns an ICO file of embedded PNG images, which browsers and Windows accept.
+func encodeICO(images []image.Image) ([]byte, error) {
 	type icoEntry struct {
 		data []byte
 		w, h int
@@ -82,7 +87,7 @@ func writeICO(path string, images []image.Image) error {
 		b := img.Bounds()
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, img); err != nil {
-			return fmt.Errorf("encode image %d: %w", i, err)
+			return nil, fmt.Errorf("encode image %d: %w", i, err)
 		}
 		entries[i] = icoEntry{data: buf.Bytes(), w: b.Dx(), h: b.Dy()}
 	}
@@ -119,7 +124,7 @@ func writeICO(path string, images []image.Image) error {
 		out.Write(e.data)
 	}
 
-	return os.WriteFile(path, out.Bytes(), 0644)
+	return out.Bytes(), nil
 }
 
 func writeU16(b *bytes.Buffer, v uint16) {
@@ -128,22 +133,4 @@ func writeU16(b *bytes.Buffer, v uint16) {
 
 func writeU32(b *bytes.Buffer, v uint32) {
 	_ = binary.Write(b, binary.LittleEndian, v)
-}
-
-func loadPNG(path string) (image.Image, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return png.Decode(f)
-}
-
-func savePNG(img image.Image, path string) error {
-	f, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return png.Encode(f, img)
 }
