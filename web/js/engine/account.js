@@ -146,22 +146,29 @@ export class Account extends EventTarget {
         // After an operator's reset, this device mustn't go on trusting the lost ones.
         if (way === 'reset') await this.#forget();
         let device = await this.#register(name);
-
-        const saved = await database.get('account');
-        if (device.state === 'pending' && saved?.trusted) {
-            // It was trusted before and isn't now, so it starts over as a new device.
+        if (await this.#mustStartOver(device)) {
+            // One sign-in registers one device, so becoming a new one takes a second sign-in.
             await request('DELETE', '/devices/self');
             await this.#forget();
-            if (way !== 'password') throw new ApiError('start_over', 'This device was removed from the account earlier.');
-            username = await this.#startSession(way, fields);
+            if (!fields.password) throw new ApiError('start_over', 'This device was removed from the account earlier.');
+            username = await this.#startSession('password', { username: fields.username, password: fields.password });
             device = await this.#register(name);
-        } else if (saved?.trusted && saved.since !== device.created_at) {
-            // The account's devices were all removed meanwhile, and this one is the first again.
-            await this.#forgetTrust();
         }
         if (way === 'link') await database.set('joining', fields); // its secret is needed until this device is trusted
-        await database.set('account', { id: this.id, username, trusted: device.state === 'trusted', since: device.created_at });
+        await database.set('account', { id: this.id, username, trusted: device.state === 'trusted' });
         await this.#open(await database.get('account'));
+    }
+
+    /**
+     * Whether this device was trusted before, but the account has lost or removed it since. It mustn't
+     * go on trusting the devices it knew then, nor be shown old approvals it signed.
+     */
+    async #mustStartOver(device) {
+        const saved = await database.get('account');
+        if (!saved?.trusted) return false;
+        if (device.state === 'pending') return true;
+        const known = await database.get('statements') ?? [];
+        return known.length > 0 && (await request('GET', '/devices')).statements.length === 0;
     }
 
     async #startSession(way, fields) {
@@ -217,12 +224,6 @@ export class Account extends EventTarget {
         this.#seenKeys = {};
         this.#known = undefined;
         this.dispatchEvent(new Event('forgotten'));
-    }
-
-    /** Keeps this device's keys, but no other device. */
-    async #forgetTrust() {
-        await database.remove('statements', 'seenKeys', 'known', 'notices', 'devices', 'attempts');
-        this.#known = undefined;
     }
 
     // ─── Requests ─────────────────────────────────────────────────────────
@@ -307,7 +308,7 @@ export class Account extends EventTarget {
         const { devices } = await this.call('GET', '/devices');
         this.devices = await this.#checkKeys(devices);
         if (this.own?.state !== 'trusted') return this.changed();
-        await database.set('account', { id: this.id, username: this.username, trusted: true, since: this.own.created_at });
+        await database.set('account', { id: this.id, username: this.username, trusted: true });
         await database.remove('joining', 'attempts');
         this.phase = 'ready';
         this.dispatchEvent(new Event('connected'));
@@ -373,7 +374,7 @@ export class Account extends EventTarget {
 
     nameOf(id) {
         if (id === this.me) return 'this device';
-        return this.device(id)?.name ?? this.#known?.[id] ?? `a removed device (${shortId(id)})`;
+        return this.device(id)?.name ?? this.#known?.[id] ?? `a removed device (code ${shortId(id)})`;
     }
 
     #signersAbout(kind, id) {
@@ -434,7 +435,7 @@ export class Account extends EventTarget {
         await this.refresh();
     }
 
-    /** The devices that would go with a removed one, because only it vouched for them. */
+    /** The devices that would go with a removed one, because only it approved them. */
     lostWith(id) {
         return lostWithout(this.me, [...this.statements.values()], id)
             .map((lost) => this.device(lost)).filter((d) => d && d.state !== 'revoked');
