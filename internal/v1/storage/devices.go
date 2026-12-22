@@ -109,7 +109,7 @@ func checkName(name string) error {
 }
 
 func checkCapabilities(c json.RawMessage) error {
-	if len(c) > maxCapabilities || !bytes.HasPrefix(c, []byte("{")) {
+	if len(c) > maxCapabilities || !bytes.HasPrefix(c, []byte("{")) || !utf8.Valid(c) {
 		return Refuse(InvalidRequest, "capabilities must be a JSON object of at most 8 KiB.")
 	}
 	return nil
@@ -243,36 +243,49 @@ func isRevoked(ctx context.Context, db store.DB, account, id protocol.ID) (revok
 	return revoked, err
 }
 
-// addDevice adds a device: trusted if it's the account's first, otherwise waiting.
-func (s *Store) addDevice(ctx context.Context, tx pgx.Tx, account, id protocol.ID, r Registration) error {
+// stateToJoin is what a device registers as: trusted if it's the account's first, otherwise waiting.
+func stateToJoin(ctx context.Context, tx pgx.Tx, account protocol.ID) (string, error) {
 	// A waiting device isn't part of the account yet. A revoked one was: if only those
 	// are left, whoever revoked them all mustn't be able to start over.
 	var others bool
-	if err := tx.QueryRow(ctx,
+	err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM devices WHERE account_id = $1 AND state <> 'pending')`, account[:],
-	).Scan(&others); err != nil {
+	).Scan(&others)
+	if others {
+		return Pending, err
+	}
+	return Trusted, err
+}
+
+func (s *Store) addDevice(ctx context.Context, tx pgx.Tx, account, id protocol.ID, r Registration) error {
+	state, err := stateToJoin(ctx, tx, account)
+	if err != nil {
 		return err
 	}
-	state := Trusted
-	if others {
-		state = Pending
-	}
-	_, err := tx.Exec(ctx,
+	_, err = tx.Exec(ctx,
 		`INSERT INTO devices (account_id, `+deviceColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)`,
 		account[:], id[:], r.Kind, r.Platform, r.Name, state,
 		[]byte(r.SignPub), []byte(r.EncPub), int64(r.KeyNo), []byte(r.Sig), string(r.Capabilities), s.now())
 	return err
 }
 
-// returnDevice updates a device that signs in again; it keeps its state, and the name it was given here.
+// returnDevice updates a device that signs in again. It keeps the name it was given here, and its state,
+// unless it was waiting and nobody is left to approve it.
 func (s *Store) returnDevice(ctx context.Context, tx pgx.Tx, account protocol.ID, current Device, r Registration) error {
 	if err := checkNewKey(current, r.KeyStatement); err != nil {
 		return err
 	}
+	state := current.State
+	if state == Pending {
+		var err error
+		if state, err = stateToJoin(ctx, tx, account); err != nil {
+			return err
+		}
+	}
 	_, err := tx.Exec(ctx,
-		`UPDATE devices SET platform = $3, enc_pub = $4, key_no = $5, key_sig = $6, capabilities = $7, last_seen_at = $8
+		`UPDATE devices SET platform = $3, enc_pub = $4, key_no = $5, key_sig = $6, capabilities = $7, last_seen_at = $8, state = $9
           WHERE account_id = $1 AND id = $2`,
-		account[:], current.ID[:], r.Platform, []byte(r.EncPub), int64(r.KeyNo), []byte(r.Sig), string(r.Capabilities), s.now())
+		account[:], current.ID[:], r.Platform, []byte(r.EncPub), int64(r.KeyNo), []byte(r.Sig), string(r.Capabilities), s.now(), state)
 	return err
 }
 

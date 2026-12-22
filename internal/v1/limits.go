@@ -59,6 +59,32 @@ func (l *limiter) forgetOld() {
 	}
 }
 
+// inFlight allows max requests of one kind at once for each device.
+type inFlight struct {
+	max     int
+	mu      sync.Mutex
+	running map[connKey]int
+}
+
+func newInFlight(max int) *inFlight { return &inFlight{max: max, running: make(map[connKey]int)} }
+
+// start counts a request until done is called, or refuses it.
+func (f *inFlight) start(key connKey) (done func(), err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running[key] >= f.max {
+		return nil, &storage.Refusal{Code: storage.RateLimited, Message: "Too many uploads at once. Let one finish first.", RetryAfter: time.Second}
+	}
+	f.running[key]++
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.running[key]--; f.running[key] == 0 {
+			delete(f.running, key)
+		}
+	}, nil
+}
+
 // limit counts a request against its route's limit, if it has one.
 func (s *Server) limit(c *call, l *limiter) error {
 	switch {
@@ -67,5 +93,5 @@ func (s *Server) limit(c *call, l *limiter) error {
 	case l.perDevice:
 		return l.take(connKey{c.caller.Account, c.caller.Device.ID}.String())
 	}
-	return l.take(request.ClientIP(c.r, s.cfg.TrustedProxy))
+	return l.take(request.LimitKey(request.ClientIP(c.r, s.cfg.TrustedProxy)))
 }

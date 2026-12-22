@@ -47,6 +47,7 @@ type Server struct {
 	hub     *hub
 
 	signIns, registrations, joins, newTransfers, signals *limiter
+	uploads                                              *inFlight
 
 	noticed time.Time // when noticeChanges last looked; only cleanup uses it
 }
@@ -60,6 +61,7 @@ func New(cfg Config) *Server {
 	s.joins = perAddress(10, cfg.Now)
 	s.newTransfers = perDevice(60, cfg.Now)
 	s.signals = perDevice(600, cfg.Now)
+	s.uploads = newInFlight(maxUploads)
 
 	for _, rt := range s.routes() {
 		s.mux.HandleFunc(rt.method+" "+basePath+rt.path, s.handle(rt))

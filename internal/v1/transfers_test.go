@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -780,6 +781,84 @@ func TestTransferLimitPerDevice(t *testing.T) {
 }
 
 // What a crash can leave behind is found, and nothing else is touched.
+func TestUploadsAtOnce(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	o := a.seal(b, someFiles()).open()
+	var started []*io.PipeWriter
+	done := make(chan struct{})
+	for range 16 {
+		r, w := io.Pipe()
+		started = append(started, w)
+		req := a.request("PUT", o.path("chunks", "0"), r)
+		req.Header.Set("Content-Digest", digest(o.chunks[0]))
+		go func() {
+			if resp, err := s.Client().Do(req); err == nil {
+				resp.Body.Close()
+			}
+			done <- struct{}{}
+		}()
+		if _, err := w.Write(o.chunks[0][:1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for tries := 0; ; tries++ { // until all of them have reached the server
+		if len(s.chunkFiles()) == 16 {
+			break
+		}
+		if tries == 1000 {
+			t.Fatalf("%d uploads are under way, want 16", len(s.chunkFiles()))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r := o.put(1).refused(429, "rate_limited"); r.header.Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	started[0].CloseWithError(io.ErrUnexpectedEOF)
+	<-done
+	for tries := 0; ; tries++ { // the server notices a moment later
+		if r := o.put(1); r.status == 204 {
+			break
+		} else if tries == 1000 {
+			t.Fatalf("a finished upload still counts: %d", r.status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, w := range started[1:] {
+		w.CloseWithError(io.ErrUnexpectedEOF)
+		<-done
+	}
+}
+
+func TestLostChunks(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	o := a.seal(b, someFiles()).send()
+	onA := a.connect()
+	folder := filepath.Join(s.dir, "v1")
+
+	// The whole folder missing is a disk that isn't there; nothing is given up.
+	if err := os.Rename(folder, folder+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	b.do("GET", o.path("chunks", "0"), nil).refused(503, "unavailable")
+	if err := os.Rename(folder+"-away", folder); err != nil {
+		t.Fatal(err)
+	}
+	b.do("GET", o.path("chunks", "0"), nil).ok(200, nil)
+
+	files, _ := filepath.Glob(filepath.Join(folder, "*", "0"))
+	if len(files) != 1 {
+		t.Fatalf("chunk 0 is in %v", files)
+	}
+	if err := os.Remove(files[0]); err != nil {
+		t.Fatal(err)
+	}
+	b.do("GET", o.path("chunks", "0"), nil).refused(404, "not_found")
+	onA.wait("transfer", object{"state": "failed", "reason": "content_lost"})
+	b.do("GET", o.path("chunks", "0"), nil).refused(409, "wrong_state")
+}
+
 func TestSweep(t *testing.T) {
 	s := newServer(t)
 	a, b := s.pair()

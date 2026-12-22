@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -586,7 +587,7 @@ func (s *Store) AddReceipt(ctx context.Context, c Caller, id protocol.ID, r Rece
 
 // SetRoute records which route carried how much, as the sender counted it.
 func (s *Store) SetRoute(ctx context.Context, account, id protocol.ID, route json.RawMessage) (Transfer, error) {
-	if len(route) > maxRoute || !bytes.HasPrefix(route, []byte("{")) {
+	if len(route) > maxRoute || !bytes.HasPrefix(route, []byte("{")) || !utf8.Valid(route) {
 		return Transfer{}, Refuse(InvalidRequest, "route must be a JSON object of at most 4 KiB.")
 	}
 	t, err := scanTransfer(s.pool.QueryRow(ctx,

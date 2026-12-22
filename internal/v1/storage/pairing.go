@@ -173,8 +173,8 @@ func (s *Store) PairingSteps(ctx context.Context, c Caller, device protocol.ID) 
 // PairingOutcome is what one step led to.
 type PairingOutcome struct {
 	Step    PairingStep
-	To      protocol.ID // who to pass it on to; empty for a step repeated or without a peer
-	Changed bool        // the devices or statements changed
+	To      []protocol.ID // who to pass it on to; empty for a step repeated or without a peer
+	Changed bool          // the devices or statements changed
 }
 
 // AddPairingStep checks a step's order and sender, keeps it, and applies the approvals in it.
@@ -237,10 +237,11 @@ func (s *Store) AddPairingStep(ctx context.Context, c Caller, device protocol.ID
 				return err
 			}
 		}
-		out.To = in.peer
+		other := in.peer
 		if !isDevice {
-			out.To = device
+			other = device
 		}
+		out.To = []protocol.ID{other}
 		// The first step of an attempt discards the one before it.
 		if step.Step == StepQR || step.Step == StepCommit {
 			if _, err := tx.Exec(ctx,
@@ -251,7 +252,7 @@ func (s *Store) AddPairingStep(ctx context.Context, c Caller, device protocol.ID
 		}
 
 		if step.Approval != nil {
-			if step.Approval.Kind != protocol.Approval || step.Approval.Subject != out.To {
+			if step.Approval.Kind != protocol.Approval || step.Approval.Subject != other {
 				return Refuse(InvalidRequest, "The approval must be for the other device.")
 			}
 			if _, err := s.addStatement(ctx, tx, c.Account, caller.ID, *step.Approval); err != nil {
@@ -333,19 +334,19 @@ func (s *Store) checkQR(ctx context.Context, tx pgx.Tx, c Caller, isDevice bool,
 	return maker, err
 }
 
-// reject ends an attempt, and removes the device if it was only waiting.
+// reject ends an attempt, and removes the device if it was only waiting, which any trusted device may do.
 func (s *Store) reject(ctx context.Context, tx pgx.Tx, c Caller, subject Device, in introduction, out *PairingOutcome) error {
 	started := len(in.steps) > 0
 	switch {
-	case started && c.Device.ID != subject.ID && c.Device.ID != in.peer:
+	case started && subject.State != Pending && c.Device.ID != subject.ID && c.Device.ID != in.peer:
 		return Refuse(Forbidden, "Another device is approving this one.")
 	case !started && subject.State != Pending:
 		return Refuse(WrongState, "This device isn't being paired.")
 	}
-	if c.Device.ID != subject.ID {
-		out.To = subject.ID
-	} else if started {
-		out.To = in.peer
+	for _, id := range []protocol.ID{subject.ID, in.peer} {
+		if id != c.Device.ID && id != (protocol.ID{}) {
+			out.To = append(out.To, id)
+		}
 	}
 	query := `DELETE FROM pairing_messages WHERE account_id = $1 AND device_id = $2`
 	if subject.State == Pending {

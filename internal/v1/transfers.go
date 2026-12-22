@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,9 @@ import (
 
 // chunkTimeout lets a chunk through on a slow phone; the server's own timeouts are far shorter.
 const chunkTimeout = 5 * time.Minute
+
+// maxUploads bounds a device's chunks on their way in: they fill the disk before they count against the quota.
+const maxUploads = 16
 
 // transferView is a transfer as clients see it.
 type transferView struct {
@@ -229,6 +233,11 @@ func (s *Server) putChunk(c *call) error {
 	if err != nil {
 		return err
 	}
+	done, err := s.uploads.start(connKey{c.caller.Account, c.caller.Device.ID})
+	if err != nil {
+		return err
+	}
+	defer done()
 	s.allowSlowly(c)
 	body := http.MaxBytesReader(c.w, c.r.Body, storage.MaxChunk)
 	t, stored, err := s.storage.PutChunk(c.r.Context(), c.transfer, n, body, c.r.ContentLength, digest)
@@ -247,6 +256,15 @@ func (s *Server) getChunk(c *call) error {
 		return err
 	}
 	chunk, err := s.storage.OpenChunk(c.r.Context(), c.transfer, n)
+	if errors.Is(err, storage.ErrNoFile) {
+		ended, err := s.storage.EndIfLost(c.r.Context(), c.transfer, n)
+		if err != nil {
+			return err
+		}
+		s.transfersEnded(c.r.Context(), ended...)
+		// A client that asks again learns what became of it.
+		return &storage.Refusal{Code: storage.NotFound, Message: "This chunk isn't here.", RetryAfter: time.Second}
+	}
 	if err != nil {
 		return err
 	}
