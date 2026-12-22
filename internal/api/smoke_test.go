@@ -109,10 +109,10 @@ func TestSessionRedirectOnlyForPageNavigations(t *testing.T) {
 		return resp
 	}
 
-	if resp := get("/app", map[string]string{"Sec-Fetch-Mode": "navigate"}); resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/login" {
-		t.Errorf("navigate: status = %d, Location = %q; want 302 to /login", resp.StatusCode, resp.Header.Get("Location"))
+	if resp := get("/desktops", map[string]string{"Sec-Fetch-Mode": "navigate"}); resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/app" {
+		t.Errorf("navigate: status = %d, Location = %q; want 302 to /app", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	if resp := get("/app", map[string]string{"Accept": "text/html,application/xhtml+xml"}); resp.StatusCode != http.StatusFound {
+	if resp := get("/desktops", map[string]string{"Accept": "text/html,application/xhtml+xml"}); resp.StatusCode != http.StatusFound {
 		t.Errorf("html Accept without Sec-Fetch-Mode: status = %d, want 302", resp.StatusCode)
 	}
 	if resp := get("/desktops", map[string]string{"Sec-Fetch-Mode": "cors", "Accept": "*/*"}); resp.StatusCode != http.StatusUnauthorized {

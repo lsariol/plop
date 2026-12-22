@@ -114,27 +114,12 @@ func TestChangePasswordRejectsOverlongNewPassword(t *testing.T) {
 	}
 }
 
-// The sign-up page and links follow ALLOW_REGISTRATION.
-func TestRegistrationPageFollowsSetting(t *testing.T) {
+// An app that hasn't updated yet offers sign-up only while ALLOW_REGISTRATION is on.
+func TestRegistrationFollowsSetting(t *testing.T) {
 	for _, open := range []bool{false, true} {
 		ts := newTestServer(t, func(c *config.Config) { c.AllowRegistration = open })
-		client := ts.client(t)
-
-		resp, err := client.Get(ts.URL + "/create-account")
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		want := http.StatusFound
-		if open {
-			want = http.StatusOK
-		}
-		if resp.StatusCode != want {
-			t.Errorf("open=%v: /create-account status = %d, want %d", open, resp.StatusCode, want)
-		}
-
 		var body struct{ Open bool }
-		resp, err = client.Get(ts.URL + "/auth/registration")
+		resp, err := ts.client(t).Get(ts.URL + "/auth/registration")
 		if err != nil {
 			t.Fatal(err)
 		}

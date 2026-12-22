@@ -19,8 +19,8 @@ export class Introductions extends EventTarget {
     invitation = null;
     /** The comparison under way: {device, peer, digits, agreed, ended}. `device` is the one being added. */
     comparison = null;
-    /** Whether the QR code this device scanned belongs to another device than it says. */
-    misled = false;
+    /** How joining with a scanned QR code goes: null, 'going', 'failed' or 'misled'. */
+    scan = null;
 
     #queue = Promise.resolve();
     #seen = new Set();
@@ -32,7 +32,7 @@ export class Introductions extends EventTarget {
         account.addEventListener('connected', () => this.#inTurn(() => this.#catchUp()));
         account.addEventListener('forgotten', () => {
             this.invitation = this.comparison = null;
-            this.misled = false;
+            this.scan = null;
             this.changed();
         });
     }
@@ -107,7 +107,7 @@ export class Introductions extends EventTarget {
             else if (message.step === 'nonce_b' && !joining) await this.#reveal(device, message);
             else if (message.step === 'nonce_a' && joining) await this.#check(message);
             else if (message.step === 'approve') await account.refresh();
-            else if (message.step === 'reject' && this.comparison?.peer === message.from) this.#end('refused');
+            else if (message.step === 'reject' && this.comparison?.device === device) this.#end('refused'); // by any trusted device
         } catch (err) {
             this.#seen.delete(key);
             throw err;
@@ -151,28 +151,35 @@ export class Introductions extends EventTarget {
         this.changed();
     }
 
-    /** Remembers the QR code this device joined with until it's trusted. */
-    static keep(pairing) {
-        return database.set('joining', { ...pairing, until: Date.now() + LIFETIME });
-    }
-
     /** Shows the device whose code was scanned that this one has the code's secret. */
     async #showScan(messages) {
         const { account } = this;
         const joining = await database.get('joining');
-        if (!joining || Date.now() > joining.until || messages.length > 0) return;
+        if (!joining) return;
+        this.#setScan('going');
+        if (messages.length > 0) return;
         await account.refresh();
         if (account.phase !== 'waiting') return;
         const maker = account.devices.find((d) => d.id !== account.me);
-        if (!maker) return;
-        if (maker.id !== joining.a || !maker.keysValid) {
-            this.misled = true;
-            return this.changed();
+        if (maker?.id !== joining.a || !maker.keysValid) {
+            this.#setScan(maker ? 'misled' : 'failed');
+            return database.remove('joining');
         }
         const mac = b64(await pairingMac(account.id, joining, joining.a, account.me));
         const approval = await makeStatement(account.identity, account.id, 'approval', joining.a);
-        await this.#send(account.me, { step: 'qr', pairing_id: joining.id, mac, approval });
+        try {
+            await this.#send(account.me, { step: 'qr', pairing_id: joining.id, mac, approval });
+        } catch (err) {
+            if (err.temporary) throw err;
+            this.#setScan('failed'); // such as a code that ran out meanwhile
+            return database.remove('joining');
+        }
         await account.addStatements([approval]);
+    }
+
+    #setScan(scan) {
+        this.scan = scan;
+        this.changed();
     }
 
     // ─── By comparing six digits ──────────────────────────────────────────

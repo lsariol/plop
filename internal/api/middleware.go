@@ -99,13 +99,14 @@ func SecurityHeaders(publicOrigin string, next http.Handler) http.Handler {
 	if wsOrigin := wsOriginFor(publicOrigin); wsOrigin != "" {
 		connectSrc += " " + wsOrigin
 	}
-	csp := "default-src 'self'; " +
+	csp := "default-src 'none'; " +
 		"script-src 'self'; " +
 		"connect-src " + connectSrc + "; " +
-		"img-src 'self' data: blob:; " +
-		"style-src 'self' 'unsafe-inline'; " +
-		"object-src 'none'; " +
-		"base-uri 'self'; " +
+		"img-src 'self' blob:; " +
+		"style-src 'self'; " +
+		"manifest-src 'self'; " +
+		"worker-src 'self'; " +
+		"base-uri 'none'; " +
 		"form-action 'self'; " +
 		"frame-ancestors 'none'"
 

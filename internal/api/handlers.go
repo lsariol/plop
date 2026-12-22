@@ -23,7 +23,7 @@ type Handler struct {
 	store      *store.Store
 	cfg        config.Config
 	log        *slog.Logger
-	webVersion string // hash of embedded web assets; injected into sw.js CACHE_NAME
+	webVersion string // the build: a hash of the embedded web assets and the release
 	pages      map[string][]byte
 
 	signOutEverywhere func(ctx context.Context, username string) error
@@ -31,7 +31,7 @@ type Handler struct {
 
 // New's signOutEverywhere ends every session of a user, in all versions of the API.
 func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Store, signOutEverywhere func(context.Context, string) error, cfg config.Config, log *slog.Logger) *Handler {
-	version := computeWebVersion()
+	version := computeWebVersion(cfg.Version)
 	return &Handler{
 		pool:       pool,
 		hub:        hub,
@@ -40,7 +40,7 @@ func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Stor
 		cfg:        cfg,
 		log:        log,
 		webVersion: version,
-		pages:      renderPages(version),
+		pages:      renderPages(version, cfg.Version),
 
 		signOutEverywhere: signOutEverywhere,
 	}

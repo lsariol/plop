@@ -155,8 +155,12 @@ export class Account extends EventTarget {
             if (way !== 'password') throw new ApiError('start_over', 'This device was removed from the account earlier.');
             username = await this.#startSession(way, fields);
             device = await this.#register(name);
+        } else if (saved?.trusted && saved.since !== device.created_at) {
+            // The account's devices were all removed meanwhile, and this one is the first again.
+            await this.#forgetTrust();
         }
-        await database.set('account', { id: this.id, username, trusted: device.state === 'trusted' });
+        if (way === 'link') await database.set('joining', fields); // its secret is needed until this device is trusted
+        await database.set('account', { id: this.id, username, trusted: device.state === 'trusted', since: device.created_at });
         await this.#open(await database.get('account'));
     }
 
@@ -213,6 +217,12 @@ export class Account extends EventTarget {
         this.#seenKeys = {};
         this.#known = undefined;
         this.dispatchEvent(new Event('forgotten'));
+    }
+
+    /** Keeps this device's keys, but no other device. */
+    async #forgetTrust() {
+        await database.remove('statements', 'seenKeys', 'known', 'notices', 'devices', 'attempts');
+        this.#known = undefined;
     }
 
     // ─── Requests ─────────────────────────────────────────────────────────
@@ -297,7 +307,7 @@ export class Account extends EventTarget {
         const { devices } = await this.call('GET', '/devices');
         this.devices = await this.#checkKeys(devices);
         if (this.own?.state !== 'trusted') return this.changed();
-        await database.set('account', { id: this.id, username: this.username, trusted: true });
+        await database.set('account', { id: this.id, username: this.username, trusted: true, since: this.own.created_at });
         await database.remove('joining', 'attempts');
         this.phase = 'ready';
         this.dispatchEvent(new Event('connected'));

@@ -1,0 +1,50 @@
+// How things are said on screen.
+
+const SIZES = [[1e9, 'GB'], [1e6, 'MB'], [1e3, 'KB']];
+
+/** A size such as "3.1 MB". */
+export function size(bytes) {
+    for (const [unit, name] of SIZES) {
+        if (bytes >= unit) return `${(bytes / unit).toFixed(bytes >= unit * 10 ? 0 : 1).replace('.0', '')} ${name}`;
+    }
+    return `${bytes} bytes`;
+}
+
+export const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** A length of time such as "24 hours" or "7 days". */
+export function duration(seconds) {
+    if (seconds >= 2 * 86_400) return count(Math.round(seconds / 86_400), 'day', 'days');
+    if (seconds >= 3_600) return count(Math.round(seconds / 3_600), 'hour', 'hours');
+    return count(Math.round(seconds / 60), 'minute', 'minutes');
+}
+
+export const when = (time) => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+/** How long ago something was, such as "5 minutes ago". */
+export function ago(time) {
+    const seconds = (Date.now() - new Date(time)) / 1000;
+    return seconds < 60 ? 'just now' : `${duration(seconds)} ago`;
+}
+
+export const names = (list) => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
+
+const PROBLEMS = {
+    unreachable: "Couldn't reach the server. Check your connection and try again.",
+    unavailable: "The server isn't available right now. Try again in a moment.",
+    internal: 'Something went wrong on the server. Try again in a moment.',
+    rate_limited: 'That was too often. Wait a minute, then try again.',
+    client_too_old: 'This version of Plop is too old. Close it and open it again.',
+    signed_out: "You're signed out. Sign in again.",
+    no_keys: "This browser can't keep this device's keys, which Plop needs. Private windows often can't. Try a normal window, or a newer browser.",
+    start_over: 'This device was removed from the account earlier, so it needs a new code.',
+    wrong_state: 'That took too long or was stopped. Start again.',
+    too_many_tries: 'These two devices were compared three times already. Turn this one away and let it sign in again.',
+    not_found: "That device isn't there any more.",
+    conflict: 'That changed in the meantime. Try again.',
+};
+
+/** What to tell the person about an error. A screen's own words come first. */
+export function problem(err, own = {}) {
+    return own[err.code] ?? PROBLEMS[err.code] ?? (err.code && err.message) ?? 'Something went wrong. Try again.';
+}

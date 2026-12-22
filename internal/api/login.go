@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -68,18 +67,6 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, r *http.Request, token
 		Path:     "/",
 		MaxAge:   maxAge,
 	})
-}
-
-func (h *Handler) ServeLogin(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie("session"); err == nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		if _, err := h.store.SessionUser(ctx, cookie.Value); err == nil {
-			http.Redirect(w, r, "/app", http.StatusFound)
-			return
-		}
-	}
-	h.servePage(w, r, "login.html")
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {

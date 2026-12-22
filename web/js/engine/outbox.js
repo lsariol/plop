@@ -19,6 +19,8 @@ const KEEP_FINISHED = 7 * 24 * 3600_000;
 const UNFINISHED = ['sending', 'ready'];
 const ENDED = ['delivered', 'canceled', 'expired', 'failed'];
 
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
 const lockName = (key) => `plop-send-${key}`;
 
 /** Lets a limited number of tasks run at once. */
@@ -310,7 +312,8 @@ export class Outbox extends EventTarget {
                 if (send.transfer && send.transfer.done.size > before) wait = FIRST_WAIT;
                 send.trouble = err.code ?? 'unreachable';
                 this.changed();
-                const woken = await this.#pause(Math.max(wait, err.retryAfter ?? 0));
+                if (err.retryAfter) await sleep(err.retryAfter);
+                const woken = await this.#pause(Math.max(0, wait - (err.retryAfter ?? 0)));
                 wait = woken ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
             }
         }
@@ -360,20 +363,28 @@ export class Outbox extends EventTarget {
         const work = async () => {
             while (missing.length > 0) {
                 await slots.take();
+                let piece;
+                let tooMany = 0;
                 try {
                     stop.throwIfAborted();
-                    const piece = missing.shift();
+                    piece = missing.shift();
                     if (!piece) return;
                     await send.upload(piece, this.account, stop, () => {
                         send.lastMoved = Date.now();
                         this.dispatchEvent(new CustomEvent('progress', { detail: send }));
                     });
                 } catch (err) {
-                    problem.abort(err);
-                    throw err;
+                    if (err.code !== 'rate_limited') {
+                        problem.abort(err);
+                        throw err;
+                    }
+                    // Uploads that died while the phone slept still count for a few minutes.
+                    missing.unshift(piece);
+                    tooMany = Math.max(err.retryAfter, FIRST_WAIT);
                 } finally {
                     slots.give();
                 }
+                if (tooMany) await sleep(tooMany);
             }
         };
         const results = await Promise.allSettled(Array.from({ length: CHUNKS_AT_ONCE }, work));

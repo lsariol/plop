@@ -1,0 +1,97 @@
+// What the person should know about their devices, above everything else.
+
+import { shortId } from '../engine/account.js';
+import { platform, isInstalled } from '../engine/platform.js';
+import { $, busy, el, updateList } from './dom.js';
+import { deviceText } from './settings.js';
+import { names, problem, when } from './words.js';
+
+const INSTALL_DISMISSED = 'plop-install-dismissed';
+
+export function createNotices({ account, introductions, compare, removeDevice }) {
+    let installPrompt = null;
+    let told = null; // something to say once
+
+    window.addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        installPrompt = event;
+        render();
+    });
+
+    const button = (text, act, kind = 'quiet') =>
+        el('button', { type: 'button', className: `button small ${kind}`, onclick: ({ currentTarget }) => busy(currentTarget, act) }, text);
+
+    const card = (key, title, text, ...buttons) => ({ key, title, text, buttons });
+
+    function joining(device) {
+        return card(`joining ${device.id}`, `“${device.name}” wants to join your account`,
+            `${deviceText(device)}. If this isn't you, turn it away and choose a new password: whoever it is knows yours.`,
+            button('Compare', () => compare.start(device.id), ''),
+            button('Turn away', async () => {
+                try {
+                    await introductions.refuse(device.id);
+                } catch (err) {
+                    tell(problem(err));
+                }
+            }, 'danger'));
+    }
+
+    function fromNotice(notice) {
+        const { kind, device, name, by, at } = notice;
+        const ok = button('OK', () => account.dismiss(notice));
+        const who = device && `“${name}” (${shortId(device)})`;
+        switch (kind) {
+            case 'added':
+                return card(notice.key, 'A device was added', `${who} was added by ${names(by)}. If you don't know it, remove it.`,
+                    ok, button('Remove it', () => removeDevice(device), 'danger'));
+            case 'removed':
+                return card(notice.key, 'A device was removed', `${who} was removed by ${names(by)}.`, ok);
+            case 'lost':
+                return card(notice.key, `This device no longer trusts “${name}”`,
+                    `The device that had added ${who} was removed. If you know it, compare a number to add it again.`,
+                    account.device(device) ? button('Compare', () => compare.start(device), '') : null, ok);
+            default:
+                return card(notice.key, 'Your password was changed',
+                    `${by ? `It was changed on ${by === 'this device' ? by : `“${by}”`}` : 'The server changed it'}, ${when(at)}. If that wasn't you, choose a new one in Settings and check your devices.`, ok);
+        }
+    }
+
+    function install() {
+        if (platform() !== 'android' || isInstalled() || localStorage.getItem(INSTALL_DISMISSED)) return null;
+        const done = () => {
+            localStorage.setItem(INSTALL_DISMISSED, 'yes');
+            render();
+        };
+        const later = button('Not now', done);
+        if (!installPrompt) return card('install menu', 'Put Plop on your home screen', "Open your browser's menu and choose Install app or Add to Home screen.", later);
+        return card('install', 'Put Plop on your home screen', 'It opens like any other app, and stays set up.', button('Install', async () => {
+            await installPrompt.prompt();
+            done();
+        }, ''), later);
+    }
+
+    function tell(text) {
+        told = text;
+        render();
+    }
+
+    function render() {
+        if (account.phase !== 'ready') {
+            told = null;
+            return;
+        }
+        const cards = [
+            told && card(`told ${told}`, told, '', button('OK', () => tell(null))),
+            ...account.devices.filter((d) => d.state === 'pending').map(joining),
+            ...account.notices.map(fromNotice),
+            install(),
+        ].filter(Boolean);
+        updateList($('notices'), cards, (c) => c.key,
+            (c) => el('div', { className: 'card' },
+                el('div', {}, el('h2', {}, c.title), c.text && el('p', { className: 'soft' }, c.text)),
+                el('div', { className: 'buttons' }, ...c.buttons)),
+            () => {});
+    }
+
+    return { render, tell };
+}

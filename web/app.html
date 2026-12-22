@@ -2,106 +2,314 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Send files, photos, and notes to your desktop">
-  <meta name="theme-color" content="#0F0F13">
-  <title>Plop — Send to Desktop</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Send messages, photos and files to your own PC, encrypted on the way.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0E1218">
+  <meta name="apple-mobile-web-app-title" content="Plop">
+  <meta name="plop-version" content="0.0.0">
+  <title>Plop</title>
   <link rel="manifest" href="/static/manifest.json">
-  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/static/favicon.ico">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  <svg hidden>
+    <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M3 8h9M18 8h3M3 16h3M12 16h9"/><circle cx="15" cy="8" r="3"/><circle cx="9" cy="16" r="3"/></symbol>
+      <symbol id="icon-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+      <symbol id="icon-picture" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 17l5-4 3 2 4-4 4 4"/></symbol>
+      <symbol id="icon-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></symbol>
+      <symbol id="icon-message" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
+      <symbol id="icon-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></symbol>
+      <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="icon-problem" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.01"/></symbol>
+      <symbol id="icon-stopped" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 18L18 6"/></symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="icon-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    </g>
+  </svg>
+
   <header>
     <div class="header-inner">
-      <img class="header-logo" src="/static/icons/plop1.png" alt="Plop logo">
-      <h1 class="header-title">Plop</h1>
-      <a href="/settings" class="header-settings" aria-label="Settings" title="Settings">&#9881;</a>
+      <button type="button" id="backButton" class="icon-button" aria-label="Back" hidden><svg class="icon"><use href="#icon-back"/></svg></button>
+      <img class="header-logo" src="/static/icons/logo.svg" alt="" width="36" height="36">
+      <p class="header-title" id="headerTitle">Plop</p>
+      <button type="button" id="settingsButton" class="icon-button" aria-label="Settings" hidden><svg class="icon"><use href="#icon-settings"/></svg></button>
     </div>
   </header>
 
-  <div class="page-wrapper">
-    <div id="onboarding" class="card onboarding" hidden>
-      <p><strong>No computer paired yet.</strong> What you send now waits on the server
-        until you pair one: open <a class="link" href="/settings">Settings</a> and generate a pairing code.</p>
+  <main id="main">
+    <div id="outdated" class="card warning" role="alert" hidden>
+      <p><strong>Plop has a new version.</strong> This one no longer works with your server.</p>
+      <button type="button" id="outdatedButton" class="button">Update now</button>
     </div>
+    <noscript><p class="card">Plop needs JavaScript.</p></noscript>
 
-    <form id="sendForm" class="card" novalidate>
+    <div id="notices" class="notices" aria-live="polite" hidden></div>
 
-      <!-- Destination -->
-      <div class="form-group target-row">
-        <label for="targetSelect">Send to</label>
-        <select id="targetSelect" class="input target-select" aria-describedby="targetState"></select>
-        <span id="targetState" class="target-state"></span>
-      </div>
+    <!-- Signing in -->
+    <section id="signInView" class="view narrow" aria-labelledby="signInTitle" hidden>
+      <h1 id="signInTitle" tabindex="-1">Set up this device</h1>
+      <p id="signInWhy" class="card warning" hidden></p>
 
-      <!-- Message -->
-      <div class="form-group">
-        <label for="message">Message</label>
-        <textarea
-          id="message"
-          name="message"
-          placeholder="Type or paste something to send"
-        ></textarea>
-      </div>
-
-      <!-- File attachments -->
-      <div class="form-group">
-        <label id="attachLabel">Attachments</label>
-        <div
-          class="upload-zone"
-          id="uploadBox"
-          role="button"
-          tabindex="0"
-          aria-labelledby="attachLabel"
-          aria-describedby="limitHint"
-        >
-          <div class="upload-zone-icon" aria-hidden="true">+</div>
-          <div class="upload-zone-text">Add photos or files</div>
-          <div class="upload-zone-hint" id="limitHint">Or paste or drop them here</div>
+      <form id="codeForm" class="card" novalidate>
+        <h2>With a code</h2>
+        <p class="soft">On your PC, open Plop and choose “Add a phone”. On another device, it's in Settings.</p>
+        <button type="button" id="pasteButton" class="button" hidden>Paste setup code</button>
+        <div id="pasteField" class="field" hidden>
+          <label for="setupCode">Setup code</label>
+          <input id="setupCode" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="setupCodeHint">
+          <p id="setupCodeHint" class="hint">Press and hold in the field, then choose Paste.</p>
         </div>
-        <input type="file" id="fileInput" name="files" multiple hidden>
-        <div id="previewGrid" class="preview-grid" aria-label="Attached files" hidden></div>
-        <p id="attachSummary" class="helper-text attach-summary" hidden></p>
-      </div>
+        <div class="field">
+          <label for="shortCode">Code from your PC</label>
+          <input id="shortCode" class="code" type="text" placeholder="ABCD-EFGH" maxlength="12" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false">
+        </div>
+        <p id="codeError" class="error" role="alert" hidden></p>
+        <button type="submit" id="codeButton" class="button">Continue</button>
+      </form>
 
-      <!-- Tags (optional) -->
-      <div class="form-group">
-        <label for="tagsInput">
-          Tags <span class="label-optional">(optional, picks the folder on your PC)</span>
-        </label>
-        <input
-          type="text"
-          id="tagsInput"
-          name="tags"
-          class="input"
-          placeholder="receipt, work — press Enter to add"
-          autocomplete="off"
-        >
-        <div class="tags-container" id="tagsContainer"></div>
-      </div>
+      <form id="passwordForm" class="card" novalidate>
+        <h2 id="passwordTitle">With your password</h2>
+        <p id="passwordHint" class="soft" hidden></p>
+        <div id="inviteField" class="field" hidden>
+          <label for="invite">Invite code</label>
+          <input id="invite" class="code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="username">Username</label>
+          <input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40">
+        </div>
+        <div id="resetField" class="field" hidden>
+          <label for="resetCode">Reset code</label>
+          <input id="resetCode" class="code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="password" id="passwordLabel">Password</label>
+          <input id="password" type="password" autocomplete="current-password">
+        </div>
+        <p id="passwordError" class="error" role="alert" hidden></p>
+        <button type="submit" id="passwordButton" class="button">Sign in</button>
+        <div class="links">
+          <button type="button" class="link" id="usePassword" hidden>Sign in with your password</button>
+          <button type="button" class="link" id="useInvite">Create an account</button>
+          <button type="button" class="link" id="useReset">Forgot your password?</button>
+        </div>
+      </form>
 
-      <!-- Progress and result -->
-      <div id="sendProgress" class="send-progress" hidden>
-        <progress id="progressBar" max="100" value="0" aria-label="Upload progress"></progress>
-        <span id="progressText" class="helper-text"></span>
+      <div class="card">
+        <div class="field">
+          <label for="deviceName">Name of this device</label>
+          <input id="deviceName" type="text" maxlength="64" autocomplete="off" aria-describedby="deviceNameHint">
+          <p id="deviceNameHint" class="hint">Your other devices show this name.</p>
+        </div>
       </div>
-      <div id="statusMessage" class="status" role="status" aria-live="polite"></div>
+    </section>
 
-      <!-- Submit -->
-      <button type="submit" class="btn" id="sendBtn">Send</button>
-    </form>
-
-    <div class="card">
-      <div class="form-group recent-group">
-        <label id="recentLabel">Recent</label>
-        <ul id="transferList" class="transfer-list" aria-labelledby="recentLabel" aria-live="polite"></ul>
-        <p id="transferEmpty" class="helper-text" hidden>Nothing sent yet.</p>
+    <!-- Waiting to be let in -->
+    <section id="waitingView" class="view narrow" aria-labelledby="waitingTitle" hidden>
+      <h1 id="waitingTitle" tabindex="-1">Almost there</h1>
+      <div class="card">
+        <p id="waitingText" role="status"></p>
+        <p id="waitingId" class="device-id"></p>
+        <div id="waitingDigits" hidden>
+          <p id="waitingNumber" class="digits" role="status"></p>
+          <p id="waitingAsk">Does your other device show the same number?</p>
+          <p id="waitingAgreed" role="status" hidden>Now choose “They match” on your other device too.</p>
+          <div class="buttons" id="waitingButtons">
+            <button type="button" id="waitingMatch" class="button">They match</button>
+            <button type="button" id="waitingDiffer" class="button quiet">They don't</button>
+          </div>
+        </div>
+        <p id="waitingError" class="error" role="alert" hidden></p>
       </div>
+      <button type="button" id="waitingStop" class="link">Stop and sign out</button>
+    </section>
+
+    <!-- Sending, and what was sent -->
+    <section id="sendView" class="view columns" aria-label="Send" hidden>
+      <h1 class="unseen">Send</h1>
+
+      <form id="composer" novalidate>
+        <fieldset id="destinations" class="field">
+          <legend>Send to</legend>
+          <div id="destinationList"></div>
+        </fieldset>
+
+        <div class="field">
+          <label for="message">Message</label>
+          <textarea id="message" rows="4" placeholder="Type or paste something to send"></textarea>
+        </div>
+
+        <div class="field">
+          <span class="label" id="attachmentsLabel">Attachments</span>
+          <ul id="fileList" class="rows" aria-labelledby="attachmentsLabel"></ul>
+          <p id="filesAgain" class="hint" hidden></p>
+          <button type="button" id="addFiles" class="add" aria-describedby="filesTotal"><svg class="icon"><use href="#icon-add"/></svg> Add photos or files</button>
+          <input type="file" id="fileInput" multiple hidden>
+          <p id="filesTotal" class="hint"></p>
+        </div>
+
+        <div class="field">
+          <label for="tag">Tags <span class="optional">(optional, they choose the folder on your PC)</span></label>
+          <ul id="tagList" class="tags" aria-label="Tags added"></ul>
+          <input id="tag" type="text" maxlength="50" autocomplete="off" enterkeyhint="done" placeholder="Type a tag, then Enter">
+        </div>
+
+        <p id="composerError" class="error" role="alert" hidden></p>
+        <p id="composerHint" class="hint" role="status"></p>
+        <button type="submit" id="sendButton" class="button">Send</button>
+      </form>
+
+      <section class="recent" aria-labelledby="recentTitle">
+        <h2 id="recentTitle">Recent</h2>
+        <p id="recentHint" class="hint" hidden>Keep Plop open until everything is sent.</p>
+        <ul id="recentList" class="rows"></ul>
+        <p id="recentEmpty" class="soft">What you send from this device shows up here.</p>
+        <p id="recentStatus" class="unseen" role="status"></p>
+      </section>
+    </section>
+
+    <!-- Settings -->
+    <section id="settingsView" class="view narrow" aria-labelledby="settingsTitle" hidden>
+      <h1 id="settingsTitle" tabindex="-1">Settings</h1>
+      <p id="settingsOffline" class="hint" role="status" hidden>Plop can't reach the server right now. This may not be up to date.</p>
+
+      <section aria-labelledby="devicesTitle">
+        <h2 id="devicesTitle">Devices</h2>
+        <ul id="deviceList" class="rows"></ul>
+        <button type="button" id="addDevice" class="button">Add a phone or computer</button>
+      </section>
+
+      <section aria-labelledby="accountTitle">
+        <h2 id="accountTitle">Account</h2>
+        <div class="card">
+          <dl id="accountFacts" class="facts"></dl>
+          <div class="stack">
+            <button type="button" id="newPassword" class="button quiet">Choose a new password</button>
+            <button type="button" id="signOut" class="button quiet">Sign out</button>
+            <button type="button" id="leave" class="button danger">Remove this device</button>
+            <button type="button" id="deleteAccount" class="button danger">Delete account</button>
+          </div>
+        </div>
+      </section>
+      <p id="versionLine" class="hint"></p>
+    </section>
+  </main>
+
+  <!-- Dialogs -->
+  <dialog id="inviteDialog" aria-labelledby="inviteTitle">
+    <h2 id="inviteTitle" tabindex="-1">Add a phone or computer</h2>
+    <div id="inviteCode">
+      <p><strong>Phone:</strong> point its camera at this.</p>
+      <div id="inviteQR" class="qr" role="img" aria-label="QR code that adds a phone"></div>
+      <p><strong>Computer:</strong> open Plop there and type this code.</p>
+      <p id="inviteShort" class="digits"></p>
+      <p id="inviteTime" class="hint"></p>
     </div>
-  </div>
+    <ul id="inviteWaiting" class="rows"></ul>
+    <p id="inviteStatus" role="status"></p>
+    <p id="inviteError" class="error" role="alert" hidden></p>
+    <div class="buttons">
+      <button type="button" id="inviteRemove" class="button danger" hidden>Remove it</button>
+      <button type="button" id="inviteAgain" class="button" hidden>Make a new code</button>
+      <button type="button" id="inviteDone" class="button quiet">Close</button>
+    </div>
+  </dialog>
 
-  <script src="/static/app.js"></script>
+  <dialog id="compareDialog" aria-labelledby="compareTitle">
+    <h2 id="compareTitle" tabindex="-1"></h2>
+    <p id="compareId" class="device-id"></p>
+    <p id="compareText" role="status"></p>
+    <p id="compareNumber" class="digits" role="status" hidden></p>
+    <p id="compareError" class="error" role="alert" hidden></p>
+    <div class="buttons">
+      <button type="button" id="compareMatch" class="button" hidden>They match</button>
+      <button type="button" id="compareDiffer" class="button quiet" hidden>They don't</button>
+      <button type="button" id="compareAgain" class="button" hidden>Compare again</button>
+      <button type="button" id="compareClose" class="button quiet">Cancel</button>
+    </div>
+  </dialog>
+
+  <dialog id="removeDialog" aria-labelledby="removeTitle">
+    <form method="dialog" id="removeForm">
+      <h2 id="removeTitle" tabindex="-1"></h2>
+      <p>It's signed out at once, and what's on its way to it is canceled. To come back it has to be added again.</p>
+      <div id="removeLost" hidden>
+        <p>Only that device vouched for these. Keep the ones you know:</p>
+        <div id="removeChoices"></div>
+      </div>
+      <p id="removeError" class="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button type="submit" id="removeButton" class="button danger">Remove</button>
+        <button type="button" class="button quiet" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="renameDialog" aria-labelledby="renameTitle">
+    <form method="dialog" id="renameForm">
+      <h2 id="renameTitle">Rename device</h2>
+      <div class="field">
+        <label for="renameName">Name</label>
+        <input id="renameName" type="text" maxlength="64" autocomplete="off">
+      </div>
+      <p id="renameError" class="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button type="submit" id="renameButton" class="button">Save</button>
+        <button type="button" class="button quiet" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="newPasswordDialog" aria-labelledby="newPasswordTitle">
+    <form method="dialog" id="newPasswordForm">
+      <h2 id="newPasswordTitle">Choose a new password</h2>
+      <p>You don't need the old one. Your devices stay signed in, and each of them shows that the password changed.</p>
+      <input type="text" id="newPasswordUser" autocomplete="username" hidden>
+      <div class="field">
+        <label for="newPasswordValue">New password</label>
+        <input id="newPasswordValue" type="password" autocomplete="new-password" aria-describedby="newPasswordHint">
+        <p id="newPasswordHint" class="hint">At least 8 characters.</p>
+      </div>
+      <p id="newPasswordError" class="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button type="submit" id="newPasswordButton" class="button">Change password</button>
+        <button type="button" class="button quiet" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="deleteDialog" aria-labelledby="deleteTitle">
+    <form method="dialog" id="deleteForm">
+      <h2 id="deleteTitle">Delete account</h2>
+      <p>This removes your account from the server for good, with every device and everything still waiting. Files already on your devices stay there.</p>
+      <div class="field">
+        <label for="deletePassword">Your password</label>
+        <input id="deletePassword" type="password" autocomplete="current-password">
+      </div>
+      <p id="deleteError" class="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button type="submit" id="deleteButton" class="button danger">Delete account</button>
+        <button type="button" class="button quiet" data-close>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="askDialog" aria-labelledby="askTitle">
+    <form method="dialog">
+      <h2 id="askTitle" tabindex="-1"></h2>
+      <p id="askText"></p>
+      <div class="buttons">
+        <button type="submit" id="askYes" class="button" value="yes"></button>
+        <button type="submit" class="button quiet" value="no">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/static/js/ui/app.js"></script>
 </body>
 </html>

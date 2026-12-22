@@ -1,90 +1,63 @@
-// Service Worker for Plop PWA
-// Registered at /sw.js (root scope) via a dedicated route in routes.go
+// Lets Plop open without a connection. The server fills in the build and its files, so every new
+// version is a new worker with a cache of its own.
 
-const VERSION = '__ASSET_HASH__';
-const CACHE_PREFIX = 'plop-';
-const CACHE_NAME = CACHE_PREFIX + VERSION;
-const OFFLINE_PAGE = '/static/offline.html';
+const BUILD = '__BUILD__';
+const FILES = JSON.parse('__FILES__');
 
-// The pages ask for these with ?v=VERSION, so a page and its files always match.
-const VERSIONED = [
-    '/static/style.css',
-    '/static/app.js',
-    '/static/settings.js',
-    '/static/auth.js',
-    '/static/manifest.json',
-    '/static/favicon.svg',
-    '/static/icons/icon-192.png',
-    '/static/icons/plop1.png',
-].map((path) => path + '?v=' + VERSION);
+const PREFIX = 'plop-';
+const CACHE = PREFIX + BUILD;
+const PAGE = '/app';
+const PATIENCE = 4_000;
 
-// The offline page links its stylesheet without a version.
-const PRECACHE = [OFFLINE_PAGE, '/static/style.css', ...VERSIONED];
-
-// Install — precache straight from the server, past any HTTP cache that could hold an older copy.
-self.addEventListener('install', (event) => {
-    event.waitUntil(
-        caches.open(CACHE_NAME).then((cache) =>
-            cache.addAll(PRECACHE.map((url) => new Request(url, { cache: 'reload' })))
-        )
-    );
-    self.skipWaiting();
-});
-
-// Activate — remove Plop's older caches, and only Plop's.
-self.addEventListener('activate', (event) => {
-    event.waitUntil(
-        caches.keys().then((keys) =>
-            Promise.all(
-                keys
-                    .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME)
-                    .map((k) => caches.delete(k))
-            )
-        )
-    );
-    self.clients.claim();
-});
-
-// Fetch strategy:
-//   navigate                 → network, so session checks and redirects work; the offline page if unreachable
-//   GET /static/...?v=...    → cache first: a versioned address never changes
-//   GET /static/... (other)  → network first, the cache only when offline
-//   everything else          → not intercepted: the API always goes to the network
-//
-// Non-GET requests (uploads) must never be passed through respondWith: re-sending
-// a streamed body from the service worker truncated uploads on iOS Safari.
-self.addEventListener('fetch', (event) => {
-    const req = event.request;
-    if (req.method !== 'GET') {
-        return;
+/** Keeps this version's files and its page, or nothing at all if one of them can't be had. */
+async function keepEverything() {
+    const cache = await caches.open(CACHE);
+    const page = await fetch(PAGE, { cache: 'reload' });
+    if (!page.ok || !(await page.clone().text()).includes(`/static/${BUILD}/`)) {
+        throw new Error('The server already has another version.');
     }
-    if (req.mode === 'navigate') {
-        event.respondWith(
-            fetch(req).catch(() =>
-                caches.match(OFFLINE_PAGE).then((page) => page || new Response('Offline', { status: 503 }))
-            )
-        );
-        return;
-    }
-
-    const url = new URL(req.url);
-    if (url.origin !== self.location.origin || !url.pathname.startsWith('/static/')) {
-        return;
-    }
-    if (url.searchParams.has('v')) {
-        event.respondWith(caches.match(req).then((cached) => cached || fetchAndKeep(req)));
-        return;
-    }
-    event.respondWith(fetchAndKeep(req).catch(() => caches.match(req).then((cached) => cached || Response.error())));
-});
-
-// fetchAndKeep fetches req and stores a good response in this version's cache.
-function fetchAndKeep(req) {
-    return fetch(req).then((response) => {
-        if (response.ok && !response.redirected) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-        }
-        return response;
-    });
+    await cache.addAll(FILES.map((file) => new Request(file, { cache: 'reload' })));
+    await cache.put(PAGE, page);
 }
+
+self.addEventListener('install', (event) => {
+    self.skipWaiting();
+    event.waitUntil(keepEverything());
+});
+
+self.addEventListener('activate', (event) => {
+    event.waitUntil((async () => {
+        for (const name of await caches.keys()) {
+            if (name.startsWith(PREFIX) && name !== CACHE) await caches.delete(name);
+        }
+        await self.clients.claim();
+    })());
+});
+
+/** The page from the server, so a new version shows at once, or the kept one if the server is slow or away. */
+async function openPage(request) {
+    const kept = await caches.match(PAGE, { cacheName: CACHE });
+    if (!kept) return fetch(request);
+    try {
+        const page = await Promise.race([
+            fetch(request),
+            new Promise((_, reject) => { setTimeout(reject, PATIENCE, new Error('The server is slow.')); }),
+        ]);
+        return page.ok ? page : kept;
+    } catch {
+        return kept;
+    }
+}
+
+// Only the app's page and this version's files go through here. Uploads mustn't: passed on by a
+// service worker, their bodies were cut short on an iPhone.
+self.addEventListener('fetch', (event) => {
+    const { request } = event;
+    const url = new URL(request.url);
+    if (request.method !== 'GET' || url.origin !== location.origin) return;
+    if (request.mode === 'navigate' && url.pathname === PAGE) {
+        event.respondWith(openPage(request));
+    } else if (FILES.includes(url.pathname)) {
+        event.respondWith(caches.match(request, { cacheName: CACHE }).then((kept) => kept ?? fetch(request)));
+    }
+});

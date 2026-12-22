@@ -25,19 +25,22 @@ func RegisterRoutes(
 
 	// Public routes
 	mux.Handle("GET /{$}", h.page("home.html"))
-	mux.HandleFunc("GET /login", h.ServeLogin)
-	mux.HandleFunc("GET /create-account", h.ServeCreateAccount)
+	mux.Handle("GET /app", h.page("app.html"))
+	mux.Handle("GET /phone", h.page("phone.html"))
+	mux.HandleFunc("GET /app/version", h.ServeWebVersion)
+	// Pages of the app before v0.5.0.
+	for _, old := range []string{"/login", "/create-account", "/settings"} {
+		mux.Handle("GET "+old, http.RedirectHandler("/app", http.StatusFound))
+	}
 	mux.HandleFunc("GET /auth/registration", h.RegistrationOpen)
 	mux.HandleFunc("GET /health", h.Health)
 	mux.Handle("POST /auth/login", withRateLimit(loginLimiter, h.clientIP)(http.HandlerFunc(h.Login)))
 	mux.Handle("POST /auth/register", withRateLimit(registerLimiter, h.clientIP)(http.HandlerFunc(h.Register)))
 
-	// Served from the root, so its scope is the whole app, by a handler that injects the asset hash.
+	// Served from the root, so its scope is the whole app, by a handler that fills in the build.
 	mux.HandleFunc("GET /sw.js", h.ServeServiceWorker)
 
-	// PWA routes — session cookie required
-	mux.Handle("GET /app", requireSession(h.page("app.html")))
-	mux.Handle("GET /settings", requireSession(h.page("settings.html")))
+	// The older API, for desktop clients and apps that haven't updated yet — session cookie required
 	mux.Handle("POST /upload", requireSession(withRateLimit(uploadLimiter, h.clientIP)(http.HandlerFunc(h.Upload))))
 	mux.Handle("POST /auth/logout", requireSession(http.HandlerFunc(h.Logout)))
 	mux.Handle("PUT /auth/password", requireSession(withRateLimit(passwordLimiter, h.clientIP)(http.HandlerFunc(h.ChangePassword))))

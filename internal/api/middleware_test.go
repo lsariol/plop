@@ -21,11 +21,13 @@ func TestSecurityHeaders(t *testing.T) {
 
 	csp := h.Get("Content-Security-Policy")
 	for _, want := range []string{
-		"default-src 'self'",
+		"default-src 'none'",
+		"style-src 'self'",
 		"script-src 'self'",
 		"connect-src 'self' wss://plop.example.com",
-		"object-src 'none'",
-		"base-uri 'self'",
+		"manifest-src 'self'",
+		"worker-src 'self'",
+		"base-uri 'none'",
 		"form-action 'self'",
 		"frame-ancestors 'none'",
 	} {
@@ -33,8 +35,8 @@ func TestSecurityHeaders(t *testing.T) {
 			t.Errorf("CSP %q is missing %q", csp, want)
 		}
 	}
-	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") || strings.Contains(csp, "unsafe-eval") {
-		t.Errorf("CSP must not allow inline or eval scripts: %q", csp)
+	if strings.Contains(csp, "unsafe") || strings.Contains(csp, "data:") {
+		t.Errorf("CSP must not allow anything inline: %q", csp)
 	}
 	for header, want := range map[string]string{
 		"X-Frame-Options":           "DENY",

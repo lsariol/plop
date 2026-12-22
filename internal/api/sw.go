@@ -3,33 +3,68 @@ package api
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/lsariol/plop/web"
 )
 
-// computeWebVersion returns the first 8 hex characters of a hash of the embedded web assets.
-func computeWebVersion() string {
+// computeWebVersion returns the first 8 hex characters of a hash of the embedded web assets and the
+// release, which is written into the pages.
+func computeWebVersion(release string) string {
 	h := sha256.New()
-	fs.WalkDir(web.Files, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
+	fmt.Fprintf(h, "%q", release)
+	for _, name := range webFiles() {
+		data, err := fs.ReadFile(web.Files, name)
+		if err != nil {
+			panic(fmt.Errorf("web: read %s: %w", name, err))
 		}
-		data, _ := fs.ReadFile(web.Files, path)
+		fmt.Fprintf(h, "%q %d ", name, len(data))
 		h.Write(data)
-		return nil
-	})
+	}
 	return hex.EncodeToString(h.Sum(nil))[:8]
 }
 
-// ServeServiceWorker serves sw.js with the asset hash filled in and no-cache, so each deploy gets a fresh cache.
+// webFiles returns the name of every embedded file, in order.
+func webFiles() (names []string) {
+	err := fs.WalkDir(web.Files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			names = append(names, name)
+		}
+		return err
+	})
+	if err != nil {
+		panic(fmt.Errorf("web: list files: %w", err))
+	}
+	return names
+}
+
+// offlineFiles returns the addresses the app page needs to open without a connection.
+func offlineFiles(build string) []string {
+	var files []string
+	for _, name := range webFiles() {
+		switch {
+		case name == "sw.js":
+		case path.Ext(name) == ".js", path.Ext(name) == ".css", path.Ext(name) == ".svg":
+			files = append(files, "/static/"+build+"/"+name)
+		}
+	}
+	return files
+}
+
+// ServeServiceWorker serves sw.js with the build and its files filled in, and no-cache so each deploy is noticed.
 func (h *Handler) ServeServiceWorker(w http.ResponseWriter, r *http.Request) {
-	raw, _ := fs.ReadFile(web.Files, "sw.js")
-	body := strings.ReplaceAll(string(raw), "__ASSET_HASH__", h.webVersion)
+	raw, err := fs.ReadFile(web.Files, "sw.js")
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	files, _ := json.Marshal(offlineFiles(h.webVersion))
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	fmt.Fprint(w, body)
+	strings.NewReplacer("__BUILD__", h.webVersion, "__FILES__", string(files)).WriteString(w, string(raw))
 }
