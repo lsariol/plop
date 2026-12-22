@@ -21,6 +21,7 @@ type Config struct {
 	AllowRegistration  bool
 	TrustedProxy       bool
 	PublicOrigin       string // e.g. https://plop.example.com; used for the CSP and WebSocket origin check
+	Version            string // the deployed release, shown to clients
 }
 
 // Load reads the settings from the environment; a malformed value is an error, so a typo fails at startup.
@@ -70,6 +71,7 @@ func Load() (Config, error) {
 		AllowRegistration:  allowRegistration,
 		TrustedProxy:       trustedProxy,
 		PublicOrigin:       publicOrigin,
+		Version:            getEnv("PLOP_VERSION", "dev"),
 	}, nil
 }
 

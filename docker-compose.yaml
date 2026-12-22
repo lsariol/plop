@@ -20,6 +20,7 @@ services:
       DATABASE_URL: ${PLOP_DATABASE_URL}
       DATABASE_MIGRATOR_URL: ${PLOP_DATABASE_MIGRATOR_URL}
       SERVER_PORT: 3110
+      PLOP_VERSION: ${LIGHTHOUSE_DEPLOY_VERSION:-dev}
       PAYLOAD_DIR: /var/plop/payloads
       PAYLOAD_TTL_HOURS: 24
       # Cloudflare's Free/Pro plans reject request bodies over 100 MB before they reach
