@@ -567,7 +567,7 @@ export class Outbox extends EventTarget {
     async #apply(send, transfer) {
         const { record } = send;
         if (transfer.state === 'delivered') {
-            if (record.state === 'delivered') return;
+            if (record.state === 'delivered' && !record.reason) return;
             const route = {
                 account: this.account.id, transfer: record.transfer, sender: this.account.me, destination: record.destination, keyNo: record.keyNo,
             };
@@ -585,7 +585,7 @@ export class Outbox extends EventTarget {
 
     async #finish(send, state, reason) {
         Object.assign(send.record, { state, reason });
-        if (state === 'delivered') {
+        if (state === 'delivered' && !reason) {
             send.content = null;
             send.record.text = '';
         }

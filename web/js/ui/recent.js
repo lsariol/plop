@@ -53,7 +53,7 @@ function describe(send, account, outbox) {
 function actions(send) {
     const { state, reason } = send.record;
     if (state === 'sending' || state === 'ready') return ['cancel'];
-    if (state === 'delivered') return [];
+    if (state === 'delivered' && !reason) return [];
     return send.canRetry && !LASTING.includes(reason) ? ['retry', 'edit'] : ['edit'];
 }
 
