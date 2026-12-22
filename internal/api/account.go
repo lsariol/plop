@@ -61,7 +61,7 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	// Every other login ends; this browser gets a fresh session.
 	h.sseHub.CloseUser(username)
-	if err := h.store.DeleteUserSessions(r.Context(), username); err != nil {
+	if err := h.signOutEverywhere(r.Context(), username); err != nil {
 		h.log.ErrorContext(r.Context(), "change password: end other sessions", "user", username, "err", err)
 		writeError(w, "your password was changed, but other devices are still signed in: sign out and in again", http.StatusInternalServerError)
 		return

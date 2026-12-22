@@ -2,6 +2,7 @@ package v1_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -52,6 +53,26 @@ func TestEventSignIn(t *testing.T) {
 
 	a.do("POST", "/auth/logout", nil).ok(204, nil)
 	e.closesWith(4002)
+}
+
+// A refused connection is open to anyone for a moment, so it must not take in what they send.
+func TestRefusedConnectionsReadLittle(t *testing.T) {
+	s := newServer(t)
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(s.URL, "http")+"/api/v1/events?client=web/0.5.0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	raw, start := ws.NetConn(), time.Now()
+	// The start of one binary message of 1 GiB, with an empty mask.
+	if _, err := raw.Write([]byte{0x82, 0xff, 0, 0, 0, 0, 0x40, 0, 0, 0, 0, 0, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	raw.SetReadDeadline(start.Add(patience))
+	io.Copy(io.Discard, raw)
+	if waited := time.Since(start); waited > 1500*time.Millisecond { // it would wait 2 seconds for more
+		t.Errorf("the server took in a huge message for %v", waited)
+	}
 }
 
 func TestWaitingDevicesHearOnlyTheirPairing(t *testing.T) {

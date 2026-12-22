@@ -19,6 +19,7 @@ import (
 	"github.com/lsariol/plop/internal/sse"
 	"github.com/lsariol/plop/internal/store"
 	"github.com/lsariol/plop/internal/testutil"
+	"github.com/lsariol/plop/internal/v1/storage"
 )
 
 // testServer is a wired Handler behind the real routes, on TEST_DATABASE_URL; tests skip without it.
@@ -54,7 +55,7 @@ func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...fun
 	s := store.New(pool, cfg.PayloadDir, slog.Default())
 	hub := notify.NewHub(slog.Default())
 	sseHub := sse.NewHub()
-	h := New(pool, hub, sseHub, s, cfg, slog.Default())
+	h := New(pool, hub, sseHub, s, storage.New(pool, cfg.PayloadDir, time.Now, slog.Default()).SignOutEverywhere, cfg, slog.Default())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

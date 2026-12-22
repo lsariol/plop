@@ -182,6 +182,9 @@ func (s *Store) writeTemp(t Transfer, n int64, body io.Reader) (path string, siz
 		return "", 0, nil, s.diskError("create a transfer's folder", err)
 	}
 	f, err := os.CreateTemp(dir, strconv.FormatInt(n, 10)+"-*"+tempSuffix)
+	if errors.Is(err, fs.ErrNotExist) { // only a transfer that ended loses its folder
+		return "", 0, nil, Refuse(WrongState, "This transfer has ended.")
+	}
 	if err != nil {
 		return "", 0, nil, s.diskError("create a chunk", err)
 	}
@@ -257,6 +260,9 @@ type Chunk struct {
 	SHA256 []byte
 }
 
+// ErrNoFile is OpenChunk's answer for a chunk with a record but no file: just deleted, or lost.
+var ErrNoFile = errors.New("disk: the chunk has no file")
+
 // OpenChunk opens a stored chunk for the destination.
 func (s *Store) OpenChunk(ctx context.Context, t Transfer, n int64) (c Chunk, err error) {
 	if t.final() {
@@ -285,13 +291,39 @@ func (s *Store) OpenChunk(ctx context.Context, t Transfer, n int64) (c Chunk, er
 	c.Size = *size
 	c.File, err = os.Open(s.chunkPath(t, n))
 	if errors.Is(err, fs.ErrNotExist) {
-		// Deleted since: received, or the transfer ended. A client that asks again learns which.
-		return c, notYet
+		return c, ErrNoFile
 	}
 	if err != nil {
 		return c, s.diskError("read a chunk", err)
 	}
 	return c, nil
+}
+
+// EndIfLost fails a transfer whose chunk still has a record but no file, as after restoring only the database.
+func (s *Store) EndIfLost(ctx context.Context, t Transfer, n int64) (ended []Transfer, err error) {
+	// Without the folder of all transfers, the disk is more likely missing than emptied.
+	if _, err := os.Stat(s.dir); err != nil {
+		return nil, s.diskError("find the transfers' folder", err)
+	}
+	err = s.inTx(ctx, "end a transfer that lost a chunk", func(tx pgx.Tx) error {
+		if _, err := s.lockTransfer(ctx, tx, t.Account, t.ID); err != nil {
+			return err
+		}
+		var recorded bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM transfer_chunks WHERE account_id = $1 AND transfer_id = $2 AND n = $3)`,
+			t.Account[:], t.ID[:], n,
+		).Scan(&recorded); err != nil || !recorded {
+			return err
+		}
+		ended, err = s.finish(ctx, tx, Failed, "content_lost", `account_id = $4 AND id = $5`, t.Account[:], t.ID[:])
+		return err
+	})
+	if len(ended) > 0 {
+		s.log.Error("stored chunk lost, transfer failed", "transfer_id", t.ID.String(), "chunk", n,
+			"err", errors.New("disk: a chunk's file is gone: check that PAYLOAD_DIR is the folder it was before"))
+	}
+	return ended, err
 }
 
 func (s *Store) removeChunkFiles(t Transfer, chunks []int64) {

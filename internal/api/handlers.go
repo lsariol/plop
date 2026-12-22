@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -24,9 +25,12 @@ type Handler struct {
 	log        *slog.Logger
 	webVersion string // hash of embedded web assets; injected into sw.js CACHE_NAME
 	pages      map[string][]byte
+
+	signOutEverywhere func(ctx context.Context, username string) error
 }
 
-func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Store, cfg config.Config, log *slog.Logger) *Handler {
+// New's signOutEverywhere ends every session of a user, in all versions of the API.
+func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Store, signOutEverywhere func(context.Context, string) error, cfg config.Config, log *slog.Logger) *Handler {
 	version := computeWebVersion()
 	return &Handler{
 		pool:       pool,
@@ -37,6 +41,8 @@ func New(pool *pgxpool.Pool, hub *notify.Hub, sseHub *sse.Hub, store *store.Stor
 		log:        log,
 		webVersion: version,
 		pages:      renderPages(version),
+
+		signOutEverywhere: signOutEverywhere,
 	}
 }
 

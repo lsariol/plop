@@ -165,8 +165,8 @@ func (s *Server) addPairingStep(c *call) error {
 		return err
 	}
 	// Before the connections are checked again: a rejected device is told, then signed out.
-	if out.To != (protocol.ID{}) {
-		s.hub.toDevice(connKey{c.caller.Account, out.To}, pairingEvent{"pairing", id, out.Step})
+	for _, to := range out.To {
+		s.hub.toDevice(connKey{c.caller.Account, to}, pairingEvent{"pairing", id, out.Step})
 	}
 	if out.Changed {
 		s.devicesChanged(c.caller.Account)

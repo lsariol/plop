@@ -23,6 +23,19 @@ func ClientIP(r *http.Request, trustedProxy bool) string {
 	return host
 }
 
+// LimitKey is what counts as one address in a rate limit: for IPv6 its /64, since one customer has all of it.
+func LimitKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
+}
+
 // IsHTTPS reports whether the browser used HTTPS; X-Forwarded-Proto counts only behind the trusted proxy.
 func IsHTTPS(r *http.Request, trustedProxy bool) bool {
 	return r.TLS != nil || (trustedProxy && r.Header.Get("X-Forwarded-Proto") == "https")

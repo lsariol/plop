@@ -326,6 +326,37 @@ func TestRejectingRemovesTheWaitingDevice(t *testing.T) {
 	d.do("GET", "/devices", nil).refused(401, "signed_out")
 }
 
+func TestAnyTrustedDeviceCanTurnAStrangerAway(t *testing.T) {
+	s := newServer(t)
+	a, other := s.pair()
+	stranger := s.waitingDevice(a.username)
+	onA, onStranger := a.connect(), stranger.connect()
+	compare(t, a, stranger)
+	other.do("POST", messages(stranger.id), object{"step": "reject"}).ok(204, nil)
+	onA.wait("pairing", object{"step": "reject", "device_id": stranger.id})
+	onStranger.closesWith(4002)
+
+	// Two devices already in the account settle it between themselves.
+	third := s.addByQR(a)
+	compare(t, a, third)
+	other.do("POST", messages(third.id), object{"step": "reject"}).refused(403, "forbidden")
+}
+
+func TestWaitingDeviceLeftAloneBecomesTheFirst(t *testing.T) {
+	s := newServer(t)
+	a := s.firstDevice(s.user())
+	b := s.waitingDevice(a.username)
+	b.login(a.username)
+	if state := b.register(nil); state != "pending" {
+		t.Fatalf("signing in again made the waiting device %s", state)
+	}
+	a.do("DELETE", "/devices/self", nil).ok(204, nil)
+	b.login(a.username)
+	if state := b.register(nil); state != "trusted" {
+		t.Errorf("with nobody left to approve it, it's %s", state)
+	}
+}
+
 // Someone else's revocation can cut a device off that stays in the account; a comparison mends that.
 func TestComparingWithATrustedDevice(t *testing.T) {
 	s := newServer(t)
@@ -584,6 +615,7 @@ func TestRenamingAndCapabilities(t *testing.T) {
 	a.do("PATCH", "/devices/"+b.id.String(), object{"name": "a\nb"}).refused(400, "invalid_request")
 	a.do("PATCH", "/devices/"+protocol.NewID().String(), object{"name": "x"}).refused(404, "not_found")
 	a.do("PUT", "/devices/self/capabilities", []int{1}).refused(400, "invalid_request")
+	a.send(a.request("PUT", "/devices/self/capabilities", strings.NewReader("{\"note\":\"\xff\"}"))).refused(400, "invalid_request")
 }
 
 func TestWaitingDevicesRunOut(t *testing.T) {

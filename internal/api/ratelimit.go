@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/lsariol/plop/internal/request"
 )
 
 type ipLimiter struct {
@@ -65,7 +67,7 @@ func (l *ipLimiter) allow(ip string) bool {
 func withRateLimit(l *ipLimiter, ipFn func(*http.Request) string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !l.allow(ipFn(r)) {
+			if !l.allow(request.LimitKey(ipFn(r))) {
 				w.Header().Set("Retry-After", strconv.Itoa(int(l.window.Seconds())))
 				writeError(w, "too many requests", http.StatusTooManyRequests)
 				return
