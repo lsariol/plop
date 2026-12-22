@@ -26,11 +26,17 @@ type command struct {
 	summary string
 	usage   string
 	details string
-	flags   [][2]string
+	flags   []flag
 	example string
 	args    [2]int // fewest and most arguments, flags not counted
-	run     func(args []string, yes bool) error
+	run     func(args []string, flags flags) error
 }
+
+// flag is one of a command's flags; value names what follows it, and is empty for a switch.
+type flag struct{ name, short, value, summary string }
+
+// flags holds the flags that were given, by name.
+type flags map[string]string
 
 var commands = []command{
 	{
@@ -39,7 +45,7 @@ var commands = []command{
 		usage:   "plop invite",
 		details: "The code works once, for 7 days. It's shown only now: the server keeps a hash.",
 		example: "plop invite",
-		run:     func([]string, bool) error { return runInvite() },
+		run:     func([]string, flags) error { return runInvite() },
 	},
 	{
 		name:    "reset-account",
@@ -50,10 +56,30 @@ var commands = []command{
 			"lost; the account and its history stay. Prints a one-time code, good for 24\n" +
 			"hours: with it, the person sets a new password (POST /api/v1/auth/reset), and\n" +
 			"their next device is the account's first.",
-		flags:   [][2]string{{"--yes, -y", "Don't ask for confirmation"}},
+		flags:   []flag{{"--yes", "-y", "", "Don't ask for confirmation"}},
 		example: "plop reset-account alice",
 		args:    [2]int{1, 1},
-		run:     func(args []string, yes bool) error { return runReset(args[0], yes) },
+		run: func(args []string, flags flags) error {
+			_, yes := flags["--yes"]
+			return runReset(args[0], yes)
+		},
+	},
+	{
+		name:    "limits",
+		summary: "Show or change what an account may keep on the server",
+		usage:   "plop limits <username> [flags]",
+		details: "Without flags it only shows them. A change holds for what's sent from then on;\n" +
+			"what's already waiting stays. An account's devices see it when they next\n" +
+			"connect. Make sure the disk has room for it.",
+		flags: []flag{
+			{"--keep", "", "<time>", "How long a send waits: 12h, 7d, delivered (until\nit arrives) or no (both devices must be online)"},
+			{"--waiting", "", "<size>", "The most that waits at once: 500MB, 5GB"},
+			{"--transfers", "", "<count>", "The most sends that wait at once"},
+			{"--largest", "", "<size>", "The largest single send; one that has to wait\nmust also fit in --waiting"},
+		},
+		example: "plop limits alice\n  plop limits alice --waiting 5GB --keep 7d",
+		args:    [2]int{1, 1},
+		run:     func(args []string, flags flags) error { return runLimits(args[0], flags) },
 	},
 	{
 		name:    "health",
@@ -61,7 +87,7 @@ var commands = []command{
 		usage:   "plop health",
 		details: "Exits 0 while the server is up. The container's healthcheck runs it.",
 		example: "plop health",
-		run:     func([]string, bool) error { return runHealth() },
+		run:     func([]string, flags) error { return runHealth() },
 	},
 }
 
@@ -76,30 +102,51 @@ func runCommand(name string, args []string) int {
 		fmt.Fprintf(os.Stderr, "✗ There's no command \"%s\". See: plop help\n", name)
 		return 1
 	}
-	yes := false
 	var rest []string
-	for _, arg := range args {
-		switch {
-		case arg == "--help" || arg == "-h":
+	given := flags{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--help" || arg == "-h" {
 			return runHelp([]string{name})
-		case (arg == "--yes" || arg == "-y") && len(cmd.flags) > 0:
-			yes = true
-		case strings.HasPrefix(arg, "-"):
-			fmt.Fprintf(os.Stderr, "✗ Unknown flag \"%s\"\nUsage: %s\n", arg, cmd.usage)
-			return 1
-		default:
-			rest = append(rest, arg)
 		}
+		if !strings.HasPrefix(arg, "-") {
+			rest = append(rest, arg)
+			continue
+		}
+		flagName, value, hasValue := strings.Cut(arg, "=")
+		f, ok := cmd.findFlag(flagName)
+		if !ok {
+			fmt.Fprintf(os.Stderr, "✗ Unknown flag \"%s\"\nUsage: %s\n", flagName, cmd.usage)
+			return 1
+		}
+		if f.value != "" && !hasValue && i+1 < len(args) {
+			i++
+			value, hasValue = args[i], true
+		}
+		if (f.value != "") != hasValue {
+			fmt.Fprintf(os.Stderr, "Usage: %s\n", strings.TrimSpace("plop "+name+" … "+f.name+" "+f.value))
+			return 1
+		}
+		given[f.name] = value
 	}
 	if len(rest) < cmd.args[0] || len(rest) > cmd.args[1] {
 		fmt.Fprintf(os.Stderr, "Usage: %s\n", cmd.usage)
 		return 1
 	}
-	if err := cmd.run(rest, yes); err != nil {
+	if err := cmd.run(rest, given); err != nil {
 		fmt.Fprintf(os.Stderr, "✗ %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func (c command) findFlag(name string) (flag, bool) {
+	for _, f := range c.flags {
+		if name == f.name || (f.short != "" && name == f.short) {
+			return f, true
+		}
+	}
+	return flag{}, false
 }
 
 func findCommand(name string) (command, bool) {
@@ -129,7 +176,11 @@ func runHelp(args []string) int {
 	if len(c.flags) > 0 {
 		fmt.Println("\nFlags:")
 		for _, f := range c.flags {
-			fmt.Printf("  %-12s %s\n", f[0], f[1])
+			form := strings.TrimSpace(f.name + " " + f.value)
+			if f.short != "" {
+				form += ", " + f.short
+			}
+			fmt.Printf("  %-20s %s\n", form, strings.ReplaceAll(f.summary, "\n", "\n"+strings.Repeat(" ", 23)))
 		}
 	}
 	fmt.Printf("\nExamples:\n  %s\n", c.example)

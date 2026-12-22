@@ -112,6 +112,39 @@ func accountOf(ctx context.Context, db store.DB, username string) (protocol.ID, 
 	return id, err
 }
 
+// Limits returns what a user's account may keep on the server and how much it does. With change, it first
+// applies that.
+func (s *Store) Limits(ctx context.Context, username string, change func(*Policy)) (p Policy, used Usage, err error) {
+	err = s.inTx(ctx, "read the limits", func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM users WHERE username = $1)`, username).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return Refuse(NotFound, "No user has this name.")
+		}
+		id, err := accountOf(ctx, tx, username)
+		if err != nil {
+			return err
+		}
+		if p, err = lockAccount(ctx, tx, id); err != nil {
+			return err
+		}
+		if change != nil {
+			change(&p)
+			if _, err := tx.Exec(ctx,
+				`UPDATE accounts SET policy = $2, hold_seconds = $3, pending_bytes = $4, pending_transfers = $5,
+                                     max_transfer_bytes = $6 WHERE id = $1`,
+				id[:], p.Name, p.HoldSeconds, p.PendingBytes, p.PendingTransfers, p.MaxTransferBytes); err != nil {
+				return err
+			}
+		}
+		used, err = s.usage(ctx, tx, id)
+		return err
+	})
+	return p, used, err
+}
+
 // CreateInvite returns a code that lets one person make an account.
 func (s *Store) CreateInvite(ctx context.Context) (code string, expires time.Time, err error) {
 	code, expires = newCode(operatorCodeGroups), s.now().Add(inviteTTL)

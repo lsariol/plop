@@ -24,6 +24,13 @@ func TestCommandArguments(t *testing.T) {
 		{"reset-account --yes", 1},
 		{"reset-account alice bob --yes", 1},
 		{"reset-account alice --force", 1},
+		{"reset-account alice --yes=no", 1},
+		{"help limits", 0},
+		{"limits", 1},
+		{"limits --waiting 5GB", 1},
+		{"limits alice --waiting", 1},
+		{"limits alice --waiting=lots", 1},
+		{"limits alice --keep forever", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.line, func(t *testing.T) {
