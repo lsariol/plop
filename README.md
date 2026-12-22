@@ -13,7 +13,7 @@ Send a message, photo or file from your phone or browser straight into a folder 
 
 ## Requirements
 
-- Go 1.27.4
+- Go 1.27.5
 - PostgreSQL 16
 - Docker, to run the test stage or the container
 - Windows 10 or 11 for the desktop client

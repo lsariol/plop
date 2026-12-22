@@ -1,5 +1,5 @@
 # The Go version matches go.mod's; they're bumped together.
-FROM golang:1.27.4-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
