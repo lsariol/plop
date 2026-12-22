@@ -200,16 +200,19 @@ export class Account extends EventTarget {
 
     /** Makes keys, and returns them as read back from storage, so they're known to have been kept. */
     async #newIdentity() {
-        try {
-            await database.set('keys', await makeKeys());
-            const identity = await openKeys(await database.get('keys'));
-            navigator.storage?.persist?.().catch(() => {});
-            return identity;
-        } catch (err) {
-            console.warn("This browser can't keep a device's keys", err);
-            await database.remove('keys').catch(() => {});
-            throw new ApiError('no_keys', "This browser can't keep this device's keys.");
+        for (const wrapped of [false, true]) {
+            try {
+                await database.set('keys', await makeKeys({ wrapped }));
+                const identity = await openKeys(await database.get('keys'));
+                navigator.storage?.persist?.().catch(() => {});
+                return identity;
+            } catch (err) {
+                await database.remove('keys').catch(() => {});
+                if (err.code === 'storage_full') throw err;
+                if (wrapped) console.warn("This browser can't keep a device's keys", err);
+            }
         }
+        throw new ApiError('no_keys', "This browser can't keep this device's keys.");
     }
 
     /** Erases everything this device keeps, its keys included. */
