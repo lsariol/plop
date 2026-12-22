@@ -72,7 +72,8 @@ func main() {
 
 	hub := notify.NewHub(log)
 	sseHub := sse.NewHub()
-	h := api.New(pool, hub, sseHub, s, cfg, log)
+	v1Storage := storage.New(pool, cfg.PayloadDir, time.Now, log)
+	h := api.New(pool, hub, sseHub, s, v1Storage.SignOutEverywhere, cfg, log)
 
 	requireSession := func(next http.Handler) http.Handler {
 		return auth.RequireSession(s, next)
@@ -83,7 +84,7 @@ func main() {
 
 	v1Server := v1.New(v1.Config{
 		Users:         s,
-		Storage:       storage.New(pool, cfg.PayloadDir, time.Now, log),
+		Storage:       v1Storage,
 		Version:       cfg.Version,
 		PublicOrigin:  cfg.PublicOrigin,
 		TrustedProxy:  cfg.TrustedProxy,

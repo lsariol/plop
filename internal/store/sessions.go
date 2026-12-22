@@ -81,13 +81,6 @@ func (s *Store) DeleteSession(ctx context.Context, token string) error {
 	return nil
 }
 
-// DeleteUserSessions signs a user out everywhere, after a password change.
-func (s *Store) DeleteUserSessions(ctx context.Context, username string) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return EndSignIns(ctx, tx, username)
-	})
-}
-
 // EndSignIns ends what a user's old password alone could have started: browser sessions, and in v1 sign-ins
 // and devices still waiting for approval.
 func EndSignIns(ctx context.Context, tx pgx.Tx, username string) error {

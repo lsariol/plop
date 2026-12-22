@@ -157,18 +157,8 @@ func (s *Store) ResetAccount(ctx context.Context, username string) (code string,
 		if _, err := lockAccount(ctx, tx, id); err != nil {
 			return err
 		}
-		if _, err := s.finish(ctx, tx, Failed, "destination_revoked", `account_id = $4`, id[:]); err != nil {
+		if err := s.removeAllDevices(ctx, tx, id); err != nil {
 			return err
-		}
-		// Pairings and their messages go with the devices.
-		for _, sql := range []string{
-			`DELETE FROM device_sessions WHERE account_id = $1`,
-			`DELETE FROM devices WHERE account_id = $1`,
-			`DELETE FROM statements WHERE account_id = $1`,
-		} {
-			if _, err := tx.Exec(ctx, sql, id[:]); err != nil {
-				return err
-			}
 		}
 		if err := store.RemoveSignInsAndDesktops(ctx, tx, username); err != nil {
 			return err
@@ -179,6 +169,42 @@ func (s *Store) ResetAccount(ctx context.Context, username string) (code string,
 		return err
 	})
 	return code, expires, err
+}
+
+// removeAllDevices leaves the account as if no device had ever joined it.
+func (s *Store) removeAllDevices(ctx context.Context, tx pgx.Tx, account protocol.ID) error {
+	if _, err := s.finish(ctx, tx, Failed, "destination_revoked", `account_id = $4`, account[:]); err != nil {
+		return err
+	}
+	// Pairings and their messages go with the devices.
+	for _, sql := range []string{
+		`DELETE FROM device_sessions WHERE account_id = $1`,
+		`DELETE FROM devices WHERE account_id = $1`,
+		`DELETE FROM statements WHERE account_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, sql, account[:]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SignOutEverywhere follows a password change in the older API. The old password alone could have added
+// the account's first device here, which that API doesn't show, so every device has to join again.
+func (s *Store) SignOutEverywhere(ctx context.Context, username string) error {
+	return s.inTx(ctx, "sign the user out everywhere", func(tx pgx.Tx) error {
+		id, err := accountOf(ctx, tx, username)
+		if err != nil {
+			return err
+		}
+		if _, err := lockAccount(ctx, tx, id); err != nil {
+			return err
+		}
+		if err := s.removeAllDevices(ctx, tx, id); err != nil {
+			return err
+		}
+		return store.EndSignIns(ctx, tx, username)
+	})
 }
 
 // ResetPassword spends an operator's code on a new password. A wrong code, an expired one and an unknown

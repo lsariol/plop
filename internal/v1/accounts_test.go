@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -376,15 +377,25 @@ func TestOldAPIChangesThePassword(t *testing.T) {
 	waiting := s.waitingDevice(a.username)
 	signIn := s.browser(a.username)
 	onA := a.connect()
-	if status := s.oldAPI(a.username)("PUT", "/auth/password", `{"current_password":"`+password+`","new_password":"another password"}`); status != 204 {
+	old := s.oldAPI(a.username)
+	change := `{"current_password":"` + password + `","new_password":"` + newPassword + `"}`
+	if status := old("PUT", "/auth/password", change); status != 204 {
 		t.Fatalf("the older API answered %d", status)
 	}
 	signIn.do("POST", "/auth/challenge", nil).refused(401, "signed_out")
 	waiting.do("GET", "/devices", nil).refused(401, "signed_out")
+	// Whoever had only the old password may have added even the first device.
+	a.do("PUT", "/auth/password", object{"password": "a thief's choice"}).refused(401, "signed_out")
 	s.v1.Cleanup(context.Background())
-	onA.wait("account", nil)
-	if account := a.accountInfo(); account.PasswordChangedAt == nil || account.PasswordChangedBy != nil {
-		t.Errorf("GET /account = %+v, want a change by no device", account)
+	onA.closesWith(4002)
+
+	owner := s.newDevice()
+	owner.signedIn(owner.do("POST", "/auth/login", object{"username": a.username, "password": newPassword, "transport": "bearer"}).ok(200, nil))
+	if state := owner.register(nil); state != "trusted" {
+		t.Errorf("the owner's first device is %s", state)
+	}
+	if l := owner.list(); len(l.Devices) != 1 || len(l.Statements) != 0 {
+		t.Errorf("%d devices and %d statements, want only the owner's", len(l.Devices), len(l.Statements))
 	}
 }
 
@@ -453,4 +464,20 @@ func TestSignInLimits(t *testing.T) {
 	s.client().do("POST", "/auth/login", login).refused(403, "forbidden") // another address
 	s.advance(time.Minute)
 	c.do("POST", "/auth/login", login).refused(403, "forbidden")
+}
+
+// One customer has a whole /64 of IPv6 addresses.
+func TestSignInLimitOverIPv6(t *testing.T) {
+	s := newServer(t)
+	login := object{"username": s.user(), "password": "wrong one", "transport": "bearer"}
+	from := func(ip string) *reply {
+		c := s.client()
+		c.ip = ip
+		return c.do("POST", "/auth/login", login)
+	}
+	for i := range 5 {
+		from(fmt.Sprintf("2001:db8:1:2::%x", i+1)).refused(403, "forbidden")
+	}
+	from("2001:db8:1:2:ffff::1").refused(429, "rate_limited")
+	from("2001:db8:1:3::1").refused(403, "forbidden")
 }
