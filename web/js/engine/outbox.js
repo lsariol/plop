@@ -14,6 +14,8 @@ const FIRST_WAIT = 1_000;
 const LONGEST_WAIT = 30_000;
 /** After sleeping, an upload that hasn't moved for this long won't move again. */
 const STUCK = 10_000;
+const ASK_EVERY = 3 * 60_000;
+const JUST_ASKED = 3_000;
 const KEEP_FINISHED = 7 * 24 * 3600_000;
 
 const UNFINISHED = ['sending', 'ready'];
@@ -185,6 +187,7 @@ function titleOf({ text, files }) {
 export class Outbox extends EventTarget {
     sends = []; // newest first
     #wakers = new Set();
+    #asked = 0; // when it last asked how everything stands
 
     constructor(account) {
         super();
@@ -197,6 +200,7 @@ export class Outbox extends EventTarget {
             this.sends = [];
             this.changed();
         });
+        setInterval(() => this.#askAll(), ASK_EVERY);
     }
 
     changed() {
@@ -240,9 +244,18 @@ export class Outbox extends EventTarget {
         if (this.account.phase !== 'ready') return;
         for (const send of this.sends) {
             if (send.record.withdraw) this.#withdraw(send);
-            else if (send.state === 'ready') this.#ask(send);
         }
+        this.#asked = 0;
         this.wake();
+    }
+
+    /** Asks about everything that waits to be delivered: the event that says so can get lost. */
+    async #askAll() {
+        if (this.account.phase !== 'ready' || Date.now() - this.#asked < JUST_ASKED) return;
+        this.#asked = Date.now();
+        for (const send of this.sends) {
+            if (send.state === 'ready') await this.#ask(send);
+        }
     }
 
     // ─── Sending ──────────────────────────────────────────────────────────
@@ -336,6 +349,8 @@ export class Outbox extends EventTarget {
         } else {
             await account.call('POST', '/transfers', transfer.request);
             transfer.created = true;
+            // Canceled before the server knew of it, so it has to be told now.
+            if (send.state !== 'sending' || send.transfer !== transfer) await account.call('POST', `${path}/cancel`);
         }
         signal.throwIfAborted();
         send.trouble = null;
@@ -414,6 +429,7 @@ export class Outbox extends EventTarget {
         for (const send of this.sends) {
             if (send.state === 'sending' && send.lastMoved && Date.now() - send.lastMoved > STUCK) send.attempt?.abort();
         }
+        this.#askAll();
     }
 
     // ─── Ending ───────────────────────────────────────────────────────────
@@ -422,6 +438,7 @@ export class Outbox extends EventTarget {
         if (!send.unfinished) return;
         send.record.withdraw = Boolean(send.record.transfer);
         await this.#finish(send, 'canceled', null);
+        this.wake(); // if it was waiting for a connection, it's over now
         await this.#withdraw(send);
     }
 
@@ -432,7 +449,7 @@ export class Outbox extends EventTarget {
         await database.removeSend(send.key);
     }
 
-    /** Tells the server to drop a transfer. If it can't be told now, the next connection tries again. */
+    /** Tells the server to drop a transfer, and tries again later if it can't be told now. */
     async #withdraw(send) {
         if (!send.record.withdraw) return;
         const { transfer } = send.record;
@@ -440,6 +457,7 @@ export class Outbox extends EventTarget {
             await this.account.call('POST', `/transfers/${transfer}/cancel`);
         } catch (err) {
             if (!(err instanceof ApiError)) throw err;
+            if (err.temporary) setTimeout(() => this.#withdraw(send), LONGEST_WAIT);
             if (err.temporary || err.code === 'signed_out') return;
             if (err.code === 'wrong_state' && transfer === send.record.transfer) await this.#ask(send); // it had ended, perhaps delivered
         }
