@@ -73,8 +73,14 @@ func (r *Refusal) Error() string { return string(r.Code) + ": " + r.Message }
 
 func Refuse(code Code, message string) error { return &Refusal{Code: code, Message: message} }
 
-// inTx runs f in a transaction; what names the work in an error that isn't a Refusal.
+// txTimeout is far longer than any transaction takes.
+const txTimeout = 30 * time.Second
+
+// inTx runs f in a transaction; what names the work in an error that isn't a Refusal. A client that leaves
+// can stop f, but not the commit: it might go through all the same, and then nobody would be told.
 func (s *Store) inTx(ctx context.Context, what string, f func(pgx.Tx) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txTimeout)
+	defer cancel()
 	return dbError(what, pgx.BeginFunc(ctx, s.pool, f))
 }
 
