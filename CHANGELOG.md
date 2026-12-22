@@ -2,6 +2,16 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
+## v0.3.0 (2026-12-22)
+
+A small update with security fixes.
+
+### Fixed
+
+- Security fixes from Go 1.27.5 and newer versions of `golang.org/x/net` and `golang.org/x/crypto`, some of them in the HTTP and upload handling the server uses.
+- The server finishes shutting down within 8 seconds, before Docker stops waiting and kills it.
+- The example settings file has its proper name, `.env.example`.
+
 ## v0.2.1 (2026-12-04)
 
 ### Fixed
