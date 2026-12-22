@@ -113,6 +113,7 @@ func (s *Server) refuseStream(c *call, err error) {
 		return
 	}
 	defer ws.Close()
+	ws.SetReadLimit(maxEvent) // anyone can get this far
 	deadline := time.Now().Add(closeTimeout)
 	ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, string(refused.Code)), deadline)
 	ws.SetReadDeadline(deadline)
