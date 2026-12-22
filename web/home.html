@@ -3,41 +3,28 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Plop — send photos, notes, and files from your phone straight to your desktop.">
-  <meta name="theme-color" content="#0F0F13">
+  <meta name="description" content="Send messages, photos and files from your phone to your own PC, encrypted on the way.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F5F5F6">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0E0F12">
   <title>Plop</title>
-  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/static/favicon.ico">
+  <link rel="preload" href="/static/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header>
-    <div class="header-inner">
-      <img class="header-logo" src="/static/icons/plop1.png" alt="Plop logo">
-      <h1 class="header-title">Plop</h1>
-    </div>
-  </header>
-
-  <div class="page-wrapper">
-    <section class="hero">
-      <img class="hero-logo" src="/static/icons/plop1.png" alt="">
-      <p class="hero-title">Drop it on your desktop</p>
-      <p class="hero-copy">
-        Send photos, notes, and files from your phone straight to your
-        Windows desktop. Fast, private, and made for you and your friends.
-      </p>
+  <main>
+    <section class="view narrow hero">
+      <picture>
+        <source srcset="/static/icons/logo-inverted.svg" media="(prefers-color-scheme: dark)">
+        <img src="/static/icons/logo.svg" alt="" width="144" height="144">
+      </picture>
+      <h1>plop</h1>
+      <p>Send messages, photos and files from your phone to your own PC. Everything is encrypted on your phone, and only your PC can open it.</p>
+      <a href="/app" class="button">Open Plop</a>
     </section>
-
-    <div class="card">
-      <div class="action-group">
-        <a href="/login" class="btn">Login</a>
-        <a href="/create-account" class="btn btn-outline" data-register hidden>Create Account</a>
-      </div>
-    </div>
-  </div>
-
-  <footer>Plop · warm, quick, and personal</footer>
-  <script src="/static/auth.js"></script>
+  </main>
 </body>
 </html>

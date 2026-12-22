@@ -8,16 +8,7 @@ import (
 	"github.com/lsariol/plop/internal/store"
 )
 
-// ServeCreateAccount shows the sign-up page, or sends people to login while sign-ups are closed.
-func (h *Handler) ServeCreateAccount(w http.ResponseWriter, r *http.Request) {
-	if !h.cfg.AllowRegistration {
-		http.Redirect(w, r, "/login", http.StatusFound)
-		return
-	}
-	h.servePage(w, r, "createaccount.html")
-}
-
-// RegistrationOpen tells the pages whether to offer sign-up.
+// RegistrationOpen tells an app that hasn't updated yet whether to offer sign-up.
 func (h *Handler) RegistrationOpen(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"open": h.cfg.AllowRegistration})
 }

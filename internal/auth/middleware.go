@@ -49,10 +49,10 @@ func RequireSession(s *store.Store, next http.Handler) http.Handler {
 	})
 }
 
-// denySession redirects page navigations to /login and gives the rest a 401, not a login page as a 200.
+// denySession sends page navigations to the app and gives the rest a 401, not a login page as a 200.
 func denySession(w http.ResponseWriter, r *http.Request) {
 	if isPageRequest(r) {
-		http.Redirect(w, r, "/login", http.StatusFound)
+		http.Redirect(w, r, "/app", http.StatusFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

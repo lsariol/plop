@@ -1,20 +1,36 @@
 package api
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"net/http"
-	"path"
 	"regexp"
+	"strings"
 
 	"github.com/lsariol/plop/web"
 )
 
-// staticRef matches a page's reference to one of its own static files, without a query.
-var staticRef = regexp.MustCompile(`((?:href|src)="/static/[^"?#]+)"`)
+var (
+	// staticRef matches a page's reference to a static file. The manifest and its icons keep their
+	// address, since an installed app is known by it.
+	staticRef    = regexp.MustCompile(`((?:href|src|srcset)=")/static/([^"]+\.(?:js|css|svg|ico|png|woff2))"`)
+	releaseMeta  = []byte(`<meta name="plop-version" content="0.0.0">`)
+	releaseShape = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
+)
 
-// renderPages returns every embedded page with its static references tied to version.
-func renderPages(version string) map[string][]byte {
+// clientRelease is the version the web app names itself by: the server's own release. A build that
+// isn't a release counts as newer than any, so it's never taken for one that's too old.
+func clientRelease(release string) string {
+	if m := releaseShape.FindStringSubmatch(release); m != nil {
+		return m[1]
+	}
+	return "99.0.0-dev"
+}
+
+// renderPages returns every embedded page with its static files' addresses tied to the build, so a
+// page never runs another build's scripts.
+func renderPages(build, release string) map[string][]byte {
 	names, err := fs.Glob(web.Files, "*.html")
 	if err != nil {
 		panic(fmt.Errorf("web: list pages: %w", err))
@@ -25,7 +41,8 @@ func renderPages(version string) map[string][]byte {
 		if err != nil {
 			panic(fmt.Errorf("web: read %s: %w", name, err))
 		}
-		pages[name] = staticRef.ReplaceAll(raw, []byte(`$1?v=`+version+`"`))
+		raw = bytes.Replace(raw, releaseMeta, bytes.Replace(releaseMeta, []byte("0.0.0"), []byte(clientRelease(release)), 1), 1)
+		pages[name] = staticRef.ReplaceAll(raw, []byte(`${1}/static/`+build+`/$2"`))
 	}
 	return pages
 }
@@ -33,29 +50,33 @@ func renderPages(version string) map[string][]byte {
 // page serves one rendered page.
 func (h *Handler) page(name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.servePage(w, r, name)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(h.pages[name])
 	})
 }
 
-func (h *Handler) servePage(w http.ResponseWriter, r *http.Request, name string) {
-	body, ok := h.pages[name]
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(body)
-}
-
-// staticFiles serves the embedded assets: this build's versioned addresses never change, anything else is checked each time.
+// staticFiles serves the embedded assets. Under this build's own address they never change; without
+// one they're checked each time.
 func (h *Handler) staticFiles() http.Handler {
 	files := http.FileServerFS(web.Files)
+	versioned := http.StripPrefix(h.webVersion+"/", files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("v") == h.webVersion && path.Ext(r.URL.Path) != ".html" {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			w.Header().Set("Cache-Control", "no-cache")
+		if strings.HasSuffix(r.URL.Path, "/") || strings.HasSuffix(r.URL.Path, ".html") {
+			http.NotFound(w, r)
+			return
 		}
+		if strings.HasPrefix(r.URL.Path, h.webVersion+"/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			versioned.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)
 	})
+}
+
+// ServeWebVersion says which build is served, for an open page to compare with its own.
+func (h *Handler) ServeWebVersion(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprint(w, h.webVersion)
 }

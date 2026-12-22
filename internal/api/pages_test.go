@@ -1,24 +1,34 @@
 package api
 
 import (
+	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/lsariol/plop/web"
 )
 
 func versionedHandler() *Handler {
-	return &Handler{webVersion: "abc12345", pages: renderPages("abc12345")}
+	return &Handler{webVersion: "abc12345", pages: renderPages("abc12345", "v1.2.3")}
 }
 
-// Every static file a page links to carries the build's version, so a new page never runs an old script.
+func get(h http.Handler, url string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+	return rec
+}
+
+// Every script, style and picture of a page belongs to the page's build, so a new page never runs an old script.
 func TestPagesCarryVersion(t *testing.T) {
 	h := versionedHandler()
-	ref := regexp.MustCompile(`(?:href|src)="(/static/[^"]*)"`)
-	for _, name := range []string{"app.html", "settings.html", "login.html", "home.html", "createaccount.html"} {
-		rec := httptest.NewRecorder()
-		h.servePage(rec, httptest.NewRequest(http.MethodGet, "/", nil), name)
+	ref := regexp.MustCompile(`(?:href|src|srcset)="(/static/[^"]*)"`)
+	for name := range h.pages {
+		rec := get(h.page(name), "/")
 		if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
 			t.Errorf("%s: Content-Type = %q", name, ct)
 		}
@@ -27,47 +37,128 @@ func TestPagesCarryVersion(t *testing.T) {
 			t.Errorf("%s: no static references found", name)
 		}
 		for _, m := range refs {
-			if !strings.HasSuffix(m[1], "?v=abc12345") {
+			file, ok := strings.CutPrefix(m[1], "/static/abc12345/")
+			// The installed app is known by its manifest's address.
+			if !ok && m[1] != "/static/manifest.json" {
 				t.Errorf("%s: %s has no version", name, m[1])
+			}
+			if ok {
+				if _, err := fs.Stat(web.Files, file); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
 			}
 		}
 	}
-	if !strings.Contains(string(h.pages["app.html"]), `src="/static/app.js?v=abc12345"`) {
-		t.Error("app.html doesn't load the versioned app.js")
+}
+
+func TestPagesCarryRelease(t *testing.T) {
+	for release, want := range map[string]string{
+		"v0.5.0": "0.5.0", "1.20.3": "1.20.3", "dev": "99.0.0-dev", "3fa1b2c": "99.0.0-dev", "v0.5.0-rc.1": "99.0.0-dev",
+	} {
+		page := string(renderPages("abc12345", release)["app.html"])
+		if !strings.Contains(page, `<meta name="plop-version" content="`+want+`">`) {
+			t.Errorf("release %q: the page doesn't say %q", release, want)
+		}
 	}
 }
 
-func TestStaticCacheHeaders(t *testing.T) {
-	h := versionedHandler()
-	files := http.StripPrefix("/static/", h.staticFiles())
-	tests := []struct {
-		url, want string
+func TestStaticFiles(t *testing.T) {
+	files := http.StripPrefix("/static/", versionedHandler().staticFiles())
+	for _, tt := range []struct {
+		url    string
+		status int
+		cache  string
 	}{
-		{"/static/app.js?v=abc12345", "public, max-age=31536000, immutable"},
-		{"/static/app.js", "no-cache"},
-		{"/static/app.js?v=00000000", "no-cache"},
-		{"/static/offline.html?v=abc12345", "no-cache"},
-	}
-	for _, tt := range tests {
-		rec := httptest.NewRecorder()
-		files.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.url, nil))
-		if rec.Code != http.StatusOK {
-			t.Errorf("%s: status %d", tt.url, rec.Code)
+		{"/static/abc12345/js/ui/app.js", http.StatusOK, "public, max-age=31536000, immutable"},
+		{"/static/manifest.json", http.StatusOK, "no-cache"},
+		{"/static/icons/icon-192.png", http.StatusOK, "no-cache"},
+		{"/static/00000000/js/ui/app.js", http.StatusNotFound, ""},
+		{"/static/abc12345/js/ui/none.js", http.StatusNotFound, ""},
+		{"/static/js/", http.StatusNotFound, ""},
+		{"/static/app.html", http.StatusNotFound, ""},
+	} {
+		rec := get(files, tt.url)
+		if rec.Code != tt.status {
+			t.Errorf("%s: status %d, want %d", tt.url, rec.Code, tt.status)
 		}
-		if got := rec.Header().Get("Cache-Control"); got != tt.want {
-			t.Errorf("%s: Cache-Control = %q, want %q", tt.url, got, tt.want)
+		if got := rec.Header().Get("Cache-Control"); tt.status == http.StatusOK && got != tt.cache {
+			t.Errorf("%s: Cache-Control = %q, want %q", tt.url, got, tt.cache)
+		} else if tt.status != http.StatusOK && strings.Contains(got, "immutable") {
+			t.Errorf("%s: a missing file may be cached: %q", tt.url, got)
 		}
 	}
 }
 
 func TestServiceWorkerCarriesVersion(t *testing.T) {
-	rec := httptest.NewRecorder()
-	versionedHandler().ServeServiceWorker(rec, httptest.NewRequest(http.MethodGet, "/sw.js", nil))
-	body := rec.Body.String()
-	if strings.Contains(body, "__ASSET_HASH__") || !strings.Contains(body, "const VERSION = 'abc12345';") {
-		t.Error("sw.js doesn't carry the build's version")
+	body := get(http.HandlerFunc(versionedHandler().ServeServiceWorker), "/sw.js").Body.String()
+	if strings.Contains(body, "__BUILD__") || strings.Contains(body, "__FILES__") || !strings.Contains(body, "const BUILD = 'abc12345';") {
+		t.Error("sw.js doesn't carry the build")
 	}
-	if !strings.Contains(body, "cache: 'reload'") {
-		t.Error("sw.js precaches through the HTTP cache")
+	for _, file := range []string{"/static/abc12345/style.css", "/static/abc12345/js/ui/app.js", "/static/abc12345/js/engine/outbox.js", "/static/abc12345/icons/logo.svg", "/static/abc12345/icons/logo-inverted.svg", "/static/abc12345/fonts/figtree.woff2"} {
+		if !strings.Contains(body, `"`+file+`"`) {
+			t.Errorf("sw.js doesn't keep %s", file)
+		}
+	}
+}
+
+// What an installed app is known by must never change, or a phone would keep the old app beside a new one.
+func TestInstalledAppKeepsItsIdentity(t *testing.T) {
+	manifest, err := fs.ReadFile(web.Files, "manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"start_url": "/app"`, `"scope": "/"`} {
+		if !strings.Contains(string(manifest), want) {
+			t.Errorf("the manifest doesn't say %s", want)
+		}
+	}
+	if strings.Contains(string(manifest), `"id"`) {
+		t.Error("the manifest has an id, which the installed app doesn't know")
+	}
+}
+
+// The browser's own surfaces can't read the stylesheet, so their colors are written in the pages again.
+func TestBrowserColorsAreTheStylesheets(t *testing.T) {
+	css, err := fs.ReadFile(web.Files, "style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, variable := range map[string]string{"app.html": "surface", "phone.html": "surface", "home.html": "bg"} {
+		colors := regexp.MustCompile(`--`+variable+`: (#[0-9A-F]{6});`).FindAllSubmatch(css, -1)
+		if len(colors) != 2 {
+			t.Fatalf("style.css has --%s %d times, want one for each theme", variable, len(colors))
+		}
+		for i, theme := range []string{"light", "dark"} {
+			want := fmt.Sprintf(`<meta name="theme-color" media="(prefers-color-scheme: %s)" content="%s">`, theme, colors[i][1])
+			if !strings.Contains(string(versionedHandler().pages[name]), want) {
+				t.Errorf("%s doesn't have %s", name, want)
+			}
+		}
+	}
+}
+
+func TestOldPagesLeadToTheApp(t *testing.T) {
+	ts := newTestServer(t)
+	for _, path := range []string{"/login", "/create-account", "/settings"} {
+		resp, err := ts.client(t).Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/app" {
+			t.Errorf("%s: status %d, Location %q", path, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	for path, want := range map[string]string{"/app": "Plop", "/phone": "home screen", "/app/version": ""} {
+		resp, err := ts.client(t).Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		body := string(raw)
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" || !strings.Contains(body, want) {
+			t.Errorf("%s: status %d, Cache-Control %q", path, resp.StatusCode, resp.Header.Get("Cache-Control"))
+		}
 	}
 }

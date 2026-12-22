@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Put Plop on your phone.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FFFFFF">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1A1B20">
+  <meta name="apple-mobile-web-app-title" content="Plop">
+  <title>Plop</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/static/favicon.ico">
+  <link rel="preload" href="/static/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <picture class="header-logo">
+        <source srcset="/static/icons/logo-inverted.svg" media="(prefers-color-scheme: dark)">
+        <img class="header-logo" src="/static/icons/logo.svg" alt="" width="36" height="36">
+      </picture>
+      <p class="header-title">plop</p>
+    </div>
+  </header>
+
+  <main>
+    <noscript><p class="card">Plop needs JavaScript.</p></noscript>
+
+    <section id="iphoneSteps" class="view narrow" hidden>
+      <h1>Put Plop on your home screen</h1>
+      <ol class="steps">
+        <li id="copyStep">
+          <h2>Copy your setup code</h2>
+          <button type="button" id="copyButton" class="button">Copy setup code</button>
+          <p id="copyStatus" class="hint" role="status">It works once, for 10 minutes.</p>
+          <div id="copyField" class="field" hidden>
+            <label for="copyValue">Copy this yourself</label>
+            <input id="copyValue" type="text" readonly>
+          </div>
+        </li>
+        <li>
+          <h2>Add Plop to your home screen</h2>
+          <p>Tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</p>
+          <p class="hint">On newer iPhones, Share is in the “…” menu. If there's a switch called “Open as Web App”, leave it on.</p>
+          <p class="hint" id="missingHint"></p>
+        </li>
+        <li>
+          <h2>Open Plop from your home screen</h2>
+          <p id="lastStep"></p>
+        </li>
+      </ol>
+      <a id="iphoneHere" class="link" href="/app">Use Plop in this browser instead</a>
+      <p class="hint">Safari forgets a website you haven't opened for a week. On the home screen, Plop stays set up.</p>
+    </section>
+
+    <section id="androidSteps" class="view narrow" hidden>
+      <h1>Put Plop on your home screen</h1>
+      <div class="card">
+        <button type="button" id="installButton" class="button" hidden>Install Plop</button>
+        <p id="installMenu">Open your browser's menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>
+        <p>Then open Plop, and enter the code from your PC or your password.</p>
+      </div>
+      <a class="link" href="/app">Use Plop in this browser instead</a>
+    </section>
+
+    <section id="computerSteps" class="view narrow" hidden>
+      <h1>This page is for your phone</h1>
+      <div class="card">
+        <p>Open it on your phone by pointing the phone's camera at the QR code on your PC.</p>
+        <a class="button" href="/app">Use Plop on this computer</a>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/js/ui/phone.js"></script>
+</body>
+</html>
