@@ -727,7 +727,7 @@ progress::-moz-progress-bar {
 
 main:has(#settingsView:not([hidden])) .notices {
   max-width: 480px;
-  margin: 0 auto 12px;
+  margin: 0 auto 20px;
 }
 
 .facts {
@@ -847,6 +847,7 @@ dialog[open], dialog form, #inviteCode, #waitingDigits, #removeLost {
 
 .hero p {
   color: var(--muted);
+  text-wrap: balance;
 }
 
 .steps {
