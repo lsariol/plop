@@ -33,7 +33,7 @@ psql -U postgres -f scripts/db/setup.sql \
 Then start the server:
 
 ```bash
-cp .env.exmaple .env   # then set the passwords in the two database URLs
+cp .env.example .env   # then set the passwords in the two database URLs
 APP_ENV=dev go run ./cmd/server
 ```
 
