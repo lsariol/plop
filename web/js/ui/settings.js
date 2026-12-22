@@ -9,7 +9,7 @@ import { ago, duration, names, problem, size } from './words.js';
 /** What a device says it is and the part of its ID that nobody can make up. */
 export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
-export function createSettings({ account, introductions, outbox, compare, invite, tell }) {
+export function createSettings({ account, introductions, outbox, composer, compare, invite, tell }) {
     let removing = null;
     let renaming = null;
 
@@ -151,12 +151,16 @@ export function createSettings({ account, introductions, outbox, compare, invite
         }
     });
 
-    async function stopSending(title) {
-        const sending = outbox.sends.filter((s) => s.state === 'sending');
-        if (sending.length === 0) return true;
-        if (!await ask(title, 'Something is still being sent. It would be canceled.', 'Go on')) return false;
-        for (const send of sending) await outbox.cancel(send);
-        return true;
+    const beingSent = () => outbox.sends.filter((s) => s.state === 'sending');
+
+    async function stopSending() {
+        for (const send of beingSent()) await outbox.cancel(send);
+    }
+
+    /** Signing out leaves nothing to read here. Asks first if that would lose something. */
+    async function maySignOut() {
+        if (composer.isEmpty && outbox.sends.every((s) => s.state === 'delivered')) return true;
+        return ask('Sign out?', `Your draft and the list of what you sent are erased from this device.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} What's waiting for a device that's offline still arrives.`, 'Sign out');
     }
 
     $('addDevice').addEventListener('click', () => invite.start());
@@ -166,13 +170,19 @@ export function createSettings({ account, introductions, outbox, compare, invite
     });
     $('deleteAccount').addEventListener('click', openDelete);
     $('signOut').addEventListener('click', () => run($('signOut'), async () => {
-        if (await stopSending('Sign out?')) await account.signOut();
+        if (!await maySignOut()) return;
+        await stopSending();
+        await account.signOut();
+        composer.erase();
+        await outbox.clear();
     }));
     $('leave').addEventListener('click', () => run($('leave'), async () => {
         const dependents = account.dependents().map((d) => `“${d.name}”`);
-        const text = 'Plop forgets everything here. To use it again, this device has to be added like a new one.'
+        const text = `Plop forgets everything here.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} To use it again, this device has to be added like a new one.`
             + (dependents.length > 0 ? ` ${names(dependents)} know each other only through this device: afterwards they can't send to each other until you compare a number there.` : '');
-        if (await ask('Remove this device from your account?', text, 'Remove', true) && await stopSending('Remove this device?')) await account.leave();
+        if (!await ask('Remove this device from your account?', text, 'Remove', true)) return;
+        await stopSending();
+        await account.leave();
     }));
 
     function renderFacts() {

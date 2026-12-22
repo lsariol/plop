@@ -28,7 +28,7 @@ const invite = createInvite({ account, introductions, compare, removeDevice });
 const notices = createNotices({ account, introductions, compare, removeDevice });
 const composer = createComposer({ account, outbox, onSent: () => $('recentTitle').scrollIntoView({ block: 'nearest' }) });
 const recent = createRecent({ account, outbox, composer });
-const settings = createSettings({ account, introductions, outbox, compare, invite, tell: notices.tell });
+const settings = createSettings({ account, introductions, outbox, composer, compare, invite, tell: notices.tell });
 
 const VIEWS = ['signInView', 'waitingView', 'sendView', 'settingsView'];
 let shown = null;

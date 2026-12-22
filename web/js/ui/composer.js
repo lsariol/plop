@@ -244,15 +244,17 @@ export function createComposer({ account, outbox, onSent }) {
     });
 
     loadDraft();
-    account.addEventListener('forgotten', () => {
+    function erase() {
         clear();
         destination = null;
         saveDraft();
-    });
+    }
+    account.addEventListener('forgotten', erase);
 
     return {
         render,
         edit,
+        erase,
         get isEmpty() { return !$('message').value.trim() && files.length === 0; },
         get holdsFiles() { return files.length > 0; },
     };
