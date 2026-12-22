@@ -274,6 +274,56 @@ func TestEndings(t *testing.T) {
 }
 
 // A valid receipt counts even once the transfer has ended another way: the files are saved.
+// The sender hears of a delivery even if the receiver's connection breaks while it's being saved.
+func TestReceiverLeavesDuringTheCommit(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	o := a.seal(b, someFiles()).send()
+	in := b.receive(o.id())
+	onA := a.connect()
+
+	// A commit that waits until the test lets go of a lock.
+	ctx := context.Background()
+	s.exec(`CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_advisory_xact_lock(7); RETURN NULL; END'`)
+	s.exec(`CREATE CONSTRAINT TRIGGER slow_commit AFTER UPDATE ON plop.transfers DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wait()`)
+	holder, err := s.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock(7)`); err != nil {
+		t.Fatal(err)
+	}
+
+	body, err := json.Marshal(object{"result": "delivered", "receipt": b.SignReceipt(in.route, in.sealed, "delivered")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaving, leave := context.WithCancel(ctx)
+	req := b.request("POST", o.path("receipt"), bytes.NewReader(body)).WithContext(leaving)
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		if resp, err := s.Client().Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if err := holder.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave()
+	<-answered
+	time.Sleep(200 * time.Millisecond) // for the server to notice
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_unlock(7)`); err != nil {
+		t.Fatal(err)
+	}
+	onA.wait("transfer", object{"id": o.id(), "state": "delivered"})
+}
+
 func TestLateReceiptStillDelivers(t *testing.T) {
 	s := newServer(t)
 	a, b := s.pair()
