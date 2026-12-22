@@ -67,12 +67,31 @@ The server reads everything from the environment, or from a `.env` file in the w
 | `PUBLIC_ORIGIN` | | The site's public address, such as `https://plop.example.com` |
 | `TRUSTED_PROXY` | `false` | `true` behind Cloudflare: the client address comes from `CF-Connecting-IP` |
 | `APP_ENV` | | `dev` for readable logs |
+| `PLOP_VERSION` | `dev` | The version the server reports to its clients |
 | `LOG_FORMAT` | `json` | `json` or `text` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+
+These settings limit the sends of the web app and the desktop client. Transfers through
+version 1 of the API, under `/api/v1`, have limits of their own for each account, kept in the
+database: 1000 MB and 50 transfers waiting, 10 GB for one transfer, held for 24 hours.
 
 A setting that can't be parsed stops the server at startup with a message naming it.
 Behind a proxy that limits request size, keep `MAX_UPLOAD_MB` below that limit: Cloudflare's
 Free and Pro plans refuse bodies over 100 MB.
+
+## Commands
+
+The server's binary also runs these commands, for example with
+`docker exec plop /plop invite`:
+
+| Command | What it does |
+|---|---|
+| `plop invite` | Prints a one-time code that lets one person create an account through `/api/v1` |
+| `plop reset-account <username>` | Removes the password and every device of someone who is locked out, and prints a one-time code that sets a new password through `POST /api/v1/auth/reset` |
+| `plop health` | Exits 0 while the server is up |
+| `plop help [command]` | Explains the commands |
+
+Codes are shown once; the server keeps only their hash.
 
 ## Privacy and retention
 
@@ -97,7 +116,9 @@ docker build --target test .   # gofmt, vet and the tests, as before a deploy
 ```
 
 Database tests run when `TEST_DATABASE_URL` points at a throwaway Postgres database; they
-empty Plop's tables, so never point it at real data. Run them one package at a time:
+empty Plop's tables, so never point it at real data. Its user must be allowed to create
+databases and roles, since some tests make a database of their own. Run them one package at a
+time:
 
 ```bash
 docker run -d --name plop-test-db -e POSTGRES_PASSWORD=test -e POSTGRES_DB=plop_test -p 127.0.0.1:5433:5432 postgres:16-alpine
