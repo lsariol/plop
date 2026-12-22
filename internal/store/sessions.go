@@ -25,10 +25,11 @@ func (s *Store) CreateSession(ctx context.Context, username string, ttl time.Dur
 	}
 	token := hex.EncodeToString(b)
 
+	// The token column only satisfies older releases; it holds the hash too.
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO sessions (token, token_hash, username, expires_at)
-         VALUES ($1, $2, $3, now() + $4::interval)`,
-		token, HashToken(token), username, ttl.String(),
+         VALUES ($1, $1, $2, now() + $3::interval)`,
+		HashToken(token), username, ttl.String(),
 	)
 	if err != nil {
 		return "", fmt.Errorf("database: insert session: %w", err)
@@ -63,10 +64,33 @@ func (s *Store) DeleteSession(ctx context.Context, token string) error {
 	return nil
 }
 
-// DeleteUserSessions signs a user out everywhere.
+// DeleteUserSessions signs a user out everywhere, after a password change.
 func (s *Store) DeleteUserSessions(ctx context.Context, username string) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE username = $1`, username); err != nil {
-		return fmt.Errorf("database: delete user's sessions: %w", err)
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return EndSignIns(ctx, tx, username, nil)
+	})
+}
+
+// EndSignIns ends every sign-in a user's old password could have made: browser sessions, but the v1 one
+// whose token hash is keep, sign-ins without a device, and devices still waiting for approval.
+func EndSignIns(ctx context.Context, tx pgx.Tx, username string, keep []byte) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE username = $1`, username); err != nil {
+		return fmt.Errorf("database: end the user's sessions: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM device_sessions s USING accounts a
+         WHERE a.id = s.account_id AND a.username = $1
+           AND (s.cookie OR s.signin) AND s.token_hash IS DISTINCT FROM $2`,
+		username, keep,
+	); err != nil {
+		return fmt.Errorf("database: end the user's v1 sessions: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM devices d USING accounts a
+         WHERE a.id = d.account_id AND a.username = $1 AND d.state = 'pending'`,
+		username,
+	); err != nil {
+		return fmt.Errorf("database: remove the user's waiting devices: %w", err)
 	}
 	return nil
 }

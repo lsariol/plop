@@ -127,3 +127,57 @@ func TestMigrateAdoptsOldRunnerRecords(t *testing.T) {
 		t.Error("plop.schema_migrations was removed; an older release still reads it after a rollback")
 	}
 }
+
+// Raw tokens written by an earlier release are replaced by their hashes, and that release can still add rows.
+func TestMigrationClearsRawTokens(t *testing.T) {
+	pool, dsn := freshSchema(t)
+	ctx := context.Background()
+	if err := Migrate(ctx, dsn, slog.Default()); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO plop.users (username, password_hash) VALUES ('kept', 'x');
+		INSERT INTO plop.sessions (token, token_hash, username, expires_at) VALUES
+			('raw-a', encode(sha256('raw-a'), 'hex'), 'kept', now() + interval '1 day'),
+			('raw-b', NULL, 'kept', now() + interval '1 day');
+		INSERT INTO plop.desktops (id, user_id, name, token, token_hash) VALUES
+			('d', 'kept', 'pc', 'raw-c', encode(sha256('raw-c'), 'hex'))`); err != nil {
+		t.Fatal(err)
+	}
+	sql, err := fs.ReadFile(migrationsFS, "migrations/00010_clear_raw_tokens.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, string(sql)); err != nil {
+		t.Fatal(err)
+	}
+	var right int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM (SELECT token, token_hash FROM plop.sessions UNION ALL SELECT token, token_hash FROM plop.desktops) t
+		 WHERE token = token_hash
+		   AND token_hash IN (SELECT encode(sha256(convert_to(raw, 'UTF8')), 'hex') FROM unnest(ARRAY['raw-a', 'raw-b', 'raw-c']) raw)`,
+	).Scan(&right); err != nil || right != 3 {
+		t.Errorf("%d of 3 tokens are kept only as their hash (%v)", right, err)
+	}
+}
+
+func TestMigrationsGrantEveryTable(t *testing.T) {
+	pool, dsn := freshSchema(t)
+	ctx := context.Background()
+	if err := Migrate(ctx, dsn, slog.Default()); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	var missing []string
+	if err := pool.QueryRow(ctx, `
+		SELECT coalesce(array_agg(c.relname::text), '{}')
+		  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = 'plop' AND c.relkind = 'r' AND c.relname <> 'goose_db_version'
+		   AND NOT (has_table_privilege('plop_app', c.oid, 'SELECT')
+		        AND has_table_privilege('plop_app', c.oid, 'INSERT')
+		        AND has_table_privilege('plop_app', c.oid, 'UPDATE')
+		        AND has_table_privilege('plop_app', c.oid, 'DELETE')
+		        AND has_table_privilege('plop_reader', c.oid, 'SELECT'))`,
+	).Scan(&missing); err != nil || len(missing) > 0 {
+		t.Errorf("tables without their grants: %v (%v)", missing, err)
+	}
+}

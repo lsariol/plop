@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // CreatePairingCode issues a single-use code, revoking the user's earlier ones and never reusing anyone's.
@@ -88,19 +87,15 @@ func (s *Store) CreateDesktop(ctx context.Context, userID, name string) (string,
 	return createDesktop(ctx, s.pool, userID, name)
 }
 
-// execer is a pool or a transaction.
-type execer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func createDesktop(ctx context.Context, db execer, userID, name string) (string, error) {
+func createDesktop(ctx context.Context, db DB, userID, name string) (string, error) {
 	id := uuid.New().String()
 	token := generateToken(32)
+	// The token column only satisfies older releases; it holds the hash too.
 	_, err := db.Exec(ctx,
 		`INSERT INTO desktops (id, user_id, name, token, token_hash, is_default)
-         VALUES ($1, $2, $3, $4, $5,
+         VALUES ($1, $2, $3, $4, $4,
                  NOT EXISTS (SELECT 1 FROM desktops WHERE user_id = $2 AND is_default))`,
-		id, userID, name, token, HashToken(token),
+		id, userID, name, HashToken(token),
 	)
 	if err != nil {
 		return "", fmt.Errorf("database: insert desktop: %w", err)
