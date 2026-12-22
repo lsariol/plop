@@ -82,7 +82,8 @@ The server reads everything from the environment, or from a `.env` file in the w
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
 The `PAYLOAD_TTL_HOURS` and `MAX_` settings limit sends through the older API. The web app uses
-version 1, under `/api/v1`, whose limits belong to each account and are kept in the database: 1000 MB and 50 transfers waiting, 10 GB for one transfer, held for 24 hours.
+version 1, under `/api/v1`, whose limits belong to each account: 1000 MB and 50 transfers waiting,
+10 GB for one transfer, held for 24 hours. `plop limits` changes them.
 
 A setting that can't be parsed stops the server at startup with a message naming it.
 Behind a proxy that limits request size, keep `MAX_UPLOAD_MB` below that limit: Cloudflare's
@@ -97,6 +98,7 @@ The server's binary also runs these commands, for example with
 |---|---|
 | `plop invite` | Prints a one-time code that lets one person create an account |
 | `plop reset-account <username>` | Removes the password and every device of someone who is locked out, and prints a one-time code that sets a new password |
+| `plop limits <username>` | Shows how much an account may keep on the server and for how long, and changes it: `plop limits alice --waiting 5GB --keep 7d` |
 | `plop health` | Exits 0 while the server is up |
 | `plop help [command]` | Explains the commands |
 

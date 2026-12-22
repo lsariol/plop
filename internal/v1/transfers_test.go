@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/lsariol/plop/internal/protocol"
+	"github.com/lsariol/plop/internal/v1/storage"
 )
 
 func TestSendAndReceive(t *testing.T) {
@@ -426,6 +428,42 @@ func TestVaultHoldsUntilDelivered(t *testing.T) {
 	s.advance(80 * 24 * time.Hour)
 	s.v1.Cleanup(context.Background())
 	same(t, b.receiveAll(o.id()), c)
+}
+
+func TestOperatorChangesLimits(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	limits := func(change func(*storage.Policy)) (storage.Policy, storage.Usage) {
+		t.Helper()
+		p, used, err := s.storage.Limits(context.Background(), a.username, change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, used
+	}
+	c := content{files: []file{{"a", random(100 << 10)}}}
+	limits(func(p *storage.Policy) { p.PendingTransfers = 1 })
+	a.seal(b, c).send()
+	next := a.seal(b, c)
+	a.do("POST", "/transfers", next.create).refused(429, "quota_full")
+
+	limits(func(p *storage.Policy) { p.PendingTransfers, p.Name, p.HoldSeconds = 2, storage.Vault, nil })
+	o := next.send()
+	if got := a.transfer(o.id()); got.ExpiresAt != nil {
+		t.Errorf("sent after the change, it still expires at %s", *got.ExpiresAt)
+	}
+	p, used := limits(nil)
+	if p.Name != storage.Vault || p.PendingTransfers != 2 || used.Transfers != 2 || used.Bytes < 200<<10 {
+		t.Errorf("limits = %+v, used = %+v", p, used)
+	}
+
+	var refused *storage.Refusal
+	if _, _, err := s.storage.Limits(context.Background(), "nobody", nil); !errors.As(err, &refused) || refused.Code != storage.NotFound {
+		t.Errorf("an unknown user: %v", err)
+	}
+	if p, _, err := s.storage.Limits(context.Background(), s.user(), nil); err != nil || p.Name != storage.Queue {
+		t.Errorf("a user without devices: %+v, %v", p, err)
+	}
 }
 
 func TestQuota(t *testing.T) {
