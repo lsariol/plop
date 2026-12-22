@@ -263,7 +263,11 @@ export class Account extends EventTarget {
         } else if (code === 'signed_out') {
             this.#enter('signed-out');
             this.signedOutWhy = wasReady ? 'expired' : 'refused';
-            if (!wasReady) await database.remove('account', 'joining', 'attempts');
+            if (!wasReady) {
+                this.statements = new Map();
+                this.trusted = new Set();
+                await database.remove('account', 'joining', 'attempts', 'statements');
+            }
         }
         this.changed();
     }
