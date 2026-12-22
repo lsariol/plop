@@ -26,7 +26,7 @@ export function shortId(id) {
  */
 export class Account extends EventTarget {
     phase = 'starting'; // then 'signed-out', 'waiting' or 'ready'
-    signedOutWhy = null; // 'expired', 'removed', 'again', 'refused' or 'unusable'
+    signedOutWhy = null; // 'expired', 'removed', 'again', 'refused', 'tries' or 'unusable'
     outdated = false; // the server no longer accepts this version of the app
     connected = false;
 
@@ -446,12 +446,13 @@ export class Account extends EventTarget {
     }
 
     /** Removes this device from the account for good. */
-    async leave() {
+    async leave(why = null) {
         await this.#lastly(async () => {
             if (this.phase === 'ready') await this.#declare(['revocation', this.me]);
             await request('DELETE', '/devices/self');
         });
         await this.#forget();
+        this.signedOutWhy = why;
         this.changed();
     }
 

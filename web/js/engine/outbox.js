@@ -1,0 +1,518 @@
+// Everything this device sends, from the first byte to the other device's signed receipt.
+
+import * as database from './database.js';
+import { ApiError, putChunk } from './api.js';
+import { b64, randomBytes, sha256, unb64 } from './bytes.js';
+import {
+    CHUNK_SIZE, Sealer, encodePiece, fileDigest, isCompressed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
+    worthCompressing,
+} from './content.js';
+
+/** Chunks on their way at once, over all sends. Each takes about 12 MB of memory. */
+const CHUNKS_AT_ONCE = 4;
+const FIRST_WAIT = 1_000;
+const LONGEST_WAIT = 30_000;
+/** After sleeping, an upload that hasn't moved for this long won't move again. */
+const STUCK = 10_000;
+const KEEP_FINISHED = 7 * 24 * 3600_000;
+
+const UNFINISHED = ['sending', 'ready'];
+const ENDED = ['delivered', 'canceled', 'expired', 'failed'];
+
+const lockName = (key) => `plop-send-${key}`;
+
+/** Lets a limited number of tasks run at once. */
+class Slots {
+    #free;
+    #queue = [];
+
+    constructor(count) {
+        this.#free = count;
+    }
+
+    async take() {
+        if (this.#free > 0) this.#free--;
+        else await new Promise((resolve) => { this.#queue.push(resolve); });
+    }
+
+    give() {
+        const next = this.#queue.shift();
+        if (next) next();
+        else this.#free++;
+    }
+}
+
+const slots = new Slots(CHUNKS_AT_ONCE);
+
+/**
+ * One send. `record` is what's stored: its state is 'sending', 'ready' (the server has all of it),
+ * 'delivered', 'canceled', 'expired' or 'failed'. The files are only held in memory.
+ */
+class Send {
+    trouble = null; // why it isn't getting on right now
+    transfer = null; // its keys, pieces and progress, once prepared
+    #uploaded = 0; // bytes of the pieces the server has
+    #underway = new Map(); // how much of the chunks being uploaded has left
+
+    constructor(record, content = null) {
+        this.record = record;
+        this.content = content;
+    }
+
+    get key() { return this.record.key; }
+    get state() { return this.record.state; }
+    get size() { return this.record.size; }
+    get unfinished() { return UNFINISHED.includes(this.state); }
+
+    /** Whether it can be sent again as it is. */
+    get canRetry() { return Boolean(this.content); }
+
+    /** How much was sent, from 0 to 1. */
+    get progress() {
+        if (this.state !== 'sending') return 1;
+        if (!this.transfer) return 0;
+        const underway = [...this.#underway.values()].reduce((sum, bytes) => sum + bytes, 0);
+        return this.size === 0 ? 0 : Math.min(1, (this.#uploaded + underway) / this.size);
+    }
+
+    /** Seals everything but the files, for one transfer to one device. */
+    async prepare(account, destination) {
+        const { text, tags, files } = this.content;
+        const manifest = { v: 1, created_at: Math.floor(Date.now() / 1000), tags, chunk_size: CHUNK_SIZE };
+        if (text) manifest.text = text;
+        manifest.files = files.map((f) => ({
+            name: f.name, size: f.size, type: f.type || undefined, modified_at: Math.floor(f.lastModified / 1000),
+        }));
+        const id = b64(randomBytes(16));
+        const contentKey = randomBytes(32);
+        const route = { account: account.id, transfer: id, sender: account.me, destination: destination.id, keyNo: destination.key_no };
+        const sealer = await Sealer.create(id, contentKey);
+        const sealedKey = await sealKey(route, unb64(destination.enc_pub, 32), contentKey);
+        const sealedManifest = await sealer.sealJSON('manifest', manifest);
+        const pieces = piecesOf(manifest);
+        this.transfer = {
+            id, sealer, pieces, hashes: [], done: new Set(), created: false,
+            compress: files.map((f) => worthCompressing(f) && destination.capabilities.codecs.includes('gzip') && 'CompressionStream' in window),
+            request: {
+                id, destination_id: destination.id, key_no: destination.key_no, sealed_key: b64(sealedKey),
+                sealed_manifest: b64(sealedManifest), signature: b64(await signTransfer(route, account.identity, sealedKey, sealedManifest)),
+                chunks: pieces.length, bytes: mostSealedBytes(pieces), direct: false,
+            },
+        };
+        this.#count();
+        Object.assign(this.record, {
+            transfer: id, keyNo: destination.key_no, destSignPub: destination.sign_pub, manifestHash: b64(await sha256(sealedManifest)),
+        });
+    }
+
+    #count() {
+        this.#uploaded = this.transfer.pieces.reduce((sum, p) => sum + (this.transfer.done.has(p.chunk) ? p.length : 0), 0);
+    }
+
+    /** Takes over which chunks the server has, from lists of [first, last]. */
+    setDone(ranges) {
+        this.transfer.done = new Set();
+        for (const [first, last] of ranges) {
+            for (let n = first; n <= last; n++) this.transfer.done.add(n);
+        }
+        this.#count();
+    }
+
+    setMissing(ranges) {
+        for (const [first, last] of ranges) {
+            for (let n = first; n <= last; n++) this.transfer.done.delete(n);
+        }
+        this.#count();
+    }
+
+    /** Reads, seals and uploads one piece of a file. */
+    async upload(piece, account, signal, onProgress) {
+        const { id, sealer, hashes, compress, done } = this.transfer;
+        const data = await read(this.content.files[piece.file], piece);
+        const hash = await sha256(data);
+        if (hashes[piece.chunk] && b64(hashes[piece.chunk]) !== b64(hash)) throw new ApiError('changed', 'A file changed.');
+        hashes[piece.chunk] = hash;
+
+        const coded = await encodePiece(data, compress[piece.file]);
+        if (!isCompressed(coded)) compress[piece.file] = false;
+        const sealed = await sealer.seal('chunk', coded, piece);
+        signal.throwIfAborted();
+        try {
+            await account.watch(putChunk(id, piece.chunk, sealed, await sha256(sealed), {
+                signal,
+                onProgress: (part) => {
+                    this.#underway.set(piece.chunk, part * piece.length);
+                    onProgress();
+                },
+            }));
+            if (!done.has(piece.chunk)) {
+                done.add(piece.chunk);
+                this.#uploaded += piece.length;
+            }
+        } finally {
+            this.#underway.delete(piece.chunk);
+        }
+    }
+
+    async trailer() {
+        const { sealer, pieces, hashes } = this.transfer;
+        const digests = await Promise.all(this.content.files.map((file, i) =>
+            fileDigest(file.size, pieces.filter((p) => p.file === i).map((p) => hashes[p.chunk]))));
+        return b64(await sealer.sealJSON('trailer', { v: 1, digests }));
+    }
+}
+
+async function read(file, { offset, length }) {
+    let data;
+    try {
+        data = new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+    } catch {
+        throw new ApiError('unreadable', "A file couldn't be read.");
+    }
+    if (data.length !== length) throw new ApiError('changed', 'A file changed.');
+    return data;
+}
+
+/** What to call a send in the list: its first file, or the start of its message. */
+function titleOf({ text, files }) {
+    if (files.length === 0) return text.trim().slice(0, 80);
+    return files.length === 1 ? files[0].name : `${files[0].name} and ${files.length - 1} more`;
+}
+
+/** Dispatches "change" when a send was added, removed or changed state, and "progress" while one uploads. */
+export class Outbox extends EventTarget {
+    sends = []; // newest first
+    #wakers = new Set();
+
+    constructor(account) {
+        super();
+        this.account = account;
+        account.addEventListener('connected', () => this.#catchUp());
+        account.addEventListener('transfer', ({ detail }) => this.#onEvent(detail));
+        account.addEventListener('change', () => this.#checkDestinations());
+        account.addEventListener('forgotten', () => {
+            this.sends.forEach((send) => send.attempt?.abort());
+            this.sends = [];
+            this.changed();
+        });
+    }
+
+    changed() {
+        this.dispatchEvent(new Event('change'));
+    }
+
+    /** Whether closing the app now would interrupt an upload. */
+    get busy() {
+        return this.sends.some((s) => s.content && s.state === 'sending');
+    }
+
+    /** Whether files of a failed send are only held here. */
+    get holdsFiles() {
+        return this.sends.some((s) => s.content?.files.length > 0 && ['failed', 'canceled', 'expired'].includes(s.state));
+    }
+
+    // ─── Starting ─────────────────────────────────────────────────────────
+
+    async start() {
+        for (const record of await database.allSends()) {
+            if (ENDED.includes(record.state) && Date.now() - record.at > KEEP_FINISHED) {
+                await database.removeSend(record.key);
+                continue;
+            }
+            // Either another tab is sending it, or Plop was closed and its files are gone.
+            if (record.state === 'sending' && !await isAbandoned(record.key)) continue;
+            const send = new Send(record);
+            this.sends.push(send);
+            if (record.state === 'sending') {
+                record.withdraw = Boolean(record.transfer);
+                await this.#finish(send, 'failed', 'closed');
+            }
+        }
+        this.sends.sort((a, b) => b.record.at - a.record.at);
+        this.changed();
+        if (this.account.connected) this.#catchUp();
+    }
+
+    /** After connecting: withdraws what was given up meanwhile, and asks how the others stand. */
+    async #catchUp() {
+        if (this.account.phase !== 'ready') return;
+        for (const send of this.sends) {
+            if (send.record.withdraw) this.#withdraw(send);
+            else if (send.state === 'ready') this.#ask(send);
+        }
+        this.wake();
+    }
+
+    // ─── Sending ──────────────────────────────────────────────────────────
+
+    /** Sends a message and files to a device. The draft is kept with it, in case it fails. */
+    async send(destination, content) {
+        const record = {
+            key: b64(randomBytes(9)), at: Date.now(), state: 'sending', reason: null, destination: destination.id,
+            destinationName: destination.name, title: titleOf(content), files: content.files.length,
+            size: content.files.reduce((sum, f) => sum + f.size, 0), text: content.text, tags: content.tags,
+        };
+        const send = new Send(record, content);
+        this.sends.unshift(send);
+        this.changed();
+        this.#start(send);
+        return send;
+    }
+
+    /** Sends a failed one again, as a new transfer. */
+    async retry(send) {
+        if (!send.canRetry || send.state === 'sending') return;
+        await this.#withdraw(send);
+        send.transfer = null;
+        send.renewed = false;
+        Object.assign(send.record, { state: 'sending', reason: null, at: Date.now(), transfer: undefined, withdraw: false });
+        this.changed();
+        this.#start(send);
+    }
+
+    #start(send) {
+        const { key } = send;
+        const run = () => this.#run(send).catch((err) => {
+            console.error(err);
+            return this.#finish(send, 'failed', 'internal');
+        });
+        if (navigator.locks) navigator.locks.request(lockName(key), run);
+        else run();
+    }
+
+    /** Tries until everything is on the server, for as long as the trouble is one that passes. */
+    async #run(send) {
+        const { account } = this;
+        await this.#save(send);
+        let wait = FIRST_WAIT;
+        while (send.state === 'sending') {
+            const before = send.transfer?.done.size ?? 0;
+            send.attempt = new AbortController();
+            try {
+                await this.#attempt(send, send.attempt.signal);
+                return;
+            } catch (err) {
+                if (send.state !== 'sending') return;
+                if (err.code === 'stale_key' && !send.renewed) {
+                    send.renewed = true;
+                    send.transfer = null;
+                    await account.refresh();
+                    continue;
+                }
+                const passes = err.temporary || err.name === 'AbortError' || err.code === 'signed_out' || err.code === 'client_too_old';
+                if (!passes) {
+                    if (!(err instanceof ApiError)) console.error(err);
+                    send.record.withdraw = Boolean(send.transfer?.created);
+                    await this.#finish(send, 'failed', err.code ?? 'internal');
+                    this.#withdraw(send);
+                    return;
+                }
+                if (send.transfer && send.transfer.done.size > before) wait = FIRST_WAIT;
+                send.trouble = err.code ?? 'unreachable';
+                this.changed();
+                const woken = await this.#pause(Math.max(wait, err.retryAfter ?? 0));
+                wait = woken ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
+            }
+        }
+    }
+
+    async #attempt(send, signal) {
+        const { account } = this;
+        const { record } = send;
+        if (account.phase !== 'ready') throw new ApiError('signed_out', "You're signed out.");
+        if (!send.transfer) {
+            if (!account.canSendTo(record.destination)) throw new ApiError('destination_gone', "That device isn't there any more.");
+            await send.prepare(account, account.device(record.destination));
+            await this.#save(send);
+        }
+        const { transfer } = send;
+        const path = `/transfers/${transfer.id}`;
+        if (transfer.created) {
+            const { stored, received } = await account.call('GET', `${path}/chunks`);
+            send.setDone([...stored, ...received]);
+        } else {
+            await account.call('POST', '/transfers', transfer.request);
+            transfer.created = true;
+        }
+        signal.throwIfAborted();
+        send.trouble = null;
+        this.changed();
+
+        for (;;) {
+            await this.#uploadMissing(send, signal);
+            try {
+                const answer = await account.call('POST', `${path}/complete`, { sealed_trailer: await send.trailer() });
+                return await this.#apply(send, answer);
+            } catch (err) {
+                if (err.code !== 'missing_chunks') throw err;
+                send.setMissing(err.missing);
+            }
+        }
+    }
+
+    /** Uploads several chunks at a time. The first problem stops them all. */
+    async #uploadMissing(send, signal) {
+        const { pieces, done } = send.transfer;
+        const missing = pieces.filter((p) => !done.has(p.chunk));
+        const problem = new AbortController();
+        const stop = AbortSignal.any ? AbortSignal.any([signal, problem.signal]) : either(signal, problem.signal);
+        send.lastMoved = Date.now();
+        const work = async () => {
+            while (missing.length > 0) {
+                await slots.take();
+                try {
+                    stop.throwIfAborted();
+                    const piece = missing.shift();
+                    if (!piece) return;
+                    await send.upload(piece, this.account, stop, () => {
+                        send.lastMoved = Date.now();
+                        this.dispatchEvent(new CustomEvent('progress', { detail: send }));
+                    });
+                } catch (err) {
+                    problem.abort(err);
+                    throw err;
+                } finally {
+                    slots.give();
+                }
+            }
+        };
+        const results = await Promise.allSettled(Array.from({ length: CHUNKS_AT_ONCE }, work));
+        signal.throwIfAborted();
+        if (problem.signal.aborted) throw problem.signal.reason;
+        if (results.some((r) => r.status === 'rejected')) throw new ApiError('internal', 'An upload stopped.');
+    }
+
+    #pause(ms) {
+        return new Promise((resolve) => {
+            const wake = () => {
+                clearTimeout(timer);
+                this.#wakers.delete(wake);
+                resolve(true);
+            };
+            const timer = setTimeout(() => {
+                this.#wakers.delete(wake);
+                resolve(false);
+            }, ms);
+            this.#wakers.add(wake);
+        });
+    }
+
+    /** The person or the network is back: goes on at once. */
+    wake() {
+        [...this.#wakers].forEach((wake) => wake());
+        for (const send of this.sends) {
+            if (send.state === 'sending' && send.lastMoved && Date.now() - send.lastMoved > STUCK) send.attempt?.abort();
+        }
+    }
+
+    // ─── Ending ───────────────────────────────────────────────────────────
+
+    async cancel(send) {
+        if (!send.unfinished) return;
+        send.record.withdraw = Boolean(send.record.transfer);
+        await this.#finish(send, 'canceled', null);
+        await this.#withdraw(send);
+    }
+
+    /** Takes a send off the list, and with it what it kept. */
+    async dismiss(send) {
+        this.sends = this.sends.filter((s) => s !== send);
+        this.changed();
+        await database.removeSend(send.key);
+    }
+
+    /** Tells the server to drop a transfer. If it can't be told now, the next connection tries again. */
+    async #withdraw(send) {
+        if (!send.record.withdraw) return;
+        const { transfer } = send.record;
+        try {
+            await this.account.call('POST', `/transfers/${transfer}/cancel`);
+        } catch (err) {
+            if (!(err instanceof ApiError)) throw err;
+            if (err.temporary || err.code === 'signed_out') return;
+            if (err.code === 'wrong_state' && transfer === send.record.transfer) await this.#ask(send); // it had ended, perhaps delivered
+        }
+        send.record.withdraw = false;
+        await this.#save(send);
+    }
+
+    async #onEvent({ id, state }) {
+        const send = this.sends.find((s) => s.record.transfer === id);
+        if (!send || state === send.state || !(ENDED.includes(state) || state === 'ready')) return;
+        await this.#ask(send);
+    }
+
+    async #ask(send) {
+        const { transfer } = send.record;
+        try {
+            const answer = await this.account.call('GET', `/transfers/${transfer}`);
+            if (send.record.transfer === transfer) await this.#apply(send, answer);
+        } catch (err) {
+            if (!(err instanceof ApiError)) throw err;
+            if (err.code === 'not_found' && send.unfinished) await this.#finish(send, 'expired', null);
+        }
+    }
+
+    /** Takes over what the server says about a transfer. A delivery counts only with the device's own receipt. */
+    async #apply(send, transfer) {
+        const { record } = send;
+        if (transfer.state === 'delivered') {
+            if (record.state === 'delivered') return;
+            const route = {
+                account: this.account.id, transfer: record.transfer, sender: this.account.me, destination: record.destination, keyNo: record.keyNo,
+            };
+            const proven = Boolean(transfer.receipt) && await receiptIsValid(
+                route, unb64(record.destSignPub, 32), unb64(record.manifestHash, 32), 'delivered', unb64(transfer.receipt, 64));
+            return this.#finish(send, 'delivered', proven ? null : 'unproven');
+        }
+        if (transfer.state === 'ready' && record.state === 'sending') {
+            record.state = 'ready';
+            return this.#save(send);
+        }
+        if (!send.unfinished || !ENDED.includes(transfer.state)) return;
+        await this.#finish(send, transfer.state, transfer.result === 'declined' ? 'declined' : transfer.reason);
+    }
+
+    async #finish(send, state, reason) {
+        Object.assign(send.record, { state, reason });
+        if (state === 'delivered') {
+            send.content = null;
+            send.record.text = '';
+        }
+        send.trouble = null;
+        send.attempt?.abort();
+        await this.#save(send);
+    }
+
+    async #save(send) {
+        this.changed();
+        if (this.sends.includes(send)) await database.saveSend({ ...send.record });
+    }
+
+    /** Stops sending to a device this one no longer trusts. */
+    #checkDestinations() {
+        const { account } = this;
+        if (account.phase !== 'ready' || account.devices.length === 0) return;
+        for (const send of this.sends) {
+            if (!send.unfinished || account.trusted.has(send.record.destination)) continue;
+            send.record.withdraw = Boolean(send.record.transfer);
+            this.#finish(send, 'failed', 'destination_revoked').then(() => this.#withdraw(send));
+        }
+    }
+}
+
+/** Whether no tab is sending this any more. */
+async function isAbandoned(key) {
+    if (!navigator.locks) return true;
+    return navigator.locks.request(lockName(key), { ifAvailable: true }, (lock) => lock !== null);
+}
+
+/** AbortSignal.any, for browsers without it. */
+function either(...signals) {
+    const both = new AbortController();
+    for (const signal of signals) {
+        if (signal.aborted) both.abort(signal.reason);
+        signal.addEventListener('abort', () => both.abort(signal.reason), { once: true });
+    }
+    return both.signal;
+}
