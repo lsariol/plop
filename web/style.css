@@ -1,27 +1,52 @@
-/* The look of every page. All colors are here; cmd/genicons draws the icons from the first three. */
+/* The look of every page. All colors are here, once for each theme. */
 
 :root {
-  color-scheme: dark;
+  color-scheme: light dark;
 
-  --icon-bg: #11161F;
-  --ripple: #50688A;
-  --drop: #F2A477;      /* the main action, and what's being sent */
-  --ink: #2E1204;       /* text on it */
+  --bg: #F5F5F6;
+  --surface: #FFFFFF;
+  --border: #DEDFE3;
+  --selected: #DDF3FF;
+  --text: #16171B;
+  --muted: #5C5F69;
+  --primary: #16171B;
+  --primary-hover: #363841;
+  --on-primary: #FFFFFF;
+  --accent: #0077B8;    /* focus and lines, not text: it's too faint for that on --bg */
+  --success: #177245;
+  --warning: #8F5A00;
+  --error: #B3261E;
+  --shade: rgb(14 15 18 / 0.5);
 
-  --bg: #0E1218;
-  --card: #1D2430;
-  --field: #161B24;
-  --border: #3C495C;
-  --field-border: #6B7B93;
-  --text: #F3F1ED;
-  --soft: #AEB8C6;
-  --link: #A9C8F2;
-  --ok: #A2DDB0;
-  --bad: #FF9DB4;
-  --shade: rgb(4 6 10 / 0.72);
-
-  --radius: 14px;
+  --radius: 16px;
+  --radius-button: 12px;
   --gap: 20px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E0F12;
+    --surface: #1A1B20;
+    --border: #33353E;
+    --selected: #123B52;
+    --text: #F6F6F8;
+    --muted: #A5A8B3;
+    --primary: #FFFFFF;
+    --primary-hover: #D9DBE2;
+    --on-primary: #16171B;
+    --accent: #4CC3FF;
+    --success: #5FD699;
+    --warning: #F5BE4F;
+    --error: #FF8F85;
+    --shade: rgb(0 0 0 / 0.65);
+  }
+}
+
+@font-face {
+  font-family: Figtree;
+  src: url("fonts/figtree.woff2") format("woff2");
+  font-weight: 300 900;
+  font-display: swap;
 }
 
 /* ─── Basics ─────────────────────────────────────────────────────────────── */
@@ -35,7 +60,7 @@
 html {
   background: var(--bg);
   color: var(--text);
-  font: 100%/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font: 100%/1.5 Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -58,6 +83,14 @@ h1 {
 h2 {
   font-size: 1.15rem;
   line-height: 1.3;
+}
+
+h1, h2 {
+  font-weight: 700;
+}
+
+strong {
+  font-weight: 600;
 }
 
 p, h1, h2, .row-title {
@@ -85,12 +118,12 @@ fieldset {
   stroke-linejoin: round;
 }
 
-.soft {
-  color: var(--soft);
+.muted {
+  color: var(--muted);
 }
 
 .hint {
-  color: var(--soft);
+  color: var(--muted);
   font-size: 0.9rem;
 }
 
@@ -107,7 +140,7 @@ fieldset {
 }
 
 :focus-visible {
-  outline: 3px solid var(--link);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -121,8 +154,9 @@ header {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--bg);
-  padding: calc(10px + env(safe-area-inset-top)) 20px 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: calc(10px + env(safe-area-inset-top)) 20px 10px;
 }
 
 .header-inner {
@@ -137,8 +171,28 @@ header {
 .header-title {
   flex: 1;
   font-size: 1.4rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+.header-logo {
+  display: block;
+}
+
+.pill {
+  padding: 5px 14px;
+  border: 1px solid var(--selected);
+  border-radius: 999px;
+  background: var(--selected);
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill.lost {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--warning);
 }
 
 /* ─── Layout ─────────────────────────────────────────────────────────────── */
@@ -146,7 +200,7 @@ header {
 main {
   max-width: 1040px;
   margin: 0 auto;
-  padding: 8px 20px 40px;
+  padding: 16px 20px 40px;
 }
 
 .view, .stack, .card, #composer, .view > section, .recent {
@@ -186,15 +240,15 @@ main {
 }
 
 .card {
-  background: var(--card);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: var(--radius);
   padding: 18px;
   gap: 14px;
 }
 
 .card.warning {
-  border-color: var(--drop);
+  border-color: var(--warning);
 }
 
 /* ─── Buttons ────────────────────────────────────────────────────────────── */
@@ -212,28 +266,27 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   width: 100%;
   min-height: 50px;
   padding: 10px 20px;
-  border: 2px solid var(--drop);
-  border-radius: var(--radius);
-  background: var(--drop);
-  color: var(--ink);
-  font-weight: 700;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-button);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
   text-align: center;
   text-decoration: none;
 }
 
-.button.quiet {
-  background: transparent;
-  border-color: var(--link);
-  color: var(--link);
+.button.quiet, .button.danger {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
 }
 
 .button.danger {
-  background: transparent;
-  border-color: var(--bad);
-  color: var(--bad);
+  color: var(--error);
 }
 
 .button.small {
@@ -244,11 +297,12 @@ button {
 
 @media (hover: hover) {
   .button:not(.quiet, .danger):hover:enabled {
-    filter: brightness(1.08);
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
   }
 
-  .button:is(.quiet, .danger):hover:enabled, .icon-button:hover, .add:hover {
-    background: color-mix(in srgb, currentColor 12%, transparent);
+  .button:is(.quiet, .danger):hover:enabled, .icon-button:hover {
+    background: color-mix(in srgb, var(--text) 8%, var(--surface));
   }
 }
 
@@ -258,9 +312,9 @@ button {
 
 .button:disabled {
   cursor: default;
-  background: var(--card);
+  background: transparent;
   border-color: var(--border);
-  color: var(--soft);
+  color: var(--muted);
 }
 
 .buttons {
@@ -284,7 +338,7 @@ button {
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: var(--soft);
+  color: var(--muted);
 }
 
 .link {
@@ -294,7 +348,7 @@ button {
   min-height: 44px;
   border: none;
   background: none;
-  color: var(--link);
+  color: var(--text);
   text-align: start;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -319,7 +373,7 @@ button {
 }
 
 label, legend, .label {
-  color: var(--soft);
+  color: var(--muted);
   font-size: 0.95rem;
   font-weight: 600;
 }
@@ -336,9 +390,9 @@ input:not([type="radio"]), textarea {
   width: 100%;
   min-height: 48px;
   padding: 11px 14px;
-  border: 1px solid var(--field-border);
-  border-radius: var(--radius);
-  background: var(--field);
+  border: 1px solid var(--muted);
+  border-radius: var(--radius-button);
+  background: var(--surface);
   appearance: none;
 }
 
@@ -349,13 +403,12 @@ textarea {
 }
 
 input:not([type="radio"]):focus, textarea:focus {
-  outline: 2px solid var(--link);
-  outline-offset: -1px;
+  border-color: var(--accent);
 }
 
 ::placeholder {
-  color: var(--soft);
-  opacity: 0.85;
+  color: var(--muted);
+  opacity: 1;
 }
 
 .code {
@@ -368,7 +421,7 @@ input:not([type="radio"]):focus, textarea:focus {
 }
 
 .error {
-  color: var(--bad);
+  color: var(--error);
   font-weight: 600;
 }
 
@@ -382,25 +435,66 @@ input:not([type="radio"]):focus, textarea:focus {
 }
 
 input[aria-invalid="true"] {
-  border-color: var(--bad);
+  border-color: var(--error);
 }
 
-.add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 56px;
-  border: 2px dashed var(--field-border);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--link);
-  font-weight: 600;
+.drop-title, .drop-hint, .for-dropping {
+  display: none;
 }
 
-.dropping .add {
-  border-color: var(--drop);
-  border-style: solid;
+.dropping .drop .button {
+  border-color: var(--accent);
+}
+
+@media (min-width: 860px) and (hover: hover) {
+  .drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 32px 20px;
+    border: 2px dashed var(--text);
+    border-radius: var(--radius);
+    background: var(--selected);
+    text-align: center;
+  }
+
+  .dropping .drop {
+    border-color: var(--accent);
+    border-style: solid;
+  }
+
+  .drop .button {
+    width: auto;
+  }
+
+  .drop-title, .drop-hint {
+    display: block;
+  }
+
+  .drop + input + .rows {
+    margin-top: 8px;
+  }
+
+  .for-dropping {
+    display: inline;
+  }
+
+  .for-tapping {
+    display: none;
+  }
+
+  .drop-title {
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+
+  .drop-hint {
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
 }
 
 .again > :not(h1, #signInWhy, #passwordForm) {
@@ -412,7 +506,6 @@ input[aria-invalid="true"] {
 .rows {
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
 .rows:empty {
@@ -425,14 +518,16 @@ input[aria-invalid="true"] {
   align-items: center;
   gap: 10px 12px;
   min-height: 52px;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+
+.rows > .row:last-child {
+  border-bottom: 1px solid var(--border);
 }
 
 .row > .icon {
-  color: var(--soft);
+  color: var(--muted);
 }
 
 .row-main {
@@ -442,12 +537,12 @@ input[aria-invalid="true"] {
 }
 
 .row-title {
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.35;
 }
 
 .row-text {
-  color: var(--soft);
+  color: var(--muted);
   font-size: 0.92rem;
   overflow-wrap: anywhere;
 }
@@ -461,7 +556,13 @@ input[aria-invalid="true"] {
 }
 
 .row > .icon-button {
-  margin: -4px -8px -4px 0;
+  margin: -4px -12px -4px -4px;
+}
+
+.state {
+  font-size: 0.95rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .thumbnail {
@@ -473,12 +574,15 @@ input[aria-invalid="true"] {
 }
 
 .size {
-  color: var(--soft);
+  color: var(--muted);
   font-size: 0.92rem;
   white-space: nowrap;
 }
 
 .destination {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
   cursor: pointer;
   color: var(--text);
   font-size: 1rem;
@@ -492,15 +596,16 @@ input[aria-invalid="true"] {
   width: 20px;
   height: 20px;
   flex: none;
-  accent-color: var(--drop);
+  accent-color: var(--primary);
 }
 
 .destination:has(input:checked) {
-  border-color: var(--link);
+  border-color: var(--selected);
+  background: var(--selected);
 }
 
 .destination:has(input:focus-visible) {
-  outline: 3px solid var(--link);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -518,11 +623,11 @@ input[aria-invalid="true"] {
 }
 
 .online {
-  color: var(--ok);
+  color: var(--success);
 }
 
 .offline {
-  color: var(--soft);
+  color: var(--muted);
 }
 
 .online::before, .offline::before {
@@ -556,10 +661,10 @@ input[aria-invalid="true"] {
   min-height: 44px;
   max-width: 100%;
   padding: 4px 8px 4px 16px;
-  border: 1px solid var(--border);
+  border: none;
   border-radius: 999px;
-  background: var(--card);
-  color: var(--link);
+  background: var(--selected);
+  color: var(--text);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -571,40 +676,40 @@ input[aria-invalid="true"] {
 
 /* ─── Sends ──────────────────────────────────────────────────────────────── */
 
-.sending .row-text {
-  color: var(--link);
+.delivered .state {
+  color: var(--success);
 }
 
-.delivered > .icon, .delivered .row-text {
-  color: var(--ok);
+.doubtful .state {
+  color: var(--warning);
 }
 
-.failed > .icon, .failed .row-text {
-  color: var(--bad);
+.failed .state {
+  color: var(--error);
 }
 
 progress {
   width: 100%;
-  height: 10px;
+  height: 6px;
   appearance: none;
   border: none;
-  border-radius: 5px;
+  border-radius: 999px;
   overflow: hidden;
-  background: var(--border);
+  background: var(--selected);
 }
 
 progress::-webkit-progress-bar {
-  background: var(--border);
+  background: var(--selected);
 }
 
 progress::-webkit-progress-value {
-  background: var(--drop);
-  border-radius: 5px;
+  background: var(--primary);
+  border-radius: 999px;
 }
 
 progress::-moz-progress-bar {
-  background: var(--drop);
-  border-radius: 5px;
+  background: var(--primary);
+  border-radius: 999px;
 }
 
 /* ─── Settings ───────────────────────────────────────────────────────────── */
@@ -631,7 +736,7 @@ main:has(#settingsView:not([hidden])) .notices {
 }
 
 .facts dt {
-  color: var(--soft);
+  color: var(--muted);
 }
 
 .facts dd {
@@ -639,7 +744,7 @@ main:has(#settingsView:not([hidden])) .notices {
 }
 
 .device-id {
-  color: var(--soft);
+  color: var(--muted);
 }
 
 /* ─── Dialogs ────────────────────────────────────────────────────────────── */
@@ -651,8 +756,8 @@ dialog {
   padding: 22px;
   overflow-y: auto;
   border: 1px solid var(--border);
-  border-radius: 20px;
-  background: var(--card);
+  border-radius: var(--radius);
+  background: var(--surface);
   color: var(--text);
 }
 
@@ -671,7 +776,7 @@ dialog[open], dialog form, #inviteCode, #waitingDigits, #removeLost {
 
 .choice {
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-button);
   padding: 12px 14px;
 }
 
@@ -704,7 +809,7 @@ dialog[open], dialog form, #inviteCode, #waitingDigits, #removeLost {
 .choice input {
   width: 20px;
   height: 20px;
-  accent-color: var(--drop);
+  accent-color: var(--primary);
 }
 
 .qr {
@@ -724,7 +829,7 @@ dialog[open], dialog form, #inviteCode, #waitingDigits, #removeLost {
 
 .digits {
   font-size: 2.1rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.2;
   letter-spacing: 0.06em;
   font-variant-numeric: tabular-nums;
@@ -740,7 +845,7 @@ dialog[open], dialog form, #inviteCode, #waitingDigits, #removeLost {
 }
 
 .hero p {
-  color: var(--soft);
+  color: var(--muted);
 }
 
 .steps {
@@ -758,8 +863,8 @@ dialog[open], dialog form, #inviteCode, #waitingDigits, #removeLost {
   gap: 10px;
   padding: 16px 18px 16px 60px;
   border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--card);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 
 .steps li::before {
@@ -769,16 +874,16 @@ dialog[open], dialog form, #inviteCode, #waitingDigits, #removeLost {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: var(--ripple);
-  color: #FFFFFF;
+  background: var(--primary);
+  color: var(--on-primary);
   font-weight: 700;
   line-height: 30px;
   text-align: center;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .button, .icon-button, .add {
-    transition: background-color 0.15s, filter 0.15s;
+  .button, .icon-button {
+    transition: background-color 0.15s;
   }
 
   progress::-webkit-progress-value {

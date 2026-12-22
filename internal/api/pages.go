@@ -14,7 +14,7 @@ import (
 var (
 	// staticRef matches a page's reference to a static file. The manifest and its icons keep their
 	// address, since an installed app is known by it.
-	staticRef    = regexp.MustCompile(`((?:href|src)=")/static/([^"]+\.(?:js|css|svg|ico|png))"`)
+	staticRef    = regexp.MustCompile(`((?:href|src|srcset)=")/static/([^"]+\.(?:js|css|svg|ico|png|woff2))"`)
 	releaseMeta  = []byte(`<meta name="plop-version" content="0.0.0">`)
 	releaseShape = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
 )

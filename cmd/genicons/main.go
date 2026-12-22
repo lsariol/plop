@@ -1,4 +1,4 @@
-// genicons draws the logo in every size the web app needs, in the colors of its stylesheet. Run it from the project root.
+// genicons makes the web app's icons in every size it needs from the drawings in assets/icons. Run it from the project root.
 package main
 
 import (
@@ -9,45 +9,58 @@ import (
 	"image/png"
 	"log"
 	"os"
-	"regexp"
 )
 
-func main() {
-	colors, err := stylesheetColors("web/style.css")
-	if err != nil {
-		log.Fatal(err)
-	}
+// safe keeps the splash inside the circle that a phone may cut a maskable icon to.
+const safe = 0.9
 
-	for _, icon := range []struct {
-		path    string
-		px      int
-		drawing drawing
-		rounded bool
+func main() {
+	icon, small := load("plop-icon"), load("plop-icon-small")
+	for _, size := range []struct {
+		path   string
+		px     int
+		full   bool
+		splash float64
 	}{
-		{"web/icons/icon-192.png", 192, big, true},
-		{"web/icons/icon-512.png", 512, big, true},
-		{"web/icons/maskable-512.png", 512, maskable(big), false},
-		{"web/icons/apple-touch-icon.png", 180, big, false}, // an iPhone rounds it itself
+		{"web/icons/icon-192.png", 192, false, 1},
+		{"web/icons/icon-512.png", 512, false, 1},
+		{"web/icons/maskable-512.png", 512, true, safe},
+		{"web/icons/apple-touch-icon.png", 180, true, 1}, // an iPhone rounds it itself
 	} {
 		var data bytes.Buffer
-		if err := png.Encode(&data, raster(icon.drawing, colors, icon.px, icon.rounded)); err != nil {
-			log.Fatalf("draw %s: %v", icon.path, err)
+		if err := png.Encode(&data, icon.raster(size.px, size.full, size.splash)); err != nil {
+			log.Fatalf("draw %s: %v", size.path, err)
 		}
-		write(icon.path, data.Bytes())
+		write(size.path, data.Bytes())
 	}
 
-	write("web/icons/logo.svg", []byte(svg(medium, colors)))
-	write("web/favicon.svg", []byte(svg(tiny, colors)))
+	copyDrawing("plop-icon", "web/icons/logo.svg")
+	copyDrawing("plop-icon-inverted", "web/icons/logo-inverted.svg")
+	copyDrawing("plop-icon-small", "web/favicon.svg")
 
-	var images []image.Image
-	for _, px := range []int{16, 32, 48} {
-		images = append(images, raster(sized(px), colors, px, true))
-	}
-	ico, err := encodeICO(images)
+	ico, err := encodeICO([]image.Image{small.raster(16, false, 1), icon.raster(32, false, 1), icon.raster(48, false, 1)})
 	if err != nil {
 		log.Fatalf("draw favicon.ico: %v", err)
 	}
 	write("web/favicon.ico", ico)
+}
+
+func source(name string) string { return "assets/icons/" + name + ".svg" }
+
+func load(name string) drawing {
+	d, err := read(source(name))
+	if err != nil {
+		log.Fatal(err)
+	}
+	return d
+}
+
+func copyDrawing(name, path string) {
+	data, err := os.ReadFile(source(name))
+	if err != nil {
+		log.Fatal(err)
+	}
+	write(path, data)
 }
 
 func write(path string, data []byte) {
@@ -55,24 +68,6 @@ func write(path string, data []byte) {
 		log.Fatal(err)
 	}
 	fmt.Printf("wrote %s\n", path)
-}
-
-var colorVariable = regexp.MustCompile(`--(icon-bg|ripple|drop):\s*(#[0-9A-Fa-f]{6});`)
-
-// stylesheetColors reads the logo's colors from the variables at the top of the stylesheet.
-func stylesheetColors(path string) (palette, error) {
-	css, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	colors := palette{}
-	for _, m := range colorVariable.FindAllStringSubmatch(string(css), -1) {
-		colors[m[1]] = m[2]
-	}
-	if len(colors) != 3 {
-		return nil, fmt.Errorf("%s: expected --icon-bg, --ripple and --drop, found %d of them", path, len(colors))
-	}
-	return colors, nil
 }
 
 // encodeICO returns an ICO file of embedded PNG images, which browsers and Windows accept.

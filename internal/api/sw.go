@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/lsariol/plop/web"
@@ -49,7 +50,7 @@ func offlineFiles(build string) []string {
 	for _, name := range webFiles() {
 		switch {
 		case name == "sw.js":
-		case path.Ext(name) == ".js", path.Ext(name) == ".css", path.Ext(name) == ".svg":
+		case slices.Contains([]string{".js", ".css", ".svg", ".woff2"}, path.Ext(name)):
 			files = append(files, "/static/"+build+"/"+name)
 		}
 	}

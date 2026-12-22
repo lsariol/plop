@@ -12,7 +12,6 @@ export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : plat
 export function createSettings({ account, introductions, outbox, compare, invite, tell }) {
     let removing = null;
     let renaming = null;
-    let apart = null; // a timer, while there's no connection
 
     /** Connects a dialog's form to what it does. It closes when that worked. */
     function form(name, act, own) {
@@ -72,7 +71,7 @@ export function createSettings({ account, introductions, outbox, compare, invite
         setText($('removeTitle'), `Remove “${account.nameOf(id)}”?`);
         show($('removeLost'), lost.length > 0);
         $('removeChoices').replaceChildren(...lost.map((d) => el('fieldset', { className: 'choice' },
-            el('legend', {}, el('strong', {}, d.name), el('br'), el('span', { className: 'soft' }, `${deviceText(d)}, approved by ${names(account.approversOf(d.id))}`)),
+            el('legend', {}, el('strong', {}, d.name), el('br'), el('span', { className: 'muted' }, `${deviceText(d)}, approved by ${names(account.approversOf(d.id))}`)),
             el('div', { className: 'options' },
                 el('label', {}, el('input', { type: 'radio', name: d.id, value: 'keep' }), 'Keep'),
                 el('label', {}, el('input', { type: 'radio', name: d.id, value: 'remove' }), 'Remove too')))));
@@ -190,22 +189,10 @@ export function createSettings({ account, introductions, outbox, compare, invite
         setText($('versionLine'), `Plop ${clientName().slice('web/'.length)}`);
     }
 
-    /** Connecting takes a moment, which is nothing to tell. */
-    function showConnection() {
-        if (!account.connected) {
-            apart ??= setTimeout(() => show($('settingsOffline'), !account.connected), 3_000);
-            return;
-        }
-        clearTimeout(apart);
-        apart = null;
-        show($('settingsOffline'), false);
-    }
-
     return {
         removeDevice,
         render() {
             if (account.phase !== 'ready') return;
-            showConnection();
             renderDevices();
             renderFacts();
         },

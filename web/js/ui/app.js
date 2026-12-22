@@ -32,6 +32,30 @@ const settings = createSettings({ account, introductions, outbox, compare, invit
 const VIEWS = ['signInView', 'waitingView', 'sendView', 'settingsView'];
 let shown = null;
 
+/** Connecting takes a moment, which is nothing to tell. */
+const MOMENT = 3_000;
+let apart = null; // a timer, while there's no connection
+let lost = false;
+
+function renderConnection() {
+    const ready = account.phase === 'ready';
+    if (!ready || account.connected) {
+        clearTimeout(apart);
+        apart = null;
+        lost = false;
+    } else {
+        apart ??= setTimeout(() => {
+            lost = true;
+            render();
+        }, MOMENT);
+    }
+    const pill = $('connection');
+    show(pill, ready && (account.connected || lost));
+    setText(pill, lost ? 'No connection' : 'Connected');
+    pill.classList.toggle('lost', lost);
+    show($('settingsOffline'), lost);
+}
+
 function currentView() {
     switch (account.phase) {
         case 'signed-out': return 'signInView';
@@ -47,6 +71,7 @@ function render() {
     show($('settingsButton'), view === 'sendView');
     show($('backButton'), view === 'settingsView');
     show($('outdated'), account.outdated);
+    renderConnection();
     show($('notices'), account.phase === 'ready');
     [signIn, waiting, compare, invite, notices, composer, recent, settings].forEach((part) => part.render());
     if (view !== shown) {

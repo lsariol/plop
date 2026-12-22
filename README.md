@@ -138,8 +138,8 @@ docker run -d --name plop-test-db -e POSTGRES_PASSWORD=test -e POSTGRES_DB=plop_
 TEST_DATABASE_URL='postgres://postgres:test@localhost:5433/plop_test?sslmode=disable' go test -p 1 ./...
 ```
 
-The web app in `web/` is plain JavaScript without a build step. `go run ./cmd/genicons` redraws
-its icons with the colors at the top of `web/style.css`.
+The web app in `web/` is plain JavaScript without a build step. `go run ./cmd/genicons` makes
+its icons from the drawings in `assets/icons`.
 
 ## Deployment
 
@@ -151,4 +151,5 @@ be writable by that user. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-See [LICENSE](LICENSE).
+See [LICENSE](LICENSE). The web app includes the typeface [Figtree](web/fonts/OFL.txt) and a QR code
+library, [qr](web/js/vendor/qr.LICENSE), under their own licenses.

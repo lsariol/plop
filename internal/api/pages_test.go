@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -25,7 +26,7 @@ func get(h http.Handler, url string) *httptest.ResponseRecorder {
 // Every script, style and picture of a page belongs to the page's build, so a new page never runs an old script.
 func TestPagesCarryVersion(t *testing.T) {
 	h := versionedHandler()
-	ref := regexp.MustCompile(`(?:href|src)="(/static/[^"]*)"`)
+	ref := regexp.MustCompile(`(?:href|src|srcset)="(/static/[^"]*)"`)
 	for name := range h.pages {
 		rec := get(h.page(name), "/")
 		if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
@@ -93,7 +94,7 @@ func TestServiceWorkerCarriesVersion(t *testing.T) {
 	if strings.Contains(body, "__BUILD__") || strings.Contains(body, "__FILES__") || !strings.Contains(body, "const BUILD = 'abc12345';") {
 		t.Error("sw.js doesn't carry the build")
 	}
-	for _, file := range []string{"/static/abc12345/style.css", "/static/abc12345/js/ui/app.js", "/static/abc12345/js/engine/outbox.js", "/static/abc12345/icons/logo.svg"} {
+	for _, file := range []string{"/static/abc12345/style.css", "/static/abc12345/js/ui/app.js", "/static/abc12345/js/engine/outbox.js", "/static/abc12345/icons/logo.svg", "/static/abc12345/icons/logo-inverted.svg", "/static/abc12345/fonts/figtree.woff2"} {
 		if !strings.Contains(body, `"`+file+`"`) {
 			t.Errorf("sw.js doesn't keep %s", file)
 		}
@@ -116,25 +117,22 @@ func TestInstalledAppKeepsItsIdentity(t *testing.T) {
 	}
 }
 
-// The browser's own surfaces can't read the stylesheet, so its background is written there again.
-func TestBackgroundColorIsTheSame(t *testing.T) {
+// The browser's own surfaces can't read the stylesheet, so their colors are written in the pages again.
+func TestBrowserColorsAreTheStylesheets(t *testing.T) {
 	css, err := fs.ReadFile(web.Files, "style.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`--bg: (#[0-9A-F]{6});`).FindSubmatch(css)
-	if m == nil {
-		t.Fatal("style.css has no --bg")
-	}
-	manifest, _ := fs.ReadFile(web.Files, "manifest.json")
-	for _, key := range []string{"theme_color", "background_color"} {
-		if !strings.Contains(string(manifest), `"`+key+`": "`+string(m[1])+`"`) {
-			t.Errorf("the manifest's %s isn't %s", key, m[1])
+	for name, variable := range map[string]string{"app.html": "surface", "phone.html": "surface", "home.html": "bg"} {
+		colors := regexp.MustCompile(`--`+variable+`: (#[0-9A-F]{6});`).FindAllSubmatch(css, -1)
+		if len(colors) != 2 {
+			t.Fatalf("style.css has --%s %d times, want one for each theme", variable, len(colors))
 		}
-	}
-	for name, page := range versionedHandler().pages {
-		if !strings.Contains(string(page), `<meta name="theme-color" content="`+string(m[1])+`">`) {
-			t.Errorf("%s: the theme color isn't %s", name, m[1])
+		for i, theme := range []string{"light", "dark"} {
+			want := fmt.Sprintf(`<meta name="theme-color" media="(prefers-color-scheme: %s)" content="%s">`, theme, colors[i][1])
+			if !strings.Contains(string(versionedHandler().pages[name]), want) {
+				t.Errorf("%s doesn't have %s", name, want)
+			}
 		}
 	}
 }

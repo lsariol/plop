@@ -100,7 +100,7 @@ export function createNotices({ account, introductions, compare, removeDevice })
         ].filter(Boolean);
         updateList($('notices'), cards, (c) => c.key,
             (c) => el('div', { className: 'card' },
-                el('div', {}, el('h2', {}, c.title), c.text && el('p', { className: 'soft' }, c.text)),
+                el('div', {}, el('h2', {}, c.title), c.text && el('p', { className: 'muted' }, c.text)),
                 el('div', { className: 'buttons' }, ...c.buttons)),
             () => {});
     }

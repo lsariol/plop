@@ -104,6 +104,7 @@ func SecurityHeaders(publicOrigin string, next http.Handler) http.Handler {
 		"connect-src " + connectSrc + "; " +
 		"img-src 'self' blob:; " +
 		"style-src 'self'; " +
+		"font-src 'self'; " +
 		"manifest-src 'self'; " +
 		"worker-src 'self'; " +
 		"base-uri 'none'; " +
