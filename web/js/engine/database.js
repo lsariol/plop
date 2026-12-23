@@ -52,7 +52,7 @@ function open(version) {
 
 function connect() {
     connection ??= open(VERSION).catch((err) => {
-        // A later Plop was here before the server went back to this one. It only added to what's there.
+        // A later Plop was here, before the server went back to this one or in another tab. It only added to what's there.
         if (err?.name === 'VersionError') return open();
         throw err;
     }).catch((err) => {
