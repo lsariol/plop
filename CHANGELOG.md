@@ -2,7 +2,7 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
-## v0.5.0 (unreleased)
+## v0.5.0 (2026-12-23)
 
 A new web app that encrypts everything on the device that sends it, so the server can't read it. PCs receive with [Plop for Windows](https://github.com/lsariol/plop-desktop), which replaces the earlier Windows client.
 
