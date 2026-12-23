@@ -139,6 +139,9 @@ func (s *Server) Run(ctx context.Context) {
 		pushing.Go(func() { s.pushLoop(ctx) })
 		defer pushing.Wait()
 	}
+	if err := s.storage.RemoveOlderSends(); err != nil {
+		s.log.Warn("older API's sends not removed, will retry at the next start", "err", err)
+	}
 	ticker := time.NewTicker(cleanupInterval)
 	defer ticker.Stop()
 	for i := 0; ; i++ {

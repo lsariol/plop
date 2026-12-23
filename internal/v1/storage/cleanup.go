@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/lsariol/plop/internal/protocol"
@@ -139,6 +140,50 @@ func (s *Store) SweepStrays(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// RemoveOlderSends deletes what the API before v1 left beside the transfers: folders named by a UUID, holding only "files".
+func (s *Store) RemoveOlderSends() error {
+	// A Root can't be led outside by a symbolic link.
+	root, err := os.OpenRoot(filepath.Dir(s.dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("disk: open the payload folder: %w", err)
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return fmt.Errorf("disk: list the payload folder: %w", err)
+	}
+	removed := 0
+	var failed []error
+	for _, e := range entries {
+		id, err := uuid.Parse(e.Name())
+		if err != nil || id.String() != e.Name() || !e.IsDir() {
+			continue
+		}
+		inside, err := fs.ReadDir(root.FS(), e.Name())
+		if err == nil && (len(inside) > 1 || len(inside) == 1 && inside[0].Name() != "files") {
+			continue // not one of its sends
+		}
+		if err == nil {
+			err = root.RemoveAll(e.Name())
+		}
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		removed++
+	}
+	if removed > 0 {
+		s.log.Info("sends of the older API removed", "count", removed)
+	}
+	if err := errors.Join(failed...); err != nil {
+		return fmt.Errorf("disk: remove the older API's sends: %w", err)
 	}
 	return nil
 }

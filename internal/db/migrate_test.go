@@ -8,7 +8,9 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // freshSchema drops the plop schema in the test database and creates the login roles.
@@ -34,6 +36,28 @@ func freshSchema(t *testing.T) (*pgxpool.Pool, string) {
 		t.Fatal(err)
 	}
 	return pool, dsn
+}
+
+// migrateTo stops at a version, to put in what an earlier release left.
+func migrateTo(t *testing.T, dsn string, version int64) {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RuntimeParams["search_path"] = "plop, public"
+	db := stdlib.OpenDB(*cfg)
+	defer db.Close()
+	if _, err := db.Exec("CREATE SCHEMA IF NOT EXISTS plop"); err != nil {
+		t.Fatal(err)
+	}
+	provider, err := newProvider(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(context.Background(), version); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func appliedVersions(t *testing.T, pool *pgxpool.Pool) []int64 {
@@ -119,8 +143,8 @@ func TestMigrateAdoptsOldRunnerRecords(t *testing.T) {
 		t.Errorf("users = %d, %v; existing data must survive", users, err)
 	}
 	var canWrite bool
-	if err := pool.QueryRow(ctx, `SELECT has_table_privilege('plop_app', 'plop.payloads', 'INSERT')`).Scan(&canWrite); err != nil || !canWrite {
-		t.Errorf("plop_app can't write payloads (%v): the grants migration didn't run", err)
+	if err := pool.QueryRow(ctx, `SELECT has_table_privilege('plop_app', 'plop.users', 'INSERT')`).Scan(&canWrite); err != nil || !canWrite {
+		t.Errorf("plop_app can't write users (%v): the grants migration didn't run", err)
 	}
 	var legacyKept bool
 	if err := pool.QueryRow(ctx, `SELECT to_regclass('plop.schema_migrations') IS NOT NULL`).Scan(&legacyKept); err != nil || !legacyKept {
@@ -128,13 +152,11 @@ func TestMigrateAdoptsOldRunnerRecords(t *testing.T) {
 	}
 }
 
-// Raw tokens written by an earlier release are replaced by their hashes, and that release can still add rows.
+// Raw tokens written by an earlier release are replaced by their hashes.
 func TestMigrationClearsRawTokens(t *testing.T) {
 	pool, dsn := freshSchema(t)
 	ctx := context.Background()
-	if err := Migrate(ctx, dsn, slog.Default()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	migrateTo(t, dsn, 9)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO plop.users (username, password_hash) VALUES ('kept', 'x');
 		INSERT INTO plop.sessions (token, token_hash, username, expires_at) VALUES
@@ -144,13 +166,7 @@ func TestMigrationClearsRawTokens(t *testing.T) {
 			('d', 'kept', 'pc', 'raw-c', encode(sha256('raw-c'), 'hex'))`); err != nil {
 		t.Fatal(err)
 	}
-	sql, err := fs.ReadFile(migrationsFS, "migrations/00010_clear_raw_tokens.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, string(sql)); err != nil {
-		t.Fatal(err)
-	}
+	migrateTo(t, dsn, 10)
 	var right int
 	if err := pool.QueryRow(ctx, `
 		SELECT count(*) FROM (SELECT token, token_hash FROM plop.sessions UNION ALL SELECT token, token_hash FROM plop.desktops) t
@@ -158,6 +174,55 @@ func TestMigrationClearsRawTokens(t *testing.T) {
 		   AND token_hash IN (SELECT encode(sha256(convert_to(raw, 'UTF8')), 'hex') FROM unnest(ARRAY['raw-a', 'raw-b', 'raw-c']) raw)`,
 	).Scan(&right); err != nil || right != 3 {
 		t.Errorf("%d of 3 tokens are kept only as their hash (%v)", right, err)
+	}
+}
+
+// A database that has been in use since the first release keeps its users and all of protocol v1.
+func TestMigrationDropsTheOlderAPI(t *testing.T) {
+	pool, dsn := freshSchema(t)
+	ctx := context.Background()
+	migrateTo(t, dsn, 12)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO plop.users (username, password_hash) VALUES ('kept', 'x'), ('older', 'y');
+		INSERT INTO plop.sessions (token, token_hash, username, expires_at) VALUES ('t', 't', 'kept', now() + interval '1 day');
+		INSERT INTO plop.desktops (id, user_id, name, token, token_hash, is_default) VALUES ('d', 'kept', 'pc', 'u', 'u', true);
+		INSERT INTO plop.pairing_codes (code, user_id, expires_at) VALUES ('c', 'older', now() + interval '1 day');
+		INSERT INTO plop.payloads (id, expires_at, text, user_id, desktop_id) VALUES
+			('p', now() + interval '1 day', 'hello', 'kept', 'd'), ('q', now(), 'bye', 'older', NULL);
+
+		INSERT INTO plop.accounts (id, username) VALUES (decode(repeat('aa', 16), 'hex'), 'kept');
+		INSERT INTO plop.devices (account_id, id, kind, platform, name, state, sign_pub, enc_pub, key_no, key_sig, capabilities, created_at, last_seen_at)
+			SELECT decode(repeat('aa', 16), 'hex'), decode(repeat(d, 16), 'hex'), 'web', 'ios', 'phone', 'trusted', 's', 'e', 1, 'k', '{}', now(), now()
+			  FROM unnest(ARRAY['b1', 'b2']) d;
+		INSERT INTO plop.device_sessions (token_hash, account_id, signin, device_id, cookie, expires_at)
+			SELECT id, account_id, false, id, true, now() + interval '1 day' FROM plop.devices;
+		INSERT INTO plop.transfers (account_id, id, sender_id, destination_id, key_no, signature, manifest_hash, content_hash, chunks, bytes,
+			direct, policy, hold_seconds, state, created_at, ready_at)
+			VALUES (decode(repeat('aa', 16), 'hex'), decode(repeat('cc', 16), 'hex'), decode(repeat('b1', 16), 'hex'), decode(repeat('b2', 16), 'hex'),
+			1, 's', 'm', 'c', 0, 0, false, 'queue', 86400, 'ready', now(), now())`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, dsn, slog.Default()); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	var tables []string
+	if err := pool.QueryRow(ctx, `SELECT array_agg(tablename::text ORDER BY tablename) FROM pg_tables WHERE schemaname = 'plop'`).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"accounts", "device_sessions", "devices", "goose_db_version", "invites", "pairing_messages", "pairings",
+		"push_subscriptions", "statements", "transfer_chunks", "transfers", "users"}
+	if fmt.Sprint(tables) != fmt.Sprint(want) {
+		t.Errorf("tables = %v\nwant     %v", tables, want)
+	}
+	var users, devices, sessions, transfers int
+	if err := pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM plop.users WHERE password_hash IN ('x', 'y')),
+		       (SELECT count(*) FROM plop.devices WHERE state = 'trusted' AND default_destination IS NULL),
+		       (SELECT count(*) FROM plop.device_sessions),
+		       (SELECT count(*) FROM plop.transfers WHERE state = 'ready' AND NOT pushed)`,
+	).Scan(&users, &devices, &sessions, &transfers); err != nil || users != 2 || devices != 2 || sessions != 2 || transfers != 1 {
+		t.Errorf("left: %d users, %d devices, %d sessions, %d transfers (%v); want 2, 2, 2 and 1", users, devices, sessions, transfers, err)
 	}
 }
 
