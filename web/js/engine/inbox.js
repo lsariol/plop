@@ -148,6 +148,7 @@ export class Inbox extends EventTarget {
     #asking = null; // for the lock
     #receiving = false;
     #marking = false; // things as seen
+    #owner; // the account whose things were loaded
     #displaced = false; // another tab has the server's attention
     #trusted; // the set of trusted devices the last time it changed
     #others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(CHANNEL) : null;
@@ -222,13 +223,15 @@ export class Inbox extends EventTarget {
     /** Takes over what's stored. */
     async load() {
         const owner = this.account.inboxOwner;
+        this.#owner = owner;
         const isKept = (r) => !r.gone && (r.state === 'saved' || r.state === 'receiving' || Date.now() - r.at < KEEP_LISTED);
         const all = await database.allReceived();
         this.items = all.filter((r) => r.account === owner && isKept(r)).sort((a, b) => b.at - a.at);
         this.changed();
         for (const record of all) {
-            // A version from before there was an Inbox leaves these when somebody else signs in with it.
+            // A version from before there was an Inbox leaves these behind. Until somebody signs in, nobody knows whether they may go.
             if (record.account !== owner) {
+                if (!owner) continue;
                 await database.changeReceived(record.id, () => null);
                 await files.removeFiles(record.id);
             } else if (!record.gone && !isKept(record)) await database.changeReceived(record.id, remembered);
@@ -341,6 +344,7 @@ export class Inbox extends EventTarget {
     #onAccount() {
         const { phase, events } = this.account;
         if ((this.#receiving || this.#asking) && (phase !== 'ready' || events.resting)) return this.#stop();
+        if (this.account.inboxOwner !== this.#owner) this.load().catch((err) => console.error(err));
         if (this.#trusted === this.account.trusted) return;
         this.#trusted = this.account.trusted;
         this.wake();

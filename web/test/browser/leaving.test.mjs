@@ -2,7 +2,7 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from './harness.mjs';
-import { go, item, kept, own, ownId, records, send, until } from './receive.mjs';
+import { change, go, item, kept, own, ownId, records, send, until } from './receive.mjs';
 
 before(() => h.setup());
 after(h.teardown);
@@ -96,7 +96,7 @@ test('what an earlier account left behind is never shown to the next', async () 
     const home = await h.household();
     const page = await h.joined(home);
     await receivedOne(home, page);
-    // As a version from before there was an Inbox leaves it, when another account signs in with it.
+    // As a version from before there was an Inbox leaves it, when this account signs out with it.
     await page.evaluate(() => new Promise((ok) => {
         const request = indexedDB.open('plop');
         request.onsuccess = () => {
@@ -108,6 +108,31 @@ test('what an earlier account left behind is never shown to the next', async () 
     }));
     await page.reload();
     await page.locator('#signInView').waitFor();
-    await until('nothing of it', async () => await recordsOf(page) === 0);
+    await h.sleep(500);
+    assert.equal(await page.getByText('just here').count(), 0);
+    assert.equal(await page.locator('#keptHere').isVisible(), false);
+    await page.click('#useInvite');
+    await page.fill('#invite', h.inviteCode());
+    await page.fill('#username', `next${Date.now().toString(36)}`);
+    await page.fill('#password', 'correct horse battery');
+    await page.click('#passwordButton');
+    await page.click('#askYes');
+    await page.locator('#sendView').waitFor();
     await nothingLeft(page);
+    assert.equal(await recordsOf(page), 0);
+    assert.equal(await page.locator('#inboxList .item').count(), 0);
+});
+
+test('what an earlier account left behind is erased where another is signed in already', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    await receivedOne(home, page);
+    const [{ id }] = await records(page, 'received');
+    await change(page, 'received', id, { account: 'AAAAAAAAAAAAAAAAAAAAAA' });
+    await page.reload();
+    await page.locator('#sendView').waitFor();
+    await nothingLeft(page);
+    assert.equal(await recordsOf(page), 0);
+    await go(page, 'inbox');
+    assert.equal(await page.locator('#inboxList .item').count(), 0);
 });

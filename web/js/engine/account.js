@@ -195,7 +195,7 @@ export class Account extends EventTarget {
     async #signIn(way, fields, name) {
         this.#mayErase = false;
         // With these it's clear at once whose account it is. The others tell after the sign-in.
-        const holder = this.kept ?? await database.get('account');
+        const holder = await this.#holder();
         if (way === 'invite' || (holder?.username && fields.username && fields.username !== holder.username)) await this.#askToErase(holder);
         let username = await this.#startSession(way, fields);
         // After an operator's reset, this device mustn't go on trusting the lost ones.
@@ -238,7 +238,7 @@ export class Account extends EventTarget {
         for (let tries = 1; ; tries++) {
             try {
                 const { challenge, account_id: account } = await request('POST', '/auth/challenge');
-                const holder = this.kept ?? await database.get('account');
+                const holder = await this.#holder();
                 if (holder && holder.id !== account) { // someone else signs in here
                     await this.#askToErase(holder);
                     this.kept = null;
@@ -275,6 +275,14 @@ export class Account extends EventTarget {
             }
         }
         throw new ApiError('no_keys', "This browser can't keep this device's keys.");
+    }
+
+    /** The account whose things are here, if any. An earlier version may have forgotten whose they are. */
+    async #holder() {
+        const known = this.kept ?? await database.get('account');
+        if (known) return known;
+        const left = (await database.allReceived()).find((r) => r.state === 'saved' && !r.gone);
+        return left && { id: left.account };
     }
 
     /** Before the Inbox makes room for another account's. Backing out ends the sign-in. */
@@ -361,6 +369,8 @@ export class Account extends EventTarget {
             if (!this.kept || await database.get('keys')) return;
             const answer = await request('GET', '/devices').catch((err) => err);
             if (answer.code !== 'device_revoked' || answer.keepsReceived) return;
+            const { features = [] } = await request('GET', '/server');
+            if (!features.includes('keep_received')) return; // it couldn't have said so
             this.kept = null;
             await this.#forget();
             this.signedOutWhy = 'removed';
