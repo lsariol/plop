@@ -245,8 +245,7 @@ func isRevoked(ctx context.Context, db store.DB, account, id protocol.ID) (revok
 
 // stateToJoin is what a device registers as: trusted if it's the account's first, otherwise waiting.
 func stateToJoin(ctx context.Context, tx pgx.Tx, account protocol.ID) (string, error) {
-	// A waiting device isn't part of the account yet. A revoked one was: if only those
-	// are left, whoever revoked them all mustn't be able to start over.
+	// Revoked devices count: whoever revoked them all mustn't be able to start over.
 	var others bool
 	err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM devices WHERE account_id = $1 AND state <> 'pending')`, account[:],
@@ -269,14 +268,13 @@ func (s *Store) addDevice(ctx context.Context, tx pgx.Tx, account, id protocol.I
 	return err
 }
 
-// returnDevice updates a device that signs in again. It keeps the name it was given here, and its state,
-// unless it was waiting and nobody is left to approve it.
+// returnDevice updates a device that signs in again; it keeps the name it was given here.
 func (s *Store) returnDevice(ctx context.Context, tx pgx.Tx, account protocol.ID, current Device, r Registration) error {
 	if err := checkNewKey(current, r.KeyStatement); err != nil {
 		return err
 	}
 	state := current.State
-	if state == Pending {
+	if state == Pending { // nobody may be left to approve it
 		var err error
 		if state, err = stateToJoin(ctx, tx, account); err != nil {
 			return err
@@ -383,8 +381,7 @@ func (s *Store) SetKey(ctx context.Context, c Caller, k protocol.KeyStatement) (
 	return d, err
 }
 
-// AddStatements records what the caller signed about other devices, and acts on it: a device holding both
-// approvals becomes trusted, a revoked one is out. It returns the transfers that ended with it.
+// AddStatements records and applies what the caller signed about other devices, and returns the transfers that ended.
 func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protocol.Statement) (ended []Transfer, err error) {
 	if len(statements) == 0 || len(statements) > maxStatementsAtOnce {
 		return nil, Refuse(InvalidRequest, "Send 1 to 1000 statements.")
@@ -493,8 +490,7 @@ func (s *Store) failTransfersOf(ctx context.Context, tx pgx.Tx, account, id prot
 	return slices.Concat(sent, received), err
 }
 
-// Leave forgets the caller. A device someone else revoked stays listed, so that revoking every
-// device and leaving doesn't open the account to whoever registers next.
+// Leave forgets the caller; one that another device revoked stays listed.
 func (s *Store) Leave(ctx context.Context, c Caller) (ended []Transfer, err error) {
 	err = s.inTx(ctx, "remove the device", func(tx pgx.Tx) error {
 		if _, err := lockAccount(ctx, tx, c.Account); err != nil {
@@ -512,7 +508,7 @@ func (s *Store) Leave(ctx context.Context, c Caller) (ended []Transfer, err erro
 			return err
 		}
 		query := `DELETE FROM devices WHERE account_id = $1 AND id = $2`
-		if revokedByOther {
+		if revokedByOther { // else revoking every device and leaving would open the account to whoever registers next
 			query = `DELETE FROM device_sessions WHERE account_id = $1 AND device_id = $2`
 		}
 		_, err := tx.Exec(ctx, query, c.Account[:], c.Device.ID[:])

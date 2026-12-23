@@ -33,8 +33,7 @@ type Caller struct {
 	Device    Device // the device it acts as; empty for a sign-in
 }
 
-// SignIn starts a session that can only register a device, for someone whose password was checked against
-// passwordHash.
+// SignIn starts a session that can only register a device, once a password matched passwordHash.
 func (s *Store) SignIn(ctx context.Context, username, passwordHash string, cookie bool) (token string, err error) {
 	token = newToken()
 	err = s.inTx(ctx, "start a session", func(tx pgx.Tx) error {

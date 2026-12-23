@@ -37,14 +37,12 @@ func (s *Store) chunkPath(t Transfer, n int64) string {
 	return filepath.Join(s.transferDir(t.Account, t.ID), strconv.FormatInt(n, 10))
 }
 
-// PutChunk stores one sealed chunk, and returns once it would survive a crash. t is the transfer as it
-// was read for this request, and size what the client says is coming, or -1. A chunk that's already
-// here or with the destination is read and dropped; stored is then false.
+// PutChunk stores a sealed chunk so it survives a crash; stored is false if it was already here or delivered.
 func (s *Store) PutChunk(ctx context.Context, t Transfer, n int64, body io.Reader, size int64, digest []byte) (_ Transfer, stored bool, err error) {
 	if n < 0 || n >= t.Chunks {
 		return t, false, Refuse(InvalidRequest, "This transfer has no such chunk.")
 	}
-	if size > MaxChunk {
+	if size > MaxChunk { // what the client announced, or -1
 		return t, false, Refuse(TooLarge, "A chunk is at most 16 MiB and 64 KiB.")
 	}
 	// Checked here to refuse before the upload, and again under lock before it counts.
@@ -95,8 +93,7 @@ func (s *Store) PutChunk(ctx context.Context, t Transfer, n int64, body io.Reade
 	return t, err == nil && !there, err
 }
 
-// admitChunk decides whether a chunk may be stored: there reports it needn't be. With a store function
-// the decision is made under lock, and the function runs in the same transaction.
+// admitChunk decides whether a chunk may be stored (there: it needn't be); with store, under lock, and then runs it.
 func (s *Store) admitChunk(ctx context.Context, account, id protocol.ID, n, size int64, store func(tx pgx.Tx, reserved int64) error) (there bool, err error) {
 	err = s.inTx(ctx, "store the chunk", func(tx pgx.Tx) error {
 		t, err := scanTransfer(tx.QueryRow(ctx,
@@ -152,10 +149,9 @@ func (s *Store) admitChunk(ctx context.Context, account, id protocol.ID, n, size
 	return there, err
 }
 
-// reserveChunk returns what a relayed or direct transfer holds of the quota once this chunk is stored:
-// under Relay its chunks at this moment, otherwise all it announced, from its first chunk on.
+// reserveChunk returns what a relayed or direct transfer holds of the quota once this chunk is stored.
 func (s *Store) reserveChunk(ctx context.Context, tx pgx.Tx, t Transfer, p Policy, size int64) (int64, error) {
-	want := t.Bytes
+	want := t.Bytes // all it announced, from its first chunk on
 	if t.policy == Relay {
 		want = t.storedBytes + size
 	}

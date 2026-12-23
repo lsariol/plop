@@ -171,8 +171,7 @@ func (s *Server) signIn(c *call, username, passwordHash string, cookie bool, sta
 	return c.json(status, signInAnswer{username, s.handOver(c, token, cookie)})
 }
 
-// checkPassword returns the hash a password matches, and refuses a wrong one. The refusal isn't signed_out, which would end the session of a client
-// that only mistyped its password in the settings.
+// checkPassword returns the hash a password matches, and refuses a wrong one.
 func (s *Server) checkPassword(c *call, username, password string) (hash string, err error) {
 	if !strings.ContainsRune(username, 0) { // Postgres can't take one
 		if hash, err = s.users.CheckPassword(c.r.Context(), username, password); err != nil {
@@ -182,6 +181,7 @@ func (s *Server) checkPassword(c *call, username, password string) (hash string,
 	ip := request.ClientIP(c.r, s.cfg.TrustedProxy)
 	if hash == "" {
 		s.log.WarnContext(c.r.Context(), "password refused", "user", username, "ip", ip)
+		// Not signed_out, which would end the session of a client that only mistyped it in the settings.
 		return "", storage.Refuse(storage.Forbidden, "The username or password is wrong.")
 	}
 	s.log.InfoContext(c.r.Context(), "password accepted", "user", username, "ip", ip)

@@ -16,8 +16,7 @@ var update = flag.Bool("update", false, "write new vectors to protocol/vectors/v
 
 const vectorsPath = "../../protocol/vectors/v1.json"
 
-// vectors is what every implementation of the protocol is tested against. Sealing is random, so
-// sealed values are to be opened; everything else must come out the same.
+// vectors tests every implementation: sealed values are to be opened, everything else must come out the same.
 type vectors struct {
 	About     string         `json:"about"`
 	Encoding  []tupleVector  `json:"encoding"`

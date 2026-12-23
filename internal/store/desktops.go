@@ -256,8 +256,7 @@ func (s *Store) DeleteDesktop(ctx context.Context, desktopID, userID string) err
 	return nil
 }
 
-// RemoveSignInsAndDesktops takes away everything through which a user's devices reach the older API. Their
-// payloads' records stay.
+// RemoveSignInsAndDesktops ends a user's access through the older API; their payloads' records stay.
 func RemoveSignInsAndDesktops(ctx context.Context, tx pgx.Tx, username string) error {
 	for _, step := range []struct{ what, sql string }{
 		{"end the sessions", `DELETE FROM sessions WHERE username = $1`},
