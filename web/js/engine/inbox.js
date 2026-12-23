@@ -527,6 +527,7 @@ export class Inbox extends EventTarget {
         const total = manifest.files.reduce((sum, f) => sum + f.size, 0);
         await this.#makeRoom(total - run.progress);
         while (pieces.length > 0) {
+            run.attempt.signal.throwIfAborted();
             const { stored, received } = await this.account.call('GET', `/transfers/${id}/chunks`);
             const onServer = inRanges(stored);
             const reported = inRanges(received);
@@ -585,12 +586,12 @@ export class Inbox extends EventTarget {
                     run.underway.delete(piece?.chunk);
                     this.#memory.give(weight);
                 }
-                if (batch.bytes >= CHECKPOINT_BYTES || Date.now() - batch.since >= CHECKPOINT_TIME) await save().catch((err) => { problem ??= err; });
+                const isDue = batch.bytes >= CHECKPOINT_BYTES || Date.now() - batch.since >= CHECKPOINT_TIME;
+                if (isDue && !run.over) await save().catch((err) => { problem ??= err; });
             }
         };
         await Promise.all(Array.from({ length: CHUNKS_AT_ONCE }, work));
-        if (run.over) return;
-        await save();
+        if (!run.over) await save(); // else the worker is gone
         signal.throwIfAborted();
         if (problem) throw problem;
     }
