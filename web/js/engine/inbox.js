@@ -286,7 +286,9 @@ export class Inbox extends EventTarget {
     /** Removes the files that no record knows, as after Plop was closed while it deleted some. */
     async #sweep(all) {
         const keep = new Set(all.filter((r) => !r.gone && ['receiving', 'saved'].includes(r.state)).map((r) => r.id));
-        await this.#worker.call('sweep', { keep }).catch((err) => console.warn('storage: the cleanup failed', err));
+        await this.#worker.call('sweep', { keep }).catch((err) => {
+            if (err.code !== 'stopped') console.warn('storage: the cleanup failed', err);
+        });
     }
 
     /** The person or the network is back. */
