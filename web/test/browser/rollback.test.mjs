@@ -2,7 +2,7 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from './harness.mjs';
-import { kept, own, ownId, send as sendTo, until } from './receive.mjs';
+import { kept, own, ownId, records, send as sendTo, until } from './receive.mjs';
 
 const V050 = { exe: 'plop-v0.5.0', version: 'v0.5.0' };
 const V060 = { version: 'v0.6.0' };
@@ -84,7 +84,7 @@ async function phoneWithOne() {
     const page = await h.joined(home);
     const id = await ownId(home);
     await sendTo(home, id, { text: 'kept for later', files: [{ name: 'a.bin', size: 1000 }] });
-    await page.locator('#inboxTab .count').waitFor();
+    await until('the PC was told', async () => (await records(page, 'received'))[0]?.answered);
     return { home, page, id };
 }
 

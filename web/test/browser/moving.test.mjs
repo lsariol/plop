@@ -160,14 +160,15 @@ function closeAtComplete(page) {
         };
     });
 }
-/** Has the browser take a while to look up files from the next page on. */
-const slowly = (context) => context.addInitScript(() => {
+/** Has a browser take a while to look up files. */
+const slowFiles = (ms) => {
     const { getDirectoryHandle } = FileSystemDirectoryHandle.prototype;
     FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function slowly(...args) {
-        await new Promise((ok) => { setTimeout(ok, 800); });
+        await new Promise((ok) => { setTimeout(ok, ms); });
         return getDirectoryHandle.apply(this, args);
     };
-});
+};
+const slowly = (context) => context.addInitScript(slowFiles, 800);
 const canceled = () => h.line.requests.filter((r) => r.endsWith('/cancel'));
 
 test('closed with one of several at the PC already and another halfway: each arrives once', async () => {
@@ -216,6 +217,7 @@ test('closed right after all of it was sent, then stopped: it is canceled', asyn
         res.writeHead(503).end();
         return true;
     };
+    await slowly(context); // or else it's sent again before it can be stopped
     const next = await open(context);
     await next.click('#movingStop');
     await next.locator('#moving').waitFor({ state: 'hidden' });
@@ -340,8 +342,10 @@ test('stopped and moved again without a connection, though the PC had it already
     await until('the PC has it', async () => (await received(home)).length === 1);
     await page.click('#movingStop');
     await page.locator('#moving').waitFor({ state: 'hidden' });
+    await page.evaluate(slowFiles, 3000); // so the server's answer comes before it's sent
     await moveAll(page);
     h.restore();
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await isEmpty(page);
     await h.sleep(1000);
     assert.deepEqual(await texts(home), ['mine']);
@@ -644,7 +648,9 @@ for (const [what, begin, signedIn] of [
         });
         await page.click('#moveYes');
         for (const id of ['[value=no]', '#moveWithout']) assert.equal(await page.locator(`#moveDialog ${id}`).isDisabled(), true);
-        for (let i = 0; i < 3; i++) await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('#moveDialog').isVisible(), true);
+        for (let i = 0; i < 2; i++) await page.keyboard.press('Escape'); // the browser itself may close it now
         if (signedIn) {
             await page.locator('#waitDialog').waitFor();
             await page.locator('#waitWhy', { hasText: 'Waiting for Desk PC to confirm' }).waitFor();
