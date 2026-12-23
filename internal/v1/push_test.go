@@ -452,7 +452,7 @@ func TestRefusedSubscriptions(t *testing.T) {
 	}
 	for _, endpoint := range []any{
 		nil, "", 5, "http://web.push.apple.com/x", "https://user@web.push.apple.com/x", "https://web.push.apple.com:8443/x", "https://web.push.apple.com./x",
-		"https://WEB.push.apple.com/x", "https://evilpush.apple.com/x", "https://web.push.apple.com.evil.test/x", "https://127.0.0.1/x", "https://[::1]/x", "https://sparkdb/x",
+		"https://WEB.push.apple.com/x", "https://evilpush.apple.com/x", "https://web.push.apple.com.evil.test/x", "https://127.0.0.1/x", "https://[::1]/x", "https://database/x",
 		"https://web.push.apple.com/" + strings.Repeat("x", 3000), "https://web.push.apple.com/\x00",
 	} {
 		try(object{"endpoint": endpoint}).refused(400, "invalid_request")

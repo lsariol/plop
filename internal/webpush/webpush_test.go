@@ -122,7 +122,7 @@ func TestEndpoints(t *testing.T) {
 		"https://fcm.googleapis.com:443/x", "https://fcm.googleapis.com:8443/x", "https://fcm.googleapis.com:/x", "https://fcm.googleapis.com:22/x",
 		"https://fcm.googleapis.com./x", "https://web.push.apple.com./x", "https://fcm.googleapis.com../x",
 		"https://FCM.googleapis.com/x", "https://web.PUSH.apple.com/x",
-		"https://127.0.0.1/x", "https://2130706433/x", "https://[::1]/x", "https://[::ffff:10.0.0.1]/x", "https://10.0.0.1/x", "https://localhost/x", "https://sparkdb/x",
+		"https://127.0.0.1/x", "https://2130706433/x", "https://[::1]/x", "https://[::ffff:10.0.0.1]/x", "https://10.0.0.1/x", "https://localhost/x", "https://database/x",
 		"https://fcm.googleapis.com.evil.test/x", "https://xfcm.googleapis.com/x", "https://a.fcm.googleapis.com/x", "https://googleapis.com/x", "https://storage.googleapis.com/x",
 		"https://evilpush.apple.com/x", "https://push.apple.com/x", "https://.push.apple.com/x", "https://a..push.apple.com/x", "https://web.push.apple.com.evil.test/x",
 		"https://-.push.apple.com/x", "https://a_b.push.apple.com/x", "https://web.push.аpple.com/x",
