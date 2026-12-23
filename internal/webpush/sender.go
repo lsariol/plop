@@ -85,6 +85,7 @@ func newClient() *http.Client {
 type Failure struct {
 	Gone       bool // the push service has forgotten the subscription
 	Retry      bool // it surely wasn't accepted, and may be later
+	Unclear    bool // it was sent whole but not answered: another try could wake the device twice
 	RetryAfter time.Duration
 	err        error
 }
@@ -127,8 +128,8 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, message []byte, ttl
 
 	resp, err := s.Client.Do(req)
 	if err != nil {
-		// Once it was sent whole, it may have been accepted: trying again could wake the device twice.
-		return &Failure{Retry: !written.Load(), err: withoutAddress(service, err)}
+		unclear := written.Load()
+		return &Failure{Retry: !unclear, Unclear: unclear, err: withoutAddress(service, err)}
 	}
 	defer resp.Body.Close()
 	io.CopyN(io.Discard, resp.Body, maxAnswer) // so the connection can be used again

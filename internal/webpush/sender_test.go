@@ -174,7 +174,7 @@ func TestUnclearOutcomes(t *testing.T) {
 	sender, service := newSender(t)
 	sub := webpushtest.NewBrowser(t).Subscription(endpoint)
 	service.Answer(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
-	if f := failure(t, sender.Send(context.Background(), sub, nil, time.Hour)); f.Retry {
+	if f := failure(t, sender.Send(context.Background(), sub, nil, time.Hour)); f.Retry || !f.Unclear {
 		t.Error("a push that may have been accepted would be sent again")
 	}
 
