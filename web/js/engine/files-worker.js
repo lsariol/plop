@@ -34,6 +34,7 @@ class Incoming {
     /** Runs something with an open file, which stays open until the next flush. */
     async #with(number, act) {
         for (;;) {
+            this.stopped.signal.throwIfAborted(); // nothing would close a file opened from here on
             if (!this.#open.has(number)) this.#open.set(number, this.#openFile(number));
             const opening = this.#open.get(number);
             let handle;
