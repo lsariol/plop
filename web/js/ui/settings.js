@@ -1,15 +1,17 @@
-// Settings: the account's devices, the password, and leaving.
+// Settings: the account's devices, where things go, notifications, what's kept here, the password, and leaving.
 
 import { clientName } from '../engine/api.js';
 import { shortId } from '../engine/account.js';
+import { hasDefaults } from '../engine/destinations.js';
 import { platformName } from '../engine/platform.js';
 import { $, ask, busy, el, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
-import { ago, duration, names, problem, size } from './words.js';
+import { CANNOT_RECEIVE } from './inbox.js';
+import { ago, count, duration, names, presence, problem, size, thisDevice } from './words.js';
 
 /** What a device says it is and the part of its ID that nobody can make up. */
 export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
-export function createSettings({ account, introductions, outbox, composer, compare, invite, tell }) {
+export function createSettings({ account, introductions, outbox, inbox, push, composer, compare, invite, tell }) {
     let removing = null;
     let renaming = null;
 
@@ -121,10 +123,89 @@ export function createSettings({ account, introductions, outbox, composer, compa
                 setText(row.querySelectorAll('.row-text')[1], stateOf(d));
                 const online = row.querySelector(':scope > span');
                 if (!online) return;
-                setText(online, d.online ? 'Online' : 'Offline');
+                setText(online, presence(d));
                 online.className = d.online ? 'online' : 'offline';
             });
     }
+
+    // ─── Where things go ──────────────────────────────────────────────────
+
+    /** Fills a list of devices to choose from, whose first entry stands for none of them. */
+    function renderChoice(select, devices, chosen, none) {
+        const options = [{ id: '', name: none }, ...devices];
+        // One that can't be sent to right now stays the choice.
+        if (chosen && !devices.some((d) => d.id === chosen)) options.push({ id: chosen, name: account.nameOf(chosen) });
+        updateList(select, options, (d) => d.id, (d) => el('option', { value: d.id }), (option, d) => setText(option, d.name));
+        if (document.activeElement !== select) select.value = chosen ?? '';
+    }
+
+    function renderSending() {
+        const isKnown = hasDefaults(account);
+        show($('sendingSettings'), isKnown);
+        if (!isKnown) return;
+        const devices = account.devices.filter((d) => d.id === account.me || account.canSendTo(d.id)).sort((a, b) => a.name.localeCompare(b.name));
+        const common = account.info.default_destination;
+        setText($('ownDestinationLabel'), `${thisDevice()} sends to`);
+        renderChoice($('ownDestination'), devices.filter((d) => d.id !== account.me), account.own.default_destination,
+            common && common !== account.me ? `The same as all your devices (${account.nameOf(common)})` : 'The same as all your devices');
+        renderChoice($('commonDestination'), devices, common, 'Ask each time');
+    }
+
+    const onChoice = (select, act) => select.addEventListener('change', async () => {
+        try {
+            await act(select.value || null);
+        } catch (err) {
+            tell(problem(err));
+        } finally {
+            select.blur();
+            renderSending();
+        }
+    });
+    onChoice($('ownDestination'), (id) => account.setDefaultDestination(account.me, id));
+    onChoice($('commonDestination'), (id) => account.setCommonDestination(id));
+
+    // ─── Notifications ────────────────────────────────────────────────────
+
+    const NOTIFICATIONS = {
+        unknown: "Plop couldn't ask your server about this yet.",
+        server: "Your server can't send notifications. It may need an update, or its operator has to turn them on.",
+        browser: "This browser can't show notifications from Plop. Open Plop to see what arrived.",
+        install: 'They only work from the home screen. Open Plop in Safari, tap Share, then Add to Home Screen, and open it from there.',
+        blocked: `They're turned off for Plop in ${thisDevice().toLowerCase()}'s settings. Allow them there, then open Plop again.`,
+        off: "Plop can tell you when something arrives while it isn't open.",
+        on: `${thisDevice()} tells you when something arrives while Plop isn't open.`,
+    };
+
+    function renderNotifications() {
+        const { state } = push;
+        const receives = inbox.canReceive !== false;
+        setText($('notificationsText'), receives ? NOTIFICATIONS[state] : 'Nothing can be sent to this browser, so there is nothing to tell.');
+        show($('notificationsButton'), receives && (state === 'on' || state === 'off'));
+        setText($('notificationsButton'), state === 'on' ? 'Turn off notifications' : 'Turn on notifications');
+        show($('previews'), receives && state === 'on');
+        $('showsWhat').checked = push.showsWhat;
+    }
+
+    $('notificationsButton').addEventListener('click', () => run($('notificationsButton'), () => (push.state === 'on' ? push.turnOff() : push.turnOn())));
+    $('showsWhat').addEventListener('change', () => push.showWhat($('showsWhat').checked));
+
+    // ─── What's kept here ─────────────────────────────────────────────────
+
+    function renderReceived() {
+        const { saved } = inbox;
+        const held = saved.reduce((sum, item) => sum + item.size, 0);
+        const most = account.own?.capabilities?.max_file_bytes;
+        const about = saved.length === 0 ? 'Nothing right now.' : `${count(saved.length, 'thing', 'things')}, ${size(held)} on this device.`;
+        setText($('receivedText'), inbox.canReceive === false ? CANNOT_RECEIVE : `${about}${most ? ` It takes files up to ${size(most)}.` : ''}`);
+        show($('deleteReceived'), saved.length > 0);
+    }
+
+    $('deleteReceived').addEventListener('click', () => run($('deleteReceived'), async () => {
+        const all = inbox.saved.map((item) => item.id);
+        if (!await ask('Delete everything received here?', `Your Inbox on this device is emptied for good: ${count(all.length, 'thing', 'things')}. Your other devices keep what they have.`, 'Delete all', true)) return;
+        await inbox.delete(all);
+        refocus($('receivedTitle'));
+    }));
 
     // ─── Account ──────────────────────────────────────────────────────────
 
@@ -161,8 +242,8 @@ export function createSettings({ account, introductions, outbox, composer, compa
 
     /** Signing out leaves nothing to read here. Asks first if that would lose something. */
     async function maySignOut() {
-        if (composer.isEmpty && outbox.sends.every((s) => s.state === 'delivered')) return true;
-        return ask('Sign out?', `Your draft and the list of what you sent are erased from this device.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} What's waiting for a device that's offline still arrives.`, 'Sign out');
+        if (composer.isEmpty && outbox.sends.every((s) => s.state === 'delivered') && inbox.saved.length === 0) return true;
+        return ask('Sign out?', `Your draft, the list of what you sent and everything received here are erased from this device.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} What's waiting for a device that's offline still arrives.`, 'Sign out');
     }
 
     $('addDevice').addEventListener('click', () => invite.start());
@@ -177,10 +258,11 @@ export function createSettings({ account, introductions, outbox, composer, compa
         await account.signOut();
         composer.erase();
         await outbox.clear();
+        await inbox.clear();
     }));
     $('leave').addEventListener('click', () => run($('leave'), async () => {
         const dependents = account.dependents().map((d) => `“${d.name}”`);
-        const text = `Plop forgets everything here.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} To use it again, this device has to be added like a new one.`
+        const text = `Plop forgets everything here, and deletes what was received on this device.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} To use it again, this device has to be added like a new one.`
             + (dependents.length > 0 ? ` ${names(dependents)} know each other only through this device: afterwards they can't send to each other until you compare a number there.` : '');
         if (!await ask('Remove this device from your account?', text, 'Remove', true)) return;
         await stopSending();
@@ -206,6 +288,9 @@ export function createSettings({ account, introductions, outbox, composer, compa
         render() {
             if (account.phase !== 'ready') return;
             renderDevices();
+            renderSending();
+            renderNotifications();
+            renderReceived();
             renderFacts();
         },
     };

@@ -34,6 +34,9 @@ export function setText(element, text) {
     if (element.textContent !== text) element.textContent = text;
 }
 
+/** Says something to a screen reader only. */
+export const announce = (text) => setText($('status'), text);
+
 /** Shows a problem below a form, or clears it. */
 export function setError(element, text) {
     setText(element, text ?? '');
