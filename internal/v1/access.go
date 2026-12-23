@@ -141,6 +141,9 @@ func (s *Server) authorizeEnd(c *call, who access) error {
 	case who != eitherEnd && who != sender && who != destination:
 		return fmt.Errorf("v1: access %d isn't handled", who)
 	}
+	if isDestination {
+		s.heardAbout(t)
+	}
 	c.transfer = t
 	return nil
 }

@@ -140,6 +140,7 @@ func (s *Server) streamEvents(c *call) error {
 		ws.Close() // shutting down
 		return nil
 	}
+	defer s.lookForPushes() // for what it didn't get to
 	defer s.hub.remove(conn)
 	log := s.log.With("user", c.caller.Username, "device_id", device.ID.String())
 	log.InfoContext(c.r.Context(), "events connected")

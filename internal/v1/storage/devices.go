@@ -41,17 +41,25 @@ type Device struct {
 	State    string      `json:"state"`
 	protocol.KeyStatement
 	Capabilities json.RawMessage `json:"capabilities"`
-	Online       bool            `json:"online"` // filled in by who knows the connections
-	CreatedAt    time.Time       `json:"created_at"`
-	LastSeenAt   time.Time       `json:"last_seen_at"`
+	// DefaultDestination is where it sends unless its person picks another; nil: where the account says.
+	DefaultDestination *protocol.ID `json:"default_destination"`
+	Push               bool         `json:"push"`   // these two are filled in by who knows
+	Online             bool         `json:"online"` // the server's key and the connections
+	CreatedAt          time.Time    `json:"created_at"`
+	LastSeenAt         time.Time    `json:"last_seen_at"`
+
+	PushKey []byte `json:"-"` // the server's key its push subscription was made with; nil without one
 }
 
-const deviceColumns = `id, kind, platform, name, state, sign_pub, enc_pub, key_no, key_sig, capabilities, created_at, last_seen_at`
+const deviceColumns = `id, kind, platform, name, state, sign_pub, enc_pub, key_no, key_sig, capabilities, created_at, last_seen_at,
+	default_destination, (SELECT server_key FROM push_subscriptions p WHERE p.account_id = devices.account_id AND p.device_id = devices.id)`
 
 func scanDevice(row pgx.Row) (d Device, err error) {
+	var to protocol.ID
 	err = row.Scan(idColumn{&d.ID}, &d.Kind, &d.Platform, &d.Name, &d.State,
 		(*[]byte)(&d.SignPub), (*[]byte)(&d.EncPub), &d.KeyNo, (*[]byte)(&d.Sig),
-		(*[]byte)(&d.Capabilities), &d.CreatedAt, &d.LastSeenAt)
+		(*[]byte)(&d.Capabilities), &d.CreatedAt, &d.LastSeenAt, idColumn{&to}, &d.PushKey)
+	d.DefaultDestination = idOrNull(to)
 	d.CreatedAt, d.LastSeenAt = d.CreatedAt.UTC().Truncate(time.Second), d.LastSeenAt.UTC().Truncate(time.Second)
 	return d, err
 }
@@ -262,7 +270,8 @@ func (s *Store) addDevice(ctx context.Context, tx pgx.Tx, account, id protocol.I
 		return err
 	}
 	_, err = tx.Exec(ctx,
-		`INSERT INTO devices (account_id, `+deviceColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)`,
+		`INSERT INTO devices (account_id, id, kind, platform, name, state, sign_pub, enc_pub, key_no, key_sig, capabilities, created_at, last_seen_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)`,
 		account[:], id[:], r.Kind, r.Platform, r.Name, state,
 		[]byte(r.SignPub), []byte(r.EncPub), int64(r.KeyNo), []byte(r.Sig), string(r.Capabilities), s.now())
 	return err
@@ -306,6 +315,7 @@ func (s *Store) Devices(ctx context.Context, c Caller) ([]Device, []protocol.Sta
 				return nil, nil, dbError("read the pairing device", err)
 			}
 			if err == nil {
+				d.DefaultDestination = nil // it may name a third device
 				devices = append(devices, d)
 			}
 		}
@@ -332,17 +342,57 @@ func (s *Store) Devices(ctx context.Context, c Caller) ([]Device, []protocol.Sta
 	return devices, statements, dbError("list the statements", err)
 }
 
-// Rename names any of the account's devices.
-func (s *Store) Rename(ctx context.Context, account, id protocol.ID, name string) (Device, error) {
-	if err := checkName(name); err != nil {
-		return Device{}, err
+// DeviceChange is what a device's settings should become; a field left out stays as it is.
+type DeviceChange struct {
+	Name               Optional[string]      `json:"name"`
+	DefaultDestination Optional[protocol.ID] `json:"default_destination"`
+}
+
+// ChangeDevice changes the settings of any of the account's devices.
+func (s *Store) ChangeDevice(ctx context.Context, c Caller, id protocol.ID, change DeviceChange) (d Device, err error) {
+	if change.Name.Given {
+		if change.Name.Value == nil {
+			return d, Refuse(InvalidRequest, "A device needs a name.")
+		}
+		if err := checkName(*change.Name.Value); err != nil {
+			return d, err
+		}
 	}
-	d, err := scanDevice(s.pool.QueryRow(ctx,
-		`UPDATE devices SET name = $3 WHERE account_id = $1 AND id = $2 RETURNING `+deviceColumns, account[:], id[:], name))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return d, Refuse(NotFound, "There's no such device.")
-	}
-	return d, dbError("rename the device", err)
+	err = s.inTx(ctx, "change the device", func(tx pgx.Tx) error {
+		if err := lockAsTrusted(ctx, tx, c); err != nil {
+			return err
+		}
+		d, err = getDevice(ctx, tx, c.Account, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Refuse(NotFound, "There's no such device.")
+		}
+		if err != nil {
+			return err
+		}
+		if change.Name.Given {
+			d.Name = *change.Name.Value
+		}
+		if change.DefaultDestination.Given {
+			d.DefaultDestination = change.DefaultDestination.Value
+		}
+		var column []byte
+		if to := d.DefaultDestination; to != nil {
+			column = to[:]
+			if *to == id {
+				return Refuse(InvalidRequest, "A device can't be its own default destination.")
+			}
+			if change.DefaultDestination.Given {
+				if _, err := destinationDevice(ctx, tx, c.Account, *to); err != nil {
+					return err
+				}
+			}
+		}
+		d, err = scanDevice(tx.QueryRow(ctx,
+			`UPDATE devices SET name = $3, default_destination = $4 WHERE account_id = $1 AND id = $2 RETURNING `+deviceColumns,
+			c.Account[:], id[:], d.Name, column))
+		return err
+	})
+	return d, err
 }
 
 // SetCapabilities records what the caller can do now.
@@ -381,10 +431,16 @@ func (s *Store) SetKey(ctx context.Context, c Caller, k protocol.KeyStatement) (
 	return d, err
 }
 
-// AddStatements records and applies what the caller signed about other devices, and returns the transfers that ended.
-func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protocol.Statement) (ended []Transfer, err error) {
+// Removal is what went along with devices that were shut out.
+type Removal struct {
+	Ended          []Transfer
+	AccountDefault bool // the account's default destination was one of them
+}
+
+// AddStatements records and applies what the caller signed about other devices.
+func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protocol.Statement) (out Removal, err error) {
 	if len(statements) == 0 || len(statements) > maxStatementsAtOnce {
-		return nil, Refuse(InvalidRequest, "Send 1 to 1000 statements.")
+		return out, Refuse(InvalidRequest, "Send 1 to 1000 statements.")
 	}
 	err = s.inTx(ctx, "save the statements", func(tx pgx.Tx) error {
 		if _, err := lockAccount(ctx, tx, c.Account); err != nil {
@@ -410,38 +466,39 @@ func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protoc
 			if err != nil {
 				return err
 			}
-			ended = append(ended, more...)
+			out.Ended = append(out.Ended, more.Ended...)
+			out.AccountDefault = out.AccountDefault || more.AccountDefault
 		}
 		return nil
 	})
-	return ended, err
+	return out, err
 }
 
 // addStatement checks, saves and applies one statement by a device. The caller holds the account's lock.
-func (s *Store) addStatement(ctx context.Context, tx pgx.Tx, account, by protocol.ID, st protocol.Statement) ([]Transfer, error) {
+func (s *Store) addStatement(ctx context.Context, tx pgx.Tx, account, by protocol.ID, st protocol.Statement) (out Removal, err error) {
 	if st.By != by {
-		return nil, Refuse(Forbidden, "A device can only send statements it signed itself.")
+		return out, Refuse(Forbidden, "A device can only send statements it signed itself.")
 	}
 	if st.IssuedAt > maxSafeInteger {
-		return nil, Refuse(InvalidRequest, "issued_at must be a time in seconds.")
+		return out, Refuse(InvalidRequest, "issued_at must be a time in seconds.")
 	}
 	if st.Verify(account) != nil {
-		return nil, Refuse(InvalidSignature, "A statement's signature is wrong.")
+		return out, Refuse(InvalidSignature, "A statement's signature is wrong.")
 	}
 	if st.Kind == protocol.Approval {
 		if st.Subject == by {
-			return nil, Refuse(InvalidRequest, "A device can't approve itself.")
+			return out, Refuse(InvalidRequest, "A device can't approve itself.")
 		}
 		// Not device_revoked: that code tells the caller to erase its own keys.
 		if revoked, err := isRevoked(ctx, tx, account, st.Subject); err != nil {
-			return nil, err
+			return out, err
 		} else if revoked {
-			return nil, Refuse(Conflict, "A removed device can't be approved again; it has to register with new keys.")
+			return out, Refuse(Conflict, "A removed device can't be approved again; it has to register with new keys.")
 		}
 		if _, err := getDevice(ctx, tx, account, st.Subject); errors.Is(err, pgx.ErrNoRows) {
-			return nil, Refuse(NotFound, "There's no such device.")
+			return out, Refuse(NotFound, "There's no such device.")
 		} else if err != nil {
-			return nil, err
+			return out, err
 		}
 	}
 	if _, err := tx.Exec(ctx,
@@ -449,12 +506,12 @@ func (s *Store) addStatement(ctx context.Context, tx pgx.Tx, account, by protoco
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
 		account[:], string(st.Kind), st.By[:], st.Subject[:], []byte(st.SignPub), int64(st.IssuedAt), []byte(st.Sig), s.now(),
 	); err != nil {
-		return nil, err
+		return out, err
 	}
 	if st.Kind == protocol.Revocation {
 		return s.revoke(ctx, tx, account, st.Subject)
 	}
-	_, err := tx.Exec(ctx,
+	_, err = tx.Exec(ctx,
 		`UPDATE devices d SET state = 'trusted'
           WHERE d.account_id = $1 AND d.id IN ($2, $3) AND d.state = 'pending' AND EXISTS (
                 SELECT 1 FROM devices o
@@ -462,23 +519,39 @@ func (s *Store) addStatement(ctx context.Context, tx pgx.Tx, account, by protoco
                   JOIN statements taken ON taken.account_id = $1 AND taken.kind = 'approval' AND taken.by_id = d.id AND taken.subject_id = o.id
                  WHERE o.account_id = $1 AND o.state = 'trusted')`,
 		account[:], by[:], st.Subject[:])
-	return nil, err
+	return out, err
 }
 
 // revoke shuts a device out and ends its unfinished transfers. Its sessions stay, to be told why.
-func (s *Store) revoke(ctx context.Context, tx pgx.Tx, account, id protocol.ID) ([]Transfer, error) {
-	if _, err := tx.Exec(ctx, `UPDATE devices SET state = 'revoked' WHERE account_id = $1 AND id = $2`, account[:], id[:]); err != nil {
-		return nil, err
+func (s *Store) revoke(ctx context.Context, tx pgx.Tx, account, id protocol.ID) (out Removal, err error) {
+	for _, sql := range []string{
+		`UPDATE devices SET state = 'revoked' WHERE account_id = $1 AND id = $2`,
+		`DELETE FROM pairings WHERE account_id = $1 AND maker_id = $2`,
+		`DELETE FROM pairing_messages WHERE account_id = $1 AND (device_id = $2 OR peer_id = $2)`,
+		`DELETE FROM push_subscriptions WHERE account_id = $1 AND device_id = $2`,
+	} {
+		if _, err := tx.Exec(ctx, sql, account[:], id[:]); err != nil {
+			return out, err
+		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM pairings WHERE account_id = $1 AND maker_id = $2`, account[:], id[:]); err != nil {
-		return nil, err
-	}
+	return s.detach(ctx, tx, account, id)
+}
+
+// detach ends the unfinished transfers of a device that's going, and clears the defaults that name it.
+func (s *Store) detach(ctx context.Context, tx pgx.Tx, account, id protocol.ID) (out Removal, err error) {
 	if _, err := tx.Exec(ctx,
-		`DELETE FROM pairing_messages WHERE account_id = $1 AND (device_id = $2 OR peer_id = $2)`, account[:], id[:],
+		`UPDATE devices SET default_destination = NULL WHERE account_id = $1 AND default_destination = $2`, account[:], id[:],
 	); err != nil {
-		return nil, err
+		return out, err
 	}
-	return s.failTransfersOf(ctx, tx, account, id)
+	tag, err := tx.Exec(ctx,
+		`UPDATE accounts SET default_destination = NULL WHERE id = $1 AND default_destination = $2`, account[:], id[:])
+	if err != nil {
+		return out, err
+	}
+	out.AccountDefault = tag.RowsAffected() > 0
+	out.Ended, err = s.failTransfersOf(ctx, tx, account, id)
+	return out, err
 }
 
 func (s *Store) failTransfersOf(ctx context.Context, tx pgx.Tx, account, id protocol.ID) ([]Transfer, error) {
@@ -491,7 +564,7 @@ func (s *Store) failTransfersOf(ctx context.Context, tx pgx.Tx, account, id prot
 }
 
 // Leave forgets the caller; one that another device revoked stays listed.
-func (s *Store) Leave(ctx context.Context, c Caller) (ended []Transfer, err error) {
+func (s *Store) Leave(ctx context.Context, c Caller) (out Removal, err error) {
 	err = s.inTx(ctx, "remove the device", func(tx pgx.Tx) error {
 		if _, err := lockAccount(ctx, tx, c.Account); err != nil {
 			return err
@@ -504,7 +577,7 @@ func (s *Store) Leave(ctx context.Context, c Caller) (ended []Transfer, err erro
 		).Scan(&revokedByOther); err != nil {
 			return err
 		}
-		if ended, err = s.failTransfersOf(ctx, tx, c.Account, c.Device.ID); err != nil {
+		if out, err = s.detach(ctx, tx, c.Account, c.Device.ID); err != nil {
 			return err
 		}
 		query := `DELETE FROM devices WHERE account_id = $1 AND id = $2`
@@ -514,5 +587,5 @@ func (s *Store) Leave(ctx context.Context, c Caller) (ended []Transfer, err erro
 		_, err := tx.Exec(ctx, query, c.Account[:], c.Device.ID[:])
 		return err
 	})
-	return ended, err
+	return out, err
 }

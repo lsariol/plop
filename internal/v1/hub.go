@@ -37,7 +37,11 @@ type conn struct {
 	tokenHash []byte
 	ws        *websocket.Conn
 	send      chan []byte
-	trusted   bool // guarded by the hub's lock
+
+	// These are guarded by the hub's lock.
+	trusted bool
+	since   time.Time
+	heardOf map[protocol.ID]time.Time // when it last did something about a transfer that isn't over
 
 	closing   chan struct{} // closed to make the writer finish, with code set
 	closeOnce sync.Once
@@ -49,7 +53,8 @@ type conn struct {
 func newConn(ws *websocket.Conn, key connKey, tokenHash []byte, trusted bool) *conn {
 	return &conn{
 		key: key, tokenHash: tokenHash, ws: ws, trusted: trusted,
-		send: make(chan []byte, sendBuffer), closing: make(chan struct{}), gone: make(chan struct{}),
+		heardOf: make(map[protocol.ID]time.Time),
+		send:    make(chan []byte, sendBuffer), closing: make(chan struct{}), gone: make(chan struct{}),
 	}
 }
 
@@ -89,6 +94,7 @@ func (c *conn) heard() { c.ws.SetReadDeadline(time.Now().Add(c.silence)) }
 type hub struct {
 	check     func(tokenHash []byte) (trusted bool, code int)
 	heartbeat time.Duration
+	now       func() time.Time
 	log       *slog.Logger
 
 	mu      sync.Mutex
@@ -97,8 +103,8 @@ type hub struct {
 	writers sync.WaitGroup
 }
 
-func newHub(check func([]byte) (bool, int), heartbeat time.Duration, log *slog.Logger) *hub {
-	return &hub{check: check, heartbeat: heartbeat, log: log, conns: make(map[connKey]*conn)}
+func newHub(check func([]byte) (bool, int), heartbeat time.Duration, now func() time.Time, log *slog.Logger) *hub {
+	return &hub{check: check, heartbeat: heartbeat, now: now, log: log, conns: make(map[connKey]*conn)}
 }
 
 // add takes over the socket, replacing the device's earlier connection. It refuses during shutdown.
@@ -112,6 +118,7 @@ func (h *hub) add(c *conn) bool {
 	if h.closed {
 		return false
 	}
+	c.since = h.now()
 	old := h.conns[c.key]
 	h.conns[c.key] = c
 	h.writers.Add(1)
@@ -144,6 +151,38 @@ func (h *hub) online(key connKey) bool {
 	defer h.mu.Unlock()
 	c := h.conns[key]
 	return c != nil && !c.isClosing()
+}
+
+// heardAbout notes that a connected device is busy with a transfer.
+func (h *hub) heardAbout(key connKey, transfer protocol.ID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[key]; c != nil {
+		c.heardOf[transfer] = h.now()
+	}
+}
+
+// forgetTransfer drops what heardAbout noted, once the transfer is over.
+func (h *hub) forgetTransfer(key connKey, transfer protocol.ID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[key]; c != nil {
+		delete(c.heardOf, transfer)
+	}
+}
+
+// lastHeard returns when a connected device last did something about a transfer, or else connected.
+func (h *hub) lastHeard(key connKey, transfer protocol.ID) (online bool, at time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.conns[key]
+	if c == nil || c.isClosing() {
+		return false, time.Time{}
+	}
+	if at, ok := c.heardOf[transfer]; ok {
+		return true, at
+	}
+	return true, c.since
 }
 
 func (h *hub) toDevice(key connKey, event any) {

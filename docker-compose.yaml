@@ -25,6 +25,7 @@ services:
       LOG_LEVEL: info
       TRUSTED_PROXY: true
       PUBLIC_ORIGIN: https://plop.mobasity.com
+      WEBPUSH_SECRET: ${PLOP_WEBPUSH_SECRET}
     volumes:
       - payloads:/var/plop/payloads
     healthcheck:

@@ -18,11 +18,8 @@ const (
 	cookieMaxAge = 400 * 24 * 60 * 60
 
 	// protocolRevision goes up with every addition to the protocol.
-	protocolRevision = 1
+	protocolRevision = 2
 )
-
-// features are the optional parts of the protocol this server has.
-var features = []string{"direct"}
 
 // stunServers tell a device its own public address, for the direct route.
 var stunServers = []string{"stun:stun.cloudflare.com:3478"}
@@ -32,11 +29,11 @@ func (s *Server) getServer(c *call) error {
 	for kind, v := range s.cfg.Oldest {
 		oldest[kind] = v.String()
 	}
-	return c.json(http.StatusOK, map[string]any{
+	answer := map[string]any{
 		"version":  s.cfg.Version,
 		"protocol": 1,
 		"revision": protocolRevision,
-		"features": features,
+		"features": []string{"direct"},
 		"limits": map[string]int64{
 			"chunk_bytes":           storage.MaxChunk,
 			"request_bytes":         maxBody,
@@ -44,7 +41,11 @@ func (s *Server) getServer(c *call) error {
 		},
 		"oldest_clients": oldest,
 		"stun":           stunServers,
-	})
+	}
+	if s.push != nil {
+		answer["features"], answer["push_key"] = []string{"direct", "push"}, protocol.Bytes(s.push.PublicKey())
+	}
+	return c.json(http.StatusOK, answer)
 }
 
 // setCookie keeps a token in the browser; an empty one clears it.
@@ -225,7 +226,7 @@ func (s *Server) logout(c *call) error {
 		return err
 	}
 	s.clearCookie(c)
-	s.hub.recheck(c.caller.Account)
+	s.devicesChanged(c.caller.Account)
 	return c.noContent()
 }
 
@@ -263,6 +264,24 @@ func (s *Server) getAccount(c *call) error {
 	if err != nil {
 		return err
 	}
+	return c.json(http.StatusOK, account)
+}
+
+func (s *Server) changeAccount(c *call) error {
+	var body struct {
+		DefaultDestination storage.Optional[protocol.ID] `json:"default_destination"`
+	}
+	if err := c.decode(&body); err != nil {
+		return err
+	}
+	if !body.DefaultDestination.Given {
+		return storage.Refuse(storage.InvalidRequest, "default_destination is required: a device's ID, or null for none.")
+	}
+	account, err := s.storage.SetAccountDefault(c.r.Context(), c.caller, body.DefaultDestination.Value)
+	if err != nil {
+		return err
+	}
+	s.accountChanged(c.caller.Account)
 	return c.json(http.StatusOK, account)
 }
 

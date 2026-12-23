@@ -105,9 +105,7 @@ func (s *Store) Authenticate(ctx context.Context, tokenHash []byte) (Caller, err
           WHERE s.token_hash = $1 AND s.expires_at > $2`, tokenHash, now,
 	).Scan(idColumn{&c.Account}, &c.Username, &c.Cookie, &c.SignIn, &usedAt)
 	if err == nil && !c.SignIn {
-		c.Device, err = scanDevice(s.pool.QueryRow(ctx,
-			`SELECT `+deviceColumns+` FROM devices
-              WHERE (account_id, id) = (SELECT account_id, device_id FROM device_sessions WHERE token_hash = $1)`, tokenHash))
+		c.Device, err = signedInDevice(ctx, s.pool, tokenHash)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Caller{}, Refuse(SignedOut, "You're signed out.")
@@ -141,6 +139,30 @@ func (s *Store) Authenticate(ctx context.Context, tokenHash []byte) (Caller, err
 	return c, nil
 }
 
+// signedInDevice returns the device a session belongs to, or pgx.ErrNoRows.
+func signedInDevice(ctx context.Context, db store.DB, tokenHash []byte) (Device, error) {
+	return scanDevice(db.QueryRow(ctx,
+		`SELECT `+deviceColumns+` FROM devices
+          WHERE (account_id, id) = (SELECT account_id, device_id FROM device_sessions WHERE token_hash = $1)`, tokenHash))
+}
+
+// lockAsTrusted locks the account, once sure the caller wasn't removed or signed out since its request began.
+func lockAsTrusted(ctx context.Context, tx pgx.Tx, c Caller) error {
+	if _, err := lockAccount(ctx, tx, c.Account); err != nil {
+		return err
+	}
+	d, err := signedInDevice(ctx, tx, c.TokenHash)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Refuse(SignedOut, "You're signed out.")
+	case err != nil:
+		return err
+	case d.State != Trusted:
+		return Refuse(DeviceRevoked, "This device was removed from the account.")
+	}
+	return nil
+}
+
 // NewChallenge gives the session something for its device to sign, replacing an earlier one.
 func (s *Store) NewChallenge(ctx context.Context, c Caller) (protocol.Bytes, error) {
 	challenge := make([]byte, 32)
@@ -165,8 +187,21 @@ func (s *Store) useChallenge(ctx context.Context, c Caller, challenge []byte) er
 	return nil
 }
 
-// SignOut ends one session; its device stays registered.
+// SignOut ends one session; its device stays registered, but isn't woken any more.
 func (s *Store) SignOut(ctx context.Context, c Caller) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM device_sessions WHERE token_hash = $1`, c.TokenHash)
-	return dbError("end the session", err)
+	return s.inTx(ctx, "end the session", func(tx pgx.Tx) error {
+		// The lock keeps out a subscription that's just being saved.
+		if _, err := lockAccount(ctx, tx, c.Account); err != nil {
+			return err
+		}
+		if !c.SignIn {
+			if _, err := tx.Exec(ctx,
+				`DELETE FROM push_subscriptions WHERE account_id = $1 AND device_id = $2`, c.Account[:], c.Device.ID[:],
+			); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM device_sessions WHERE token_hash = $1`, c.TokenHash)
+		return err
+	})
 }
