@@ -78,6 +78,7 @@ func SecurityHeaders(publicOrigin string, next http.Handler) http.Handler {
 		"script-src 'self'; " +
 		"connect-src " + connectSrc + "; " +
 		"img-src 'self' blob:; " +
+		"media-src blob:; " +
 		"style-src 'self'; " +
 		"font-src 'self'; " +
 		"manifest-src 'self'; " +
