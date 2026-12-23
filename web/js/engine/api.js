@@ -1,14 +1,21 @@
 // Requests to the server.
 
-import { base64 } from './bytes.js';
+import { base64, sha256 } from './bytes.js';
 
 const BASE = '/api/v1';
 const TIMEOUT = 30_000;
 /** A chunk that hasn't moved for this long is stuck, as after the phone slept. */
 const CHUNK_STALLED = 45_000;
 
+let ownName;
+
 /** This app's name and release, which the server writes into the page. */
-export const clientName = () => 'web/' + document.querySelector('meta[name="plop-version"]').content;
+export const clientName = () => ownName ??= `web/${document.querySelector('meta[name="plop-version"]').content}`;
+
+/** Workers have no page to read the name from, so they're told. */
+export function setClientName(name) {
+    ownName = name;
+}
 
 const TEMPORARY = ['unreachable', 'unavailable', 'internal', 'rate_limited', 'buffer_full', 'digest_mismatch'];
 
@@ -60,6 +67,8 @@ export async function request(method, path, body) {
     }
 }
 
+const contentDigest = (hash) => `sha-256=:${base64(hash)}:`;
+
 /** Uploads one sealed chunk. XMLHttpRequest, unlike fetch, says how far it is. */
 export function putChunk(transfer, n, sealed, digest, { signal, onProgress }) {
     return new Promise((resolve, reject) => {
@@ -73,7 +82,7 @@ export function putChunk(transfer, n, sealed, digest, { signal, onProgress }) {
         xhr.open('PUT', `${BASE}/transfers/${transfer}/chunks/${n}`);
         xhr.setRequestHeader('Plop-Client', clientName());
         xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-        xhr.setRequestHeader('Content-Digest', `sha-256=:${base64(digest)}:`);
+        xhr.setRequestHeader('Content-Digest', contentDigest(digest));
         xhr.upload.onprogress = (e) => {
             moving();
             onProgress(e.loaded / sealed.length);
@@ -92,4 +101,53 @@ export function putChunk(transfer, n, sealed, digest, { signal, onProgress }) {
         xhr.send(sealed);
         if (signal.aborted) stop();
     });
+}
+
+/** Reads an answer's body, or returns null if it's longer than it can be. */
+async function readBody(response, most, onProgress) {
+    const body = new Uint8Array(most);
+    let length = 0;
+    const reader = response.body.getReader();
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return body.subarray(0, length);
+        if (length + value.length > most) return null;
+        body.set(value, length);
+        length += value.length;
+        onProgress(length);
+    }
+}
+
+/** Downloads one sealed chunk of at most `most` bytes. Returns null when it's longer than that. */
+export async function getChunk(transfer, n, most, { signal, onProgress }) {
+    const stop = new AbortController();
+    const abort = () => stop.abort();
+    let stalled;
+    const moving = () => {
+        clearTimeout(stalled);
+        stalled = setTimeout(abort, CHUNK_STALLED);
+    };
+    signal.addEventListener('abort', abort);
+    moving();
+    try {
+        const response = await fetch(`${BASE}/transfers/${transfer}/chunks/${n}`, {
+            headers: { 'Plop-Client': clientName() }, cache: 'no-store', signal: stop.signal,
+        });
+        if (!response.ok) throw errorFrom(response.status, response.headers.get('Retry-After'), await response.text());
+        const sealed = await readBody(response, most, (length) => {
+            moving();
+            onProgress(length);
+        });
+        if (!sealed) return null;
+        const expected = response.headers.get('Content-Digest');
+        // Bytes changed on the way are asked for again; only what the sender got wrong is final.
+        if (expected && expected !== contentDigest(await sha256(sealed))) throw new ApiError('digest_mismatch', 'A chunk arrived damaged.');
+        return sealed;
+    } catch (err) {
+        throw err instanceof ApiError ? err : unreachable();
+    } finally {
+        clearTimeout(stalled);
+        signal.removeEventListener('abort', abort);
+        stop.abort();
+    }
 }

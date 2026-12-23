@@ -14,8 +14,8 @@ export const MAX_TAG_LENGTH = 50;
 export const MAX_FILES = 1000;
 
 const SEAL_OVERHEAD = 12 + 16;
-const CODEC_STORED = 0;
-const CODEC_GZIP = 1;
+export const CODEC_STORED = 0;
+export const CODEC_GZIP = 1;
 
 // ─── Keys and signatures ──────────────────────────────────────────────────
 
@@ -40,9 +40,13 @@ export async function transferIsSigned(route, senderSignPub, sealedKey, sealedMa
     return verify(senderSignPub, await transferBytes(route, sealedKey, sealedManifest), signature);
 }
 
+const receiptBytes = (route, manifestHash, result) => tuple('receipt', ...routeFields(route), manifestHash, utf8(result));
+
+export const signReceipt = (route, identity, manifestHash, result) => identity.sign(receiptBytes(route, manifestHash, result));
+
 /** Whether the destination itself signed what became of a transfer. */
 export async function receiptIsValid(route, destinationSignPub, manifestHash, result, receipt) {
-    return verify(destinationSignPub, tuple('receipt', ...routeFields(route), manifestHash, utf8(result)), receipt);
+    return verify(destinationSignPub, receiptBytes(route, manifestHash, result), receipt);
 }
 
 // ─── Sealing ──────────────────────────────────────────────────────────────
@@ -99,8 +103,10 @@ export function piecesOf(manifest) {
     return pieces;
 }
 
-/** The most the sealed chunks can come to: nothing is compressed unless that makes it smaller. */
-export const mostSealedBytes = (pieces) => pieces.reduce((n, p) => n + p.length + 1 + SEAL_OVERHEAD, 0);
+/** The most a sealed piece can come to: nothing is compressed unless that makes it smaller. */
+export const mostSealed = (piece) => piece.length + 1 + SEAL_OVERHEAD;
+
+export const mostSealedBytes = (pieces) => pieces.reduce((n, p) => n + mostSealed(p), 0);
 
 async function through(bytes, stream) {
     const response = new Response(new Blob([bytes]).stream().pipeThrough(stream));
