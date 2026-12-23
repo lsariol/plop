@@ -1,0 +1,10 @@
+{
+  "name": "plop-browser-tests",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.66.1",
+    "pngjs": "7.0.0",
+    "qr": "0.7.2"
+  }
+}

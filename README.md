@@ -122,6 +122,15 @@ docker run -d --name plop-test-db -e POSTGRES_PASSWORD=test -e POSTGRES_DB=plop_
 TEST_DATABASE_URL='postgres://postgres:test@localhost:5433/plop_test?sslmode=disable' go test -p 1 ./...
 ```
 
+The browser tests drive the web app in Chromium or WebKit against a real server. They need Bash
+and Docker, and run in containers of their own with a database that's thrown away afterwards. The
+first run downloads the browsers, about 4 GB:
+
+```bash
+web/test/browser/run.sh chromium            # all of them; or webkit
+web/test/browser/run.sh webkit receiving    # one file
+```
+
 The web app in `web/` is plain JavaScript without a build step. `go run ./cmd/genicons` makes
 its icons from the drawings in `assets/icons`.
 
