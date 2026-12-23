@@ -59,6 +59,8 @@ export function createSettings({ account, introductions, outbox, inbox, push, mo
 
     const chosen = () => [...$('removeChoices').querySelectorAll('input:checked')];
 
+    const chosenTo = (what) => chosen().filter((c) => c.value === what).map((c) => c.name);
+
     const openRemove = form('remove', async () => {
         const lost = [...$('removeChoices').children].length;
         if (chosen().length < lost) {
@@ -66,14 +68,17 @@ export function createSettings({ account, introductions, outbox, inbox, push, mo
             return false;
         }
         const keepsReceived = !$('removeInbox').hidden && $('removeForm').elements.inbox.value === 'keep';
-        await account.removeDevice(removing, new Set(chosen().filter((c) => c.value === 'keep').map((c) => c.name)), keepsReceived);
+        await account.removeDevice(removing, { keep: new Set(chosenTo('keep')), others: chosenTo('remove'), keepsReceived });
     }, { next: () => ($('settingsView').hidden ? $('sendTitle') : $('devicesTitle')) });
 
     /** What becomes of the Inbox is asked only about phones and browsers. A PC's files are its owner's. */
     function renderInboxChoice() {
-        const gone = [removing, ...chosen().filter((c) => c.value === 'remove').map((c) => c.name)];
-        const withInbox = gone.filter((id) => account.device(id)?.kind === 'web');
-        show($('removeInbox'), withInbox.length > 0);
+        const withInbox = [removing, ...chosenTo('remove')].filter((id) => account.device(id)?.kind === 'web');
+        const canChoose = account.features.includes('keep_received');
+        show($('removeInbox'), canChoose && withInbox.length > 0);
+        setText($('removeReceived'), account.device(removing)?.kind !== 'web' ? 'What it received stays on it.'
+            : canChoose ? 'Files saved outside of Plop on it stay.'
+                : "What's still in Plop's Inbox there is erased when Plop next opens there with a connection. Files saved outside of Plop on it stay.");
         if (withInbox.length === 0) return;
         setText($('removeInboxTitle'), withInbox.length > 1 ? 'What should happen to the Inbox of each phone and browser you remove here?'
             : withInbox[0] === removing ? 'What should happen to its Inbox?' : `What should happen to the Inbox of “${account.nameOf(withInbox[0])}”?`);
@@ -85,9 +90,6 @@ export function createSettings({ account, introductions, outbox, inbox, push, mo
         const lost = account.lostWith(id);
         removing = id;
         setText($('removeTitle'), `Remove “${account.nameOf(id)}”?`);
-        setText($('removeReceived'), account.device(id)?.kind === 'web'
-            ? 'Files saved outside of Plop on it stay.'
-            : 'What it received stays on it.');
         show($('removeLost'), lost.length > 0);
         $('removeChoices').replaceChildren(...lost.map((d) => el('fieldset', { className: 'choice' },
             el('legend', {}, el('strong', {}, d.name), el('br'), el('span', { className: 'muted' }, `${deviceText(d)}, approved by ${names(account.approversOf(d.id))}`)),

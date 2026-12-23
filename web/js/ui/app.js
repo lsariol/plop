@@ -161,6 +161,7 @@ account.addEventListener('replaced', () => {
 async function wake() {
     await account.checkTabs().catch(() => {}); // the browser's storage may be asleep still
     if (replaced || account.phase === 'starting' || (account.events.resting && document.visibilityState !== 'visible')) return;
+    if (account.kept && account.phase === 'signed-out') account.askAboutKept();
     account.events.wake();
     outbox.wake();
     inbox.wake();

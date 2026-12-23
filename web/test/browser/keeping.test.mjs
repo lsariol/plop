@@ -65,7 +65,7 @@ test('whoever removes a phone chooses, and what it kept can be looked at and era
     assert.equal(await page.locator('#tabs').isVisible(), false);
     assert.equal(await page.locator('#sendView').isVisible(), false);
     assert.match(await item(page, 'just here').innerText(), /a\.bin/);
-    assert.equal(await item(page, 'just here').getByRole('button', { name: /^Save/ }).isVisible(), true);
+    await item(page, 'just here').getByRole('button', { name: /^Save/ }).waitFor();
     await h.shot(page, 'phone-kept-inbox');
     await item(page, 'a second').getByRole('button', { name: /^Delete/ }).click();
     await page.click('#askYes');
@@ -192,4 +192,74 @@ test('removing a device takes others with it: the choice is for all of them', as
     await inbox.getByText('Keep it there').click();
     await desktop.click('#removeButton');
     await here(phone, '1 thing');
+});
+
+test('whoever removed it changes their mind: what stayed is erased once Plop is opened or used there again', async () => {
+    const { home, page, id } = await phoneWithOne();
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await here(page, '1 thing');
+    await page.reload();
+    await here(page, '1 thing');
+    await h.sleep(500);
+    assert.equal(await files(page), 1, 'asked again, it still stays');
+    await home.pc.do('revoke', { device: id });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.getByText("What was in Plop's Inbox here was erased.").waitFor();
+    await until('nothing left', async () => (await received(page)).length === 0 && await files(page) === 0);
+});
+
+test('a phone added again keeps what it had, whatever is said about the device it was before', async () => {
+    const { home, page, id } = await phoneWithOne();
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await here(page, '1 thing');
+    await h.joinByPassword(home, page);
+    await home.pc.do('revoke', { device: id });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await h.sleep(1000);
+    assert.equal(await files(page), 1);
+    await go(page, 'inbox');
+    await item(page, 'just here').waitFor();
+});
+
+test('a lost answer, then another choice: all that were removed erase', async () => {
+    const home = await h.household();
+    const first = await h.joined(home);
+    const id = await ownId(home);
+    await send(home, id, { text: 'on the phone' });
+    await go(first, 'inbox');
+    await item(first, 'on the phone').waitFor();
+    const desktop = await h.joined(home, { desktop: true });
+    await desktop.click('#settingsButton');
+    await desktop.getByRole('button', { name: 'Remove Desk PC' }).click();
+    await desktop.locator('#removeChoices fieldset', { hasText: 'iPhone' }).getByText('Remove too').click();
+    await desktop.getByText('Keep it there').click();
+    h.line.onAny = async (req, res) => {
+        if (req.method !== 'POST' || !req.url.endsWith('/devices/statements')) return false;
+        h.line.onAny = null;
+        const parts = [];
+        for await (const part of req) parts.push(part);
+        const { cookie, 'plop-client': client } = req.headers;
+        await fetch(`http://127.0.0.1:${h.PORT + 1}${req.url}`, { method: 'POST', body: Buffer.concat(parts), headers: { cookie, 'plop-client': client, 'content-type': 'application/json' } });
+        res.writeHead(502).end();
+        return true;
+    };
+    await desktop.click('#removeButton');
+    await desktop.locator('#removeError', { hasText: "isn't available right now" }).waitFor();
+    await here(first, '1 thing');
+    await desktop.getByText('Erase its Inbox').click();
+    await desktop.click('#removeButton');
+    await desktop.locator('#removeDialog').waitFor({ state: 'hidden' });
+    await first.reload();
+    await first.getByText("What was in Plop's Inbox here was erased.").waitFor();
+});
+
+test("a server that doesn't know the choice: it isn't offered, and the text says what happens", async () => {
+    const home = await h.household();
+    await h.joined(home);
+    h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = ['direct', 'push']; });
+    const desktop = await h.joined(home, { desktop: true });
+    await desktop.click('#settingsButton');
+    await desktop.getByRole('button', { name: 'Remove iPhone' }).click();
+    await desktop.getByText("What's still in Plop's Inbox there is erased when Plop next opens there").waitFor();
+    assert.equal(await desktop.locator('#removeInbox').isVisible(), false);
 });

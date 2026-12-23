@@ -45,6 +45,7 @@ export class Account extends EventTarget {
     trusted = new Set();
     statements = new Map();
     notices = [];
+    features = []; // what the server can do beyond the basics
     kept = null; // whose Inbox stayed here ({id, username}) after this device was removed, until it's trusted again
     mayErase = async () => false; // asks before another account's sign-in erases what's in the Inbox
 
@@ -52,6 +53,7 @@ export class Account extends EventTarget {
     #known; // names of the devices trusted the last time, or undefined before the first
     #mayErase = false; // the person agreed during this sign-in
     #session = 0; // counts sign-ins, so a late answer to an earlier one changes nothing
+    #askFeatures = true;
     #loading = null;
     #loadAgain = false;
 
@@ -59,6 +61,7 @@ export class Account extends EventTarget {
         super();
         this.events = new EventStream({
             onConnected: () => {
+                this.#askFeatures = true; // it may be a newer server, or an older one
                 this.connected = true;
                 this.refresh();
                 this.dispatchEvent(new Event('connected'));
@@ -118,7 +121,8 @@ export class Account extends EventTarget {
                 this.signedOutWhy = 'unusable';
             }
         }
-        if (!this.identity) {
+        if (!this.identity && this.kept) this.askAboutKept();
+        else if (!this.identity) {
             // A session without keys is of no use. Usually there is none.
             inTurn(async () => {
                 if (!await database.get('keys')) await request('POST', '/auth/logout');
@@ -349,6 +353,20 @@ export class Account extends EventTarget {
         if (session === this.#session) this.events.tryAgain(); // it couldn't be asked
     }
 
+    /** Asks whether what stayed here still may: whoever removed this device can change their mind. */
+    async askAboutKept() {
+        await inTurn(async () => {
+            if (!this.kept || await database.get('keys')) return;
+            const answer = await request('GET', '/devices').catch((err) => err);
+            if (answer.code !== 'device_revoked' || answer.keepsReceived) return;
+            this.kept = null;
+            await this.#forget();
+            this.signedOutWhy = 'removed';
+            this.changed();
+            await request('DELETE', '/devices/self').catch(() => {});
+        }).catch((err) => console.warn("Whether the Inbox may stay couldn't be asked", err));
+    }
+
     async #refused(code, keepsReceived = false) {
         if (code === 'client_too_old') {
             this.outdated = true;
@@ -380,7 +398,8 @@ export class Account extends EventTarget {
                 await this.#forget(keepsReceived);
                 this.signedOutWhy = why;
                 this.changed();
-                await request('DELETE', '/devices/self').catch(() => {}); // clears the cookie
+                // Its cookie is all with which a device that keeps its Inbox can ask about that again.
+                if (!keepsReceived) await request('DELETE', '/devices/self').catch(() => {});
             });
         } catch (err) {
             if (err.code !== 'other_tab') throw err;
@@ -444,6 +463,10 @@ export class Account extends EventTarget {
         const [info, { devices, statements }] = await Promise.all([this.call('GET', '/account'), this.call('GET', '/devices')]);
         if (devices.some((d) => d.id === this.me && d.state === 'pending')) return this.#refused('not_trusted');
 
+        if (this.#askFeatures) {
+            this.features = (await this.call('GET', '/server')).features ?? [];
+            this.#askFeatures = false;
+        }
         await this.addStatements(statements);
         this.devices = await this.#checkKeys(devices);
         this.info = info;
@@ -604,11 +627,14 @@ export class Account extends EventTarget {
             .map((lost) => this.device(lost)).filter((d) => d && d.state !== 'revoked');
     }
 
-    /** Removes a device, and those lost with it whose IDs aren't in `keep`. All of them keep or erase their Inbox. */
-    async removeDevice(id, keep, keepsReceived = false) {
+    /**
+     * Removes a device, those in `others`, and what else is lost with it but isn't in `keep`. All of them
+     * keep or erase their Inbox. After a lost answer they may be gone already, but still get the last choice.
+     */
+    async removeDevice(id, { keep, others, keepsReceived }) {
         const lost = this.lostWith(id).map((d) => d.id);
-        const gone = [...lost.filter((l) => !keep.has(l)), id];
-        await this.#declare([...lost.filter((l) => keep.has(l)).map((l) => ['approval', l]), ...gone.map((g) => ['revocation', g])],
+        const gone = new Set([...lost.filter((l) => !keep.has(l)), ...others, id]);
+        await this.#declare([...lost.filter((l) => keep.has(l)).map((l) => ['approval', l]), ...[...gone].map((g) => ['revocation', g])],
             keepsReceived ? { keep_received: true } : {});
         await this.refresh();
     }
