@@ -36,7 +36,7 @@ export function createUpdater({ canReload }) {
 
     document.addEventListener('visibilitychange', look);
     window.addEventListener('pageshow', look);
-    navigator.serviceWorker?.register('/sw.js').then((registration) => {
+    navigator.serviceWorker?.register('/sw.js', { type: 'module' }).then((registration) => {
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') registration.update().catch(() => {});
         });

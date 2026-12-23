@@ -96,6 +96,14 @@ func TestServiceWorkerCarriesVersion(t *testing.T) {
 	if strings.Contains(body, "__BUILD__") || strings.Contains(body, "__FILES__") || !strings.Contains(body, "const BUILD = 'abc12345';") {
 		t.Error("sw.js doesn't carry the build")
 	}
+	if want := "setClientName('web/" + clientRelease("") + "');"; !strings.Contains(body, want) {
+		t.Errorf("sw.js doesn't say %s", want)
+	}
+	for _, m := range regexp.MustCompile(`from '(/static/[^']*)'`).FindAllStringSubmatch(body, -1) {
+		if !strings.Contains(body, `"`+m[1]+`"`) {
+			t.Errorf("sw.js imports %s, but doesn't keep it", m[1])
+		}
+	}
 	for _, file := range []string{"/static/abc12345/style.css", "/static/abc12345/js/ui/app.js", "/static/abc12345/js/engine/outbox.js", "/static/abc12345/icons/logo.svg", "/static/abc12345/icons/logo-inverted.svg", "/static/abc12345/fonts/figtree.woff2"} {
 		if !strings.Contains(body, `"`+file+`"`) {
 			t.Errorf("sw.js doesn't keep %s", file)

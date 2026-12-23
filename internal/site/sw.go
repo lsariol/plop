@@ -56,7 +56,7 @@ func offlineFiles(build string) []string {
 	return files
 }
 
-// ServeServiceWorker serves sw.js with the build and its files filled in, and no-cache so each deploy is noticed.
+// ServeServiceWorker serves sw.js with the build, its files and the release filled in, and no-cache so each deploy is noticed.
 func (h *Handler) ServeServiceWorker(w http.ResponseWriter, r *http.Request) {
 	raw, err := fs.ReadFile(web.Files, "sw.js")
 	if err != nil {
@@ -66,5 +66,6 @@ func (h *Handler) ServeServiceWorker(w http.ResponseWriter, r *http.Request) {
 	files, _ := json.Marshal(offlineFiles(h.webVersion))
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	strings.NewReplacer("__BUILD__", h.webVersion, "__FILES__", string(files)).WriteString(w, string(raw))
+	strings.NewReplacer("__BUILD__", h.webVersion, "__FILES__", string(files), "__RELEASE__", clientRelease(h.cfg.Version)).
+		WriteString(w, string(raw))
 }
