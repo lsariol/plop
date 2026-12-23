@@ -97,18 +97,25 @@ Codes are shown once; the server keeps only their hash.
 
 ## Privacy and retention
 
-Plop relays your sends; it doesn't encrypt them end to end. Use HTTPS between the browser,
-the server and the PC. On the server:
+Sends from the web app to the desktop client aren't encrypted end to end: anyone who runs the
+server can read them while they wait. Use HTTPS between the browser, the server and the PC.
 
-- Files and the message wait in `PAYLOAD_DIR` and the database until the chosen computer
-  has them or they expire, then they're deleted.
-- A record of each send (status, destination, file names and sizes, no contents) is kept
-  for 7 days, so the web app can show it.
-- Logs hold user names, addresses, tags and send IDs, never contents or passwords.
-- Session and desktop tokens are looked up by their SHA-256.
+Transfers through version 1 of the API are encrypted end to end. The sending device seals the
+message, file names, tags and contents, and only the receiving device can open them. The server
+still sees which devices are involved, how large a transfer is and when it was sent.
 
-Anyone who runs the server can read waiting sends. The desktop client marks received files
-as downloaded from the internet, so Windows warns before running them.
+On the server:
+
+- What was sent waits in `PAYLOAD_DIR` and the database until the chosen device has it or it
+  expires, then it's deleted.
+- A record of each send is kept for 7 days. It never holds contents; for the web app's sends it
+  has the file names and sizes, so the app can show them.
+- Logs hold user names, addresses, device and send IDs, and the web app's tags, never contents
+  or passwords.
+- Session and desktop tokens are kept only as their SHA-256.
+
+The desktop client marks received files as downloaded from the internet, so Windows warns before
+running them.
 
 ## Development
 
