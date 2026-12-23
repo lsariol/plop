@@ -64,7 +64,7 @@ type pc struct {
 	received              []got
 	problems              []string
 	done                  map[protocol.ID]bool
-	mode                  string // "", "decline", "forge" or "hold"
+	mode                  string // "", "decline", "fail", "damaged", "hold" or "slow"
 	ws                    *websocket.Conn
 	nonces                map[protocol.ID][]byte
 	online                bool
@@ -478,6 +478,9 @@ func (d *pc) receive(id protocol.ID) {
 			g.Files = append(g.Files, gotFile{f.Name, f.Size, hex.EncodeToString(whole[i].Sum(nil)), f.Type})
 		}
 		d.received = append(d.received, g)
+		if d.mode == "slow" { // everything is here, but the server doesn't know yet
+			time.Sleep(3 * time.Second)
+		}
 	}
 	d.do("POST", "/transfers/"+id.String()+"/receipt", object{"result": result, "reason": reason, "receipt": d.SignReceipt(r, t.SealedMan, result)}, nil)
 }

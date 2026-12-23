@@ -204,6 +204,22 @@ test('closed right after all of it was sent: it goes on waiting for the PC, and 
     assert.deepEqual(await texts(home), ['once']);
 });
 
+test('opened again just as the PC finishes: it arrives once', async () => {
+    const { home, page } = await phoneWith([{ text: 'once', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'slow' });
+    const context = page.context();
+    const closed = closeAtComplete(page);
+    await moveAll(page).catch(() => {});
+    await closed;
+    await h.sleep(600); // by now the PC has all of it, and is about to say so
+    const next = await open(context);
+    await h.sleep(500);
+    await home.pc.do('mode', { mode: '' });
+    await isEmpty(next);
+    await h.sleep(1500);
+    assert.deepEqual(await texts(home), ['once']);
+});
+
 test('closed right after all of it was sent, then stopped: it is canceled', async () => {
     const { home, page } = await phoneWith([{ text: 'stays', files: [FILE()] }]);
     await home.pc.do('mode', { mode: 'hold' });
