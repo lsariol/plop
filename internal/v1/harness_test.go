@@ -79,8 +79,8 @@ func newServer(t *testing.T, change ...func(*v1.Config)) *server {
 	t.Cleanup(cancel)
 	mux := http.NewServeMux()
 	api.RegisterRoutes(mux, api.New(s.pool, hub, sseHub, s.users, s.storage.SignOutEverywhere, oldCfg, log), ctx,
-		func(next http.Handler) http.Handler { return auth.RequireSession(s.users, next) },
-		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(s.users, next) },
+		func(next http.Handler) http.Handler { return auth.RequireSession(s.users, log, next) },
+		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(s.users, log, next) },
 	)
 	mux.Handle("/api/v1/", s.v1)
 	s.Server = httptest.NewServer(api.Middleware(origin, log, mux))
