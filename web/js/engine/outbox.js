@@ -518,6 +518,7 @@ export class Outbox extends EventTarget {
 
     async #tell(transfer) {
         const { account } = this;
+        if (!this.#cancels.has(transfer)) return; // told or forgotten meanwhile
         try {
             if (!await this.#goesOn(transfer)) await account.call('POST', `/transfers/${transfer}/cancel`);
         } catch (err) {
