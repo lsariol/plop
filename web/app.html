@@ -56,6 +56,10 @@
     <section id="signInView" class="view narrow" aria-labelledby="signInTitle" hidden>
       <h1 id="signInTitle" tabindex="-1">Set up this device</h1>
       <p id="signInWhy" class="card warning" hidden></p>
+      <div id="keptHere" class="card" hidden>
+        <p id="keptText"></p>
+        <button type="button" id="keptShow" class="button quiet">Look at what's here</button>
+      </div>
       <p id="joining" class="card" role="status" hidden>Adding this device to your account. This takes a moment.</p>
 
       <form id="codeForm" class="card" novalidate>
@@ -133,6 +137,10 @@
           <div class="pane-head">
             <h1 id="inboxTitle" tabindex="-1">Inbox</h1>
             <button type="button" id="inboxSelect" class="button small quiet" hidden>Select</button>
+          </div>
+          <div id="keptIntro" class="stack" hidden>
+            <p class="muted">This device was removed from its account, but these things stayed here. They're back in your Inbox once it's added to the same account again.</p>
+            <button type="button" id="keptErase" class="button small danger">Erase all</button>
           </div>
           <p id="inboxWhy" class="card warning" hidden></p>
           <p id="inboxComing" class="hint" hidden></p>
@@ -309,6 +317,11 @@
         <p>Only that device approved these, so your devices would stop trusting them too. Keep only those you know.</p>
         <div id="removeChoices"></div>
       </div>
+      <fieldset id="removeInbox" class="choice" hidden>
+        <legend id="removeInboxTitle"></legend>
+        <label><input type="radio" name="inbox" value="erase"><span>Erase its Inbox <span class="optional">If it's lost, stolen or no longer yours. It's erased when Plop next opens there with a connection.</span></span></label>
+        <label><input type="radio" name="inbox" value="keep"><span>Keep it there <span class="optional">If you still have it and want to look at what it received, or save it.</span></span></label>
+      </fieldset>
       <p id="removeError" class="error" role="alert" hidden></p>
       <div class="buttons">
         <button type="submit" id="removeButton" class="button danger">Remove</button>

@@ -5,7 +5,7 @@ import { ApiError, request } from './api.js';
 import { b64, randomBytes, unb64 } from './bytes.js';
 import { capabilities, sameCapabilities } from './capabilities.js';
 import { CLOSED_REVOKED, CLOSED_TOO_OLD, EventStream } from './events.js';
-import { removeAllFiles } from './files.js';
+import { removeAllFiles, removeFiles } from './files.js';
 import { keysAreValid, makeKeys, openKeys } from './keys.js';
 import { joinToken } from './pairing.js';
 import { platform } from './platform.js';
@@ -45,9 +45,12 @@ export class Account extends EventTarget {
     trusted = new Set();
     statements = new Map();
     notices = [];
+    kept = null; // whose Inbox stayed here ({id, username}) after this device was removed, until it's trusted again
+    mayErase = async () => false; // asks before another account's sign-in erases what's in the Inbox
 
     #seenKeys = {}; // the newest encryption key of each device, so an old one can't come back
     #known; // names of the devices trusted the last time, or undefined before the first
+    #mayErase = false; // the person agreed during this sign-in
     #session = 0; // counts sign-ins, so a late answer to an earlier one changes nothing
     #loading = null;
     #loadAgain = false;
@@ -66,8 +69,7 @@ export class Account extends EventTarget {
             },
             onReplaced: () => this.dispatchEvent(new Event('displaced')),
             onMessage: (message) => this.#receive(message),
-            onRefused: (code) => this.#refused(
-                code === CLOSED_REVOKED ? 'device_revoked' : code === CLOSED_TOO_OLD ? 'client_too_old' : 'signed_out'),
+            onRefused: (code) => (code === CLOSED_REVOKED ? this.#askWhy() : this.#refused(code === CLOSED_TOO_OLD ? 'client_too_old' : 'signed_out')),
         });
     }
 
@@ -77,6 +79,11 @@ export class Account extends EventTarget {
 
     get own() {
         return this.device(this.me);
+    }
+
+    /** The account whose things the Inbox holds. */
+    get inboxOwner() {
+        return this.kept?.id ?? this.id;
     }
 
     device(id) {
@@ -100,7 +107,8 @@ export class Account extends EventTarget {
     // ─── Starting ─────────────────────────────────────────────────────────
 
     async start() {
-        const [keys, saved] = await Promise.all([database.get('keys'), database.get('account')]);
+        const [keys, saved, kept] = await Promise.all(['keys', 'account', 'kept'].map((key) => database.get(key)));
+        this.kept = (!saved?.trusted && kept) || null;
         if (keys) {
             try {
                 this.identity = await openKeys(keys);
@@ -180,6 +188,10 @@ export class Account extends EventTarget {
     }
 
     async #signIn(way, fields, name) {
+        this.#mayErase = false;
+        // With these it's clear at once whose account it is. The others tell after the sign-in.
+        const holder = this.kept ?? await database.get('account');
+        if (way === 'invite' || (holder?.username && fields.username && fields.username !== holder.username)) await this.#askToErase(holder);
         let username = await this.#startSession(way, fields);
         // After an operator's reset, this device mustn't go on trusting the lost ones.
         if (way === 'reset') await this.#forget();
@@ -194,6 +206,7 @@ export class Account extends EventTarget {
         }
         if (way === 'link') await database.set('joining', fields); // its secret is needed until this device is trusted
         await database.set('account', { id: this.id, username, trusted: device.state === 'trusted' });
+        if (device.state === 'trusted') await this.#keptIsBack();
         await this.#open(await database.get('account'));
     }
 
@@ -219,8 +232,13 @@ export class Account extends EventTarget {
         for (let tries = 1; ; tries++) {
             try {
                 const { challenge, account_id: account } = await request('POST', '/auth/challenge');
-                const saved = await database.get('account');
-                if (saved && saved.id !== account) await this.#forget(); // someone else signs in here
+                const holder = this.kept ?? await database.get('account');
+                if (holder && holder.id !== account) { // someone else signs in here
+                    await this.#askToErase(holder);
+                    this.kept = null;
+                    await this.#forget();
+                    continue; // the challenge may have run out while the person was asked
+                }
                 this.identity ??= await this.#newIdentity();
                 this.id = account;
                 const { device } = await request('POST', '/devices', {
@@ -229,7 +247,7 @@ export class Account extends EventTarget {
                 });
                 return device;
             } catch (err) {
-                if (err.code === 'device_revoked') await this.#forget();
+                if (err.code === 'device_revoked') await this.#forget(err.keepsReceived);
                 else if (!err.temporary) throw err;
                 if (tries === 3) throw err;
             }
@@ -253,16 +271,46 @@ export class Account extends EventTarget {
         throw new ApiError('no_keys', "This browser can't keep this device's keys.");
     }
 
+    /** Before the Inbox makes room for another account's. Backing out ends the sign-in. */
+    async #askToErase(holder) {
+        if (!holder || this.#mayErase) return;
+        const count = (await database.allReceived()).filter((r) => r.state === 'saved' && !r.gone).length;
+        if (count > 0 && !await this.mayErase({ count, username: holder.username })) {
+            await request('POST', '/auth/logout').catch(() => {});
+            throw new ApiError('backed_out', "You're not signed in, and nothing was erased.");
+        }
+        this.#mayErase = true;
+    }
+
+    /** Leaves only what arrived whole. The IDs of the rest aren't needed: a removed device comes back as another. */
+    async #dropUnfinished() {
+        for (const { id } of await database.allReceived()) {
+            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true }));
+            if (!left) await removeFiles(id);
+        }
+    }
+
+    /** What had stayed here belongs to a trusted device again, and goes with it the next time. */
+    async #keptIsBack() {
+        this.kept = null;
+        await database.remove('kept');
+    }
+
     /** Erases what this device received. It's a step of its own: nothing else here needs it to happen. */
     async #eraseReceived() {
         await database.clearReceived();
         await removeAllFiles().catch((err) => console.warn('Received files are left for the next cleanup', err));
     }
 
-    /** Erases everything this device keeps, its keys last, so that an erasing cut short is done again. */
-    async #forget() {
-        await this.#eraseReceived();
-        await database.clear();
+    /**
+     * Erases everything this device keeps, its keys last, so that an erasing cut short is done again. What
+     * it received stays if whoever removed it asked for that, or if it had stayed before.
+     */
+    async #forget(keepsReceived = false) {
+        if (keepsReceived) this.kept ??= { id: this.id, username: this.username };
+        if (this.kept) await this.#dropUnfinished();
+        else await this.#eraseReceived();
+        await database.clear(this.kept ? { kept: this.kept } : {});
         this.identity = this.id = this.info = null;
         this.username = '';
         this.storageFull = false;
@@ -287,12 +335,21 @@ export class Account extends EventTarget {
         try {
             return await answer;
         } catch (err) {
-            if (session === this.#session) await this.#refused(err.code);
+            if (session === this.#session) await this.#refused(err.code, err.keepsReceived);
             throw err;
         }
     }
 
-    async #refused(code) {
+    /** The event stream says that this device was removed, but not whether its Inbox stays. */
+    async #askWhy() {
+        const session = this.#session;
+        await this.call('GET', '/devices').catch((err) => {
+            if (!(err instanceof ApiError)) throw err;
+        });
+        if (session === this.#session) this.events.tryAgain(); // it couldn't be asked
+    }
+
+    async #refused(code, keepsReceived = false) {
         if (code === 'client_too_old') {
             this.outdated = true;
             return this.changed();
@@ -300,7 +357,7 @@ export class Account extends EventTarget {
         const wasReady = this.phase === 'ready';
         if (!wasReady && this.phase !== 'waiting') return;
         if (code === 'device_revoked' || (code === 'not_trusted' && wasReady)) {
-            return this.#wasRemoved(code === 'device_revoked' ? 'removed' : 'again');
+            return this.#wasRemoved(code === 'device_revoked' ? 'removed' : 'again', keepsReceived);
         }
         if (code === 'signed_out') {
             this.#enter('signed-out');
@@ -314,13 +371,13 @@ export class Account extends EventTarget {
         this.changed();
     }
 
-    async #wasRemoved(why) {
+    async #wasRemoved(why, keepsReceived) {
         const session = this.#session;
         try {
             await this.#alone(async () => {
                 if (session !== this.#session) return;
                 this.#enter('signed-out');
-                await this.#forget();
+                await this.#forget(keepsReceived);
                 this.signedOutWhy = why;
                 this.changed();
                 await request('DELETE', '/devices/self').catch(() => {}); // clears the cookie
@@ -377,6 +434,7 @@ export class Account extends EventTarget {
         if (this.own?.state !== 'trusted') return this.changed();
         await database.set('account', { id: this.id, username: this.username, trusted: true });
         await database.remove('joining', 'attempts');
+        await this.#keptIsBack();
         this.phase = 'ready';
         this.dispatchEvent(new Event('connected'));
         await this.#load();
@@ -451,9 +509,9 @@ export class Account extends EventTarget {
     }
 
     /** Signs and shares [kind, device ID] pairs. */
-    async #declare(...pairs) {
+    async #declare(pairs, more = {}) {
         const statements = await Promise.all(pairs.map(([kind, id]) => makeStatement(this.identity, this.id, kind, id)));
-        await this.call('POST', '/devices/statements', { statements });
+        await this.call('POST', '/devices/statements', { statements, ...more });
         await this.addStatements(statements);
     }
 
@@ -546,11 +604,12 @@ export class Account extends EventTarget {
             .map((lost) => this.device(lost)).filter((d) => d && d.state !== 'revoked');
     }
 
-    /** Removes a device, and those lost with it whose IDs aren't in `keep`. */
-    async removeDevice(id, keep) {
+    /** Removes a device, and those lost with it whose IDs aren't in `keep`. All of them keep or erase their Inbox. */
+    async removeDevice(id, keep, keepsReceived = false) {
         const lost = this.lostWith(id).map((d) => d.id);
         const gone = [...lost.filter((l) => !keep.has(l)), id];
-        await this.#declare(...lost.filter((l) => keep.has(l)).map((l) => ['approval', l]), ...gone.map((g) => ['revocation', g]));
+        await this.#declare([...lost.filter((l) => keep.has(l)).map((l) => ['approval', l]), ...gone.map((g) => ['revocation', g])],
+            keepsReceived ? { keep_received: true } : {});
         await this.refresh();
     }
 

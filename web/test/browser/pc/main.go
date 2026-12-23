@@ -582,7 +582,7 @@ func (d *pc) act(what string, in map[string]string) any {
 		d.find(a)
 		d.do("POST", messages(d.id), object{"step": "qr", "pairing_id": pairing, "mac": secret.MAC(d.account, pairing, a, d.id), "approval": d.say(protocol.Approval, a)}, nil)
 	case "revoke":
-		d.do("POST", "/devices/statements", object{"statements": []protocol.Statement{d.say(protocol.Revocation, id())}}, nil)
+		d.do("POST", "/devices/statements", object{"statements": []protocol.Statement{d.say(protocol.Revocation, id())}, "keep_received": in["keep"] == "yes"}, nil)
 	case "password":
 		d.do("PUT", "/auth/password", object{"new": in["password"]}, nil)
 	case "mode":

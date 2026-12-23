@@ -249,10 +249,10 @@ export function createInbox({ inbox, panes, account }) {
         render();
     }
 
-    function select(on) {
+    function select(on, isNews = true) {
         selecting = on;
         selected.clear();
-        render();
+        if (isNews) render();
     }
 
     const picked = () => inbox.saved.filter((item) => selected.has(item.id));
@@ -264,6 +264,8 @@ export function createInbox({ inbox, panes, account }) {
         select(false);
         $('inboxTitle').focus();
     })));
+
+    $('keptErase').addEventListener('click', () => run($('keptErase'), () => deleteAll(inbox)));
 
     function renderSelection() {
         show($('inboxSelect'), selecting || inbox.saved.length > 1);
@@ -307,8 +309,9 @@ export function createInbox({ inbox, panes, account }) {
     }
 
     function render() {
-        if (account.phase !== 'ready') {
+        if (account.phase !== 'ready' && !panes.shown) {
             fresh.clear();
+            select(false, false);
             pictures.keepOnly(new Set());
             handing.keepOnly(new Set());
             return;
@@ -321,7 +324,8 @@ export function createInbox({ inbox, panes, account }) {
         updateList($('inboxList'), items, (item) => item.id, make, update);
         pictures.keepOnly(ids);
         handing.keepOnly(ids);
-        const cannot = inbox.canReceive === false;
+        show($('keptIntro'), account.phase === 'signed-out');
+        const cannot = inbox.canReceive === false && account.phase === 'ready';
         show($('inboxWhy'), cannot);
         setText($('inboxWhy'), cannot ? CANNOT_RECEIVE : '');
         show($('inboxEmpty'), items.length === 0 && !cannot);
@@ -334,6 +338,14 @@ export function createInbox({ inbox, panes, account }) {
     inbox.addEventListener('progress', renderComing);
 
     return { render };
+}
+
+/** Empties the Inbox, if that's what the person wants. */
+export async function deleteAll(inbox) {
+    const all = inbox.saved.map((item) => item.id);
+    if (!await ask('Delete everything received here?', `Your Inbox on this device is emptied for good: ${count(all.length, 'thing', 'things')}. Your other devices keep what they have.`, 'Delete all', true)) return false;
+    await inbox.delete(all);
+    return true;
 }
 
 export const CANNOT_RECEIVE = "This browser can't keep files for Plop, so nothing can be sent here. Private windows and older browsers can't. Sending works.";

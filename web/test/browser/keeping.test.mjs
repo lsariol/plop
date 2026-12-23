@@ -1,0 +1,194 @@
+// A removed phone that was asked to keep what it had received.
+import { test, before, after, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import * as h from './harness.mjs';
+import { go, item, kept, own, ownId, records, send, until } from './receive.mjs';
+
+before(() => h.setup());
+after(h.teardown);
+afterEach(async () => {
+    h.restore();
+    h.line.onAny = null;
+    h.line.down_rate = 0;
+    for (const c of h.browser.contexts()) await c.close();
+});
+
+const FILE = { name: 'a.bin', size: 1000 };
+const received = (page) => records(page, 'received');
+const files = async (page) => Object.keys(own(await kept(page))).length;
+const removed = (page) => page.getByText('This device was removed from the account.').waitFor();
+const here = (page, words) => page.locator('#keptText', { hasText: words }).waitFor();
+
+/** A phone with one thing in its Inbox, and its ID. */
+async function phoneWithOne() {
+    const home = await h.household();
+    const page = await h.joined(home);
+    const id = await ownId(home);
+    await send(home, id, { text: 'just here', tags: ['work'], files: [FILE] });
+    await go(page, 'inbox');
+    await item(page, 'just here').waitFor();
+    return { home, page, id };
+}
+
+async function signInAsNew(page) {
+    await page.click('#useInvite');
+    await page.fill('#invite', h.inviteCode());
+    await page.fill('#username', `next${Date.now().toString(36)}`);
+    await page.fill('#password', 'correct horse battery');
+    await page.click('#passwordButton');
+}
+
+test('whoever removes a phone chooses, and what it kept can be looked at and erased without an account', async () => {
+    const { home, page, id } = await phoneWithOne();
+    await send(home, id, { text: 'a second' });
+    await item(page, 'a second').waitFor();
+    const desktop = await h.joined(home, { desktop: true });
+    await desktop.click('#settingsButton');
+    const remove = desktop.getByRole('button', { name: 'Remove iPhone' });
+    await remove.click();
+    assert.equal(await desktop.locator('[name=inbox][value=erase]').isChecked(), true, 'erasing is what happens unless something else is chosen');
+    await h.shot(desktop, 'remove-choice', false);
+    await desktop.getByText('Keep it there').click();
+    await desktop.click('#removeButton');
+
+    await removed(page);
+    await here(page, '2 things this device received are still here');
+    assert.doesNotMatch(await page.locator('#signInView').innerText(), /erased/);
+    for (const store of ['values', 'sends']) {
+        assert.ok(!JSON.stringify(await records(page, store)).includes('signPub'), 'its keys are gone');
+    }
+    await h.shot(page, 'phone-kept');
+    await page.reload();
+    await here(page, '2 things');
+    await page.click('#keptShow');
+    await item(page, 'just here').waitFor();
+    assert.equal(await page.locator('#tabs').isVisible(), false);
+    assert.equal(await page.locator('#sendView').isVisible(), false);
+    assert.match(await item(page, 'just here').innerText(), /a\.bin/);
+    assert.equal(await item(page, 'just here').getByRole('button', { name: /^Save/ }).isVisible(), true);
+    await h.shot(page, 'phone-kept-inbox');
+    await item(page, 'a second').getByRole('button', { name: /^Delete/ }).click();
+    await page.click('#askYes');
+    await item(page, 'a second').waitFor({ state: 'detached' });
+    await page.click('#backButton');
+    await here(page, '1 thing this device received is still here');
+    await page.click('#keptShow');
+    await page.click('#keptErase');
+    await page.click('#askYes');
+    await page.locator('#signInView').waitFor();
+    assert.equal(await page.locator('#keptHere').isVisible(), false);
+    assert.equal(await files(page), 0);
+});
+
+test('added to the same account again, everything is back, and the next removal decides anew', async () => {
+    const { home, page, id } = await phoneWithOne();
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await here(page, '1 thing');
+    await h.joinByPassword(home, page);
+    await go(page, 'inbox');
+    await item(page, 'just here').waitFor();
+    assert.equal(await page.locator('#keptIntro').isVisible(), false);
+    const again = await ownId(home);
+    assert.notEqual(again, id);
+    await send(home, again, { text: 'later', files: [FILE] });
+    await item(page, 'later').waitFor();
+    await page.reload();
+    await go(page, 'inbox');
+    await item(page, 'later').waitFor();
+    assert.equal(await page.locator('#inboxList .item').count(), 2);
+    assert.equal(await files(page), 2);
+    await home.pc.do('revoke', { device: again });
+    await page.getByText("What was in Plop's Inbox here was erased.").waitFor();
+    await until('nothing left', async () => (await received(page)).length === 0 && await files(page) === 0);
+});
+
+test('another account erases what was kept, after a warning with a way back', async () => {
+    const { home, page, id } = await phoneWithOne();
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await here(page, '1 thing');
+    await signInAsNew(page);
+    await page.locator('#askText', { hasText: 'still has 1 thing from another account' }).waitFor();
+    await page.locator('#askDialog [value=no]').click();
+    await page.getByText('nothing was erased').waitFor();
+    assert.equal(await files(page), 1);
+
+    // An existing account says whose it is only once it's signed in.
+    const other = await h.household();
+    const { code } = await other.pc.do('invite');
+    await page.fill('#shortCode', code);
+    await page.click('#codeButton');
+    await page.locator('#askText', { hasText: 'still has 1 thing' }).waitFor();
+    await page.locator('#askDialog [value=no]').click();
+    await page.locator('#codeError', { hasText: 'nothing was erased' }).waitFor();
+    await page.reload();
+    await here(page, '1 thing');
+    assert.equal((await other.pc.do('devices')).length, 1, 'nothing was registered');
+
+    await signInAsNew(page);
+    await page.click('#askYes');
+    await page.locator('#sendView').waitFor();
+    assert.equal((await received(page)).length, 0);
+    assert.equal(await files(page), 0);
+});
+
+test('a download that was underway is dropped, not shown', async () => {
+    const { home, page, id } = await phoneWithOne();
+    h.line.down_rate = 300_000;
+    await send(home, id, { text: 'half of it', files: [{ name: 'big.bin', size: 9_000_000 }] });
+    await until('underway', async () => (await received(page)).some((r) => r.state === 'receiving'));
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await here(page, '1 thing');
+    await until('only what was whole', async () => (await received(page)).length === 1 && await files(page) === 1);
+    await page.click('#keptShow');
+    await item(page, 'just here').waitFor();
+    assert.equal(await page.locator('#inboxList .item').count(), 1);
+    assert.equal(await page.locator('#inboxComing').isVisible(), false);
+});
+
+test('removed while Plop was closed, or signed out: the choice still counts', async () => {
+    const { home, page, id } = await phoneWithOne();
+    const context = page.context();
+    await page.close();
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    const next = await context.newPage();
+    await next.goto(`${h.ORIGIN}/app`);
+    await here(next, '1 thing');
+    assert.equal(await files(next), 1);
+});
+
+test("a device that can't ask whether its Inbox stays erases nothing until it can", async () => {
+    const { home, page, id } = await phoneWithOne();
+    h.line.onAny = async (req, res) => {
+        if (!req.url.startsWith('/api/v1/devices')) return false;
+        res.writeHead(503).end();
+        return true;
+    };
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await until('it asked', async () => h.line.requests.some((r) => r === 'GET /api/v1/devices'));
+    await h.sleep(1500);
+    assert.equal(await files(page), 1);
+    h.line.onAny = null;
+    await here(page, '1 thing');
+    assert.equal(await files(page), 1);
+});
+
+test('removing a device takes others with it: the choice is for all of them', async () => {
+    const home = await h.household();
+    const phone = await h.joined(home);
+    const first = await ownId(home);
+    await send(home, first, { text: 'on the phone' });
+    await go(phone, 'inbox');
+    await item(phone, 'on the phone').waitFor();
+    // The desktop browser is let in by the phone's PC, and the PC goes.
+    const desktop = await h.joined(home, { desktop: true });
+    await desktop.click('#settingsButton');
+    await desktop.getByRole('button', { name: 'Remove Desk PC' }).click();
+    const inbox = desktop.locator('#removeInbox');
+    assert.equal(await inbox.isVisible(), false);
+    const lost = desktop.locator('#removeChoices fieldset', { hasText: 'iPhone' });
+    await lost.getByText('Remove too').click();
+    await inbox.getByText('What should happen to the Inbox of “iPhone').waitFor();
+    await inbox.getByText('Keep it there').click();
+    await desktop.click('#removeButton');
+    await here(phone, '1 thing');
+});

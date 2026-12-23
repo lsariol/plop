@@ -49,10 +49,11 @@ test('removing another device says what becomes of what it received', async () =
     const remove = (name) => page.locator('#deviceList .row', { has: page.locator('.row-title', { hasText: name }) }).getByRole('button', { name: /^Remove/ }).click();
     await remove('Desk PC');
     assert.match(await page.locator('#removeDialog').innerText(), /What it received stays on it\./);
+    assert.equal(await page.locator('#removeInbox').isVisible(), false);
     await page.locator('#removeDialog [data-close]').click();
     const [{ name }] = (await home.pc.do('devices')).filter((d) => d.state === 'trusted' && !['iPhone', 'Desk PC'].includes(d.name));
     await remove(name);
-    assert.match(await page.locator('#removeDialog').innerText(), /What's still in Plop's Inbox there is erased/);
+    assert.match(await page.locator('#removeDialog').innerText(), /It's erased when Plop next opens there/);
     assert.ok(desktop);
 });
 
@@ -84,6 +85,7 @@ test('deleting the account: the Inbox here is erased, and another one is out of 
     await other.fill('#username', `next${Date.now().toString(36)}`);
     await other.fill('#password', 'correct horse battery');
     await other.click('#passwordButton');
+    await other.click('#askYes');
     await other.locator('#sendView').waitFor();
     assert.equal(await recordsOf(other), 0);
     assert.equal(await other.locator('#inboxList .item').count(), 0);

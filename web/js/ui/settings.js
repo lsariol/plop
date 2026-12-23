@@ -5,7 +5,7 @@ import { shortId } from '../engine/account.js';
 import { hasDefaults } from '../engine/destinations.js';
 import { platformName } from '../engine/platform.js';
 import { $, ask, busy, el, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
-import { CANNOT_RECEIVE } from './inbox.js';
+import { CANNOT_RECEIVE, deleteAll } from './inbox.js';
 import { ago, count, duration, names, presence, problem, size, thisDevice } from './words.js';
 
 /** What a device says it is and the part of its ID that nobody can make up. */
@@ -65,8 +65,20 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
             setError($('removeError'), 'Choose for each device whether to keep it.');
             return false;
         }
-        await account.removeDevice(removing, new Set(chosen().filter((c) => c.value === 'keep').map((c) => c.name)));
+        const keepsReceived = !$('removeInbox').hidden && $('removeForm').elements.inbox.value === 'keep';
+        await account.removeDevice(removing, new Set(chosen().filter((c) => c.value === 'keep').map((c) => c.name)), keepsReceived);
     }, { next: () => ($('settingsView').hidden ? $('sendTitle') : $('devicesTitle')) });
+
+    /** What becomes of the Inbox is asked only about phones and browsers. A PC's files are its owner's. */
+    function renderInboxChoice() {
+        const gone = [removing, ...chosen().filter((c) => c.value === 'remove').map((c) => c.name)];
+        const withInbox = gone.filter((id) => account.device(id)?.kind === 'web');
+        show($('removeInbox'), withInbox.length > 0);
+        if (withInbox.length === 0) return;
+        setText($('removeInboxTitle'), withInbox.length > 1 ? 'What should happen to the Inbox of each phone and browser you remove here?'
+            : withInbox[0] === removing ? 'What should happen to its Inbox?' : `What should happen to the Inbox of “${account.nameOf(withInbox[0])}”?`);
+    }
+    $('removeChoices').addEventListener('change', renderInboxChoice);
 
     /** Asks before removing a device, and what to do with those only it approved. */
     function removeDevice(id) {
@@ -74,7 +86,7 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
         removing = id;
         setText($('removeTitle'), `Remove “${account.nameOf(id)}”?`);
         setText($('removeReceived'), account.device(id)?.kind === 'web'
-            ? "What's still in Plop's Inbox there is erased when Plop next opens on it. Files saved elsewhere on it stay."
+            ? 'Files saved outside of Plop on it stay.'
             : 'What it received stays on it.');
         show($('removeLost'), lost.length > 0);
         $('removeChoices').replaceChildren(...lost.map((d) => el('fieldset', { className: 'choice' },
@@ -82,6 +94,8 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
             el('div', { className: 'options' },
                 el('label', {}, el('input', { type: 'radio', name: d.id, value: 'keep' }), 'Keep'),
                 el('label', {}, el('input', { type: 'radio', name: d.id, value: 'remove' }), 'Remove too')))));
+        $('removeForm').elements.inbox.value = 'erase';
+        renderInboxChoice();
         openRemove();
         $('removeTitle').focus();
     }
@@ -205,10 +219,7 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
     }
 
     $('deleteReceived').addEventListener('click', () => run($('deleteReceived'), async () => {
-        const all = inbox.saved.map((item) => item.id);
-        if (!await ask('Delete everything received here?', `Your Inbox on this device is emptied for good: ${count(all.length, 'thing', 'things')}. Your other devices keep what they have.`, 'Delete all', true)) return;
-        await inbox.delete(all);
-        refocus($('receivedTitle'));
+        if (await deleteAll(inbox)) refocus($('receivedTitle'));
     }));
 
     // ─── Account ──────────────────────────────────────────────────────────

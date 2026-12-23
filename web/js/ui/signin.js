@@ -1,9 +1,9 @@
 // The first screen: every way for a device to get into an account.
 
 import { suggestedName } from '../engine/platform.js';
-import { $, busy, setError, setText, show } from './dom.js';
+import { $, ask, busy, setError, setText, show } from './dom.js';
 import * as setup from './setup.js';
-import { problem } from './words.js';
+import { count, problem } from './words.js';
 
 const ERASED = "What was in Plop's Inbox here was erased. Files you saved elsewhere are still there.";
 
@@ -16,6 +16,8 @@ const WHY = {
     unusable: `The browser lost this device's keys, so it has to be added again. ${ERASED}`,
 };
 
+const STAYED = 'This device was removed from the account. To use it again, add it like a new one.';
+
 const FORMS = {
     password: { title: 'With your password', button: 'Sign in', label: 'Password', autocomplete: 'current-password' },
     invite: {
@@ -24,7 +26,7 @@ const FORMS = {
     },
     reset: {
         title: 'Forgot your password?', button: 'Set password and sign in', label: 'New password', autocomplete: 'new-password',
-        hint: "If one of your devices is still signed in, choose a new password there, in Settings. If not, ask whoever runs this server for a reset code. With it this device starts over, and what's in Plop's Inbox here is erased.",
+        hint: "If one of your devices is still signed in, choose a new password there, in Settings. If not, ask whoever runs this server for a reset code.",
     },
 };
 
@@ -41,7 +43,7 @@ const CODE_PROBLEMS = {
 
 const RAN_OUT = 'The QR code ran out or was already used. Get a new one on your PC, then type the code shown with it here.';
 
-export function createSignIn({ account }) {
+export function createSignIn({ account, inbox, showKept }) {
     let mode = 'password';
     let joining = false;
 
@@ -51,8 +53,6 @@ export function createSignIn({ account }) {
         mode = next;
         const form = FORMS[mode];
         setText($('passwordTitle'), form.title);
-        setText($('passwordHint'), form.hint ?? '');
-        show($('passwordHint'), Boolean(form.hint));
         setText($('passwordButton'), form.button);
         setText($('passwordLabel'), form.label);
         $('password').autocomplete = form.autocomplete;
@@ -62,7 +62,7 @@ export function createSignIn({ account }) {
         show($('useInvite'), mode !== 'invite');
         show($('useReset'), mode !== 'reset');
         setError($('passwordError'), null);
-        markMainButton();
+        render();
     }
 
     /** One button stands out: a code's, unless the password form is what's needed. */
@@ -133,6 +133,8 @@ export function createSignIn({ account }) {
         render();
     }
 
+    $('keptShow').addEventListener('click', showKept);
+    account.mayErase = ({ count: n }) => ask("Erase what's here?", `Plop's Inbox on this device still has ${count(n, 'thing', 'things')} from another account. ${n === 1 ? "It's" : "They're"} erased for good if you go on. Files saved outside of Plop stay.`, 'Erase and sign in', true);
     $('deviceName').value = suggestedName();
     $('codeForm').addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -157,9 +159,16 @@ export function createSignIn({ account }) {
     setMode('password');
 
     function render() {
-        const why = WHY[account.signedOutWhy];
+        const { kept } = account;
+        const why = kept && account.signedOutWhy === 'removed' ? STAYED : WHY[account.signedOutWhy];
         setText($('signInWhy'), why ?? '');
         show($('signInWhy'), Boolean(why));
+        const { length } = inbox.saved;
+        show($('keptHere'), Boolean(kept) && length > 0 && !joining);
+        setText($('keptText'), `${count(length, 'thing', 'things')} this device received ${length === 1 ? 'is' : 'are'} still here, from before it was removed from its account.`);
+        const hint = mode === 'reset' ? `${FORMS.reset.hint} ${kept ? 'With it this device starts over.' : "With it this device starts over, and what's in Plop's Inbox here is erased."}` : FORMS[mode].hint;
+        setText($('passwordHint'), hint ?? '');
+        show($('passwordHint'), Boolean(hint));
         // After an expired sign-in the password is what's needed, else a code.
         const again = account.signedOutWhy === 'expired';
         setText($('signInTitle'), joining ? 'Setting up Plop' : again ? 'Sign in again' : 'Set up this device');

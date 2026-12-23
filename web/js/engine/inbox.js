@@ -165,6 +165,7 @@ export class Inbox extends EventTarget {
             this.#stop();
             this.items = [];
             this.changed();
+            this.#load().catch((err) => console.error(err)); // some may have stayed
         });
         this.#worker.addEventListener('progress', ({ detail: { id, chunk, bytes } }) => {
             const run = this.#runs.get(id);
@@ -211,20 +212,26 @@ export class Inbox extends EventTarget {
     // ─── Starting and stopping ────────────────────────────────────────────
 
     async start() {
-        const isKept = (r) => !r.gone && (r.state === 'saved' || r.state === 'receiving' || Date.now() - r.at < KEEP_LISTED);
-        for (const record of await database.allReceived()) {
-            // A version from before there was an Inbox leaves these when somebody else signs in with it.
-            if (record.account !== this.account.id) {
-                await database.changeReceived(record.id, () => null);
-                await files.removeFiles(record.id);
-            } else if (isKept(record)) this.items.push(record);
-            else if (!record.gone) await database.changeReceived(record.id, remembered);
-        }
-        this.items.sort((a, b) => b.at - a.at);
-        this.changed();
+        await this.#load();
         this.canReceive = (await capabilities()).receive;
         this.changed();
         if (this.account.connected) this.#connected();
+    }
+
+    async #load() {
+        const items = [];
+        const owner = this.account.inboxOwner;
+        const isKept = (r) => !r.gone && (r.state === 'saved' || r.state === 'receiving' || Date.now() - r.at < KEEP_LISTED);
+        for (const record of await database.allReceived()) {
+            // A version from before there was an Inbox leaves these when somebody else signs in with it.
+            if (record.account !== owner) {
+                await database.changeReceived(record.id, () => null);
+                await files.removeFiles(record.id);
+            } else if (isKept(record)) items.push(record);
+            else if (!record.gone) await database.changeReceived(record.id, remembered);
+        }
+        this.items = items.sort((a, b) => b.at - a.at);
+        this.changed();
     }
 
     #connected() {

@@ -29,7 +29,7 @@ const inbox = new Inbox(account);
 const push = new Push(account);
 
 const removeDevice = (id) => settings.removeDevice(id);
-const signIn = createSignIn({ account });
+const signIn = createSignIn({ account, inbox, showKept });
 const waiting = createWaiting({ account, introductions });
 const compare = createCompare({ account, introductions });
 const invite = createInvite({ account, introductions, compare, removeDevice });
@@ -41,7 +41,7 @@ const activity = createActivity({ account, outbox, inbox, composer, panes });
 const attention = createAttention({ inbox, panes, showInbox });
 const settings = createSettings({ account, introductions, outbox, inbox, push, composer, compare, invite, tell: notices.tell });
 
-const VIEWS = ['signInView', 'waitingView', 'panes', 'settingsView'];
+const VIEWS = ['signInView', 'waitingView', 'settingsView'];
 let shown = null;
 
 /** Connecting takes a moment, which is nothing to tell. */
@@ -70,7 +70,7 @@ function renderConnection() {
 
 function currentView() {
     switch (account.phase) {
-        case 'signed-out': return 'signInView';
+        case 'signed-out': return history.state?.kept && inbox.saved.length > 0 ? 'panes' : 'signInView';
         case 'waiting': return 'waitingView';
         case 'ready': return history.state?.settings ? 'settingsView' : 'panes';
         default: return null;
@@ -78,15 +78,18 @@ function currentView() {
 }
 
 function render() {
-    if (account.phase !== 'ready' && history.state?.settings) history.replaceState(null, ''); // the next sign-in starts at Send
+    // The next sign-in starts at Send.
+    if (history.state?.settings && account.phase !== 'ready') history.replaceState(null, '');
+    if (history.state?.kept && account.phase !== 'signed-out') history.replaceState(null, '');
     const view = currentView();
+    const ready = account.phase === 'ready';
     VIEWS.forEach((id) => show($(id), id === view));
-    show($('tabs'), view === 'panes');
-    show($('settingsButton'), view === 'panes');
-    show($('backButton'), view === 'settingsView');
+    panes.show(view === 'panes', !ready);
+    show($('settingsButton'), ready && view === 'panes');
+    show($('backButton'), view === 'settingsView' || (view === 'panes' && !ready));
     show($('outdated'), account.outdated);
     renderConnection();
-    show($('notices'), account.phase === 'ready');
+    show($('notices'), ready);
     [signIn, waiting, compare, invite, notices, composer, inboxPane, activity, settings, attention].forEach((part) => part.render());
     if (view !== shown) {
         const before = shown;
@@ -121,6 +124,11 @@ $('settingsButton').addEventListener('click', () => {
     render();
     account.refresh();
 });
+/** What stayed here when this device was removed from its account. */
+function showKept() {
+    history.pushState({ kept: true }, '');
+    render();
+}
 $('backButton').addEventListener('click', () => history.back());
 window.addEventListener('popstate', render);
 $('outdatedButton').addEventListener('click', () => location.reload());
