@@ -21,14 +21,18 @@ test('from the version on main to this one, with the account it had', async () =
     const old = await page.evaluate(async () => ({ controlled: Boolean(navigator.serviceWorker.controller), caches: await caches.keys(), theme: document.querySelector('meta[name=theme-color]').content }));
     assert.equal(old.controlled, true);
 
+    await page.goto('about:blank');
     await h.stopServer();
     await h.startServer({ version: 'v0.6.0' });
-    await page.goto('about:blank');
     await page.goto(h.ORIGIN + '/app');
     await page.locator('#signInView').waitFor();
     await page.fill('#username', username);
     await page.fill('#password', 'from the old days');
     await page.click('#passwordButton');
+    // The old version's service worker can go away in the middle of a request, which then fails. The page says so.
+    const cutOff = page.locator('#passwordError', { hasText: "Couldn't reach the server" });
+    await page.locator('#sendView').or(cutOff).first().waitFor();
+    if (await cutOff.isVisible()) await page.click('#passwordButton');
     await page.locator('#sendView').waitFor();
     for (let i = 0; ; i++) {
         const now = await page.evaluate(() => caches.keys());
