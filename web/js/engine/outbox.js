@@ -186,6 +186,7 @@ export class Outbox extends EventTarget {
     #cancels = new Map(); // by transfer, the records of those the server must still be told to cancel
     #tellAgain; // a timer
     #wakers = new Set();
+    #loading = Promise.resolve();
     #asked = 0; // when it last asked how everything stands
 
     constructor(account) {
@@ -200,7 +201,7 @@ export class Outbox extends EventTarget {
             this.#cancels.clear();
             this.changed();
         });
-        setInterval(() => this.#askAll(), ASK_EVERY);
+        setInterval(() => this.askAll(), ASK_EVERY);
     }
 
     changed() {
@@ -225,16 +226,30 @@ export class Outbox extends EventTarget {
     // ─── Starting ─────────────────────────────────────────────────────────
 
     async start() {
+        await this.load();
+        if (this.account.connected) this.#catchUp();
+    }
+
+    /** Takes over what's stored, also what another tab left. */
+    load() {
+        this.#loading = this.#loading.catch(() => {}).then(() => this.#load());
+        return this.#loading;
+    }
+
+    async #load() {
         for (const record of await database.cancels()) this.#cancels.set(record.transfer, record);
         for (const record of await database.allSends()) {
+            const mine = this.sends.find((s) => s.key === record.key);
+            if (mine?.state === 'sending') continue;
             if (ENDED.includes(record.state) && Date.now() - record.at > KEEP_FINISHED) {
                 await database.removeSend(record.key);
                 continue;
             }
             // Either another tab is sending it, or Plop was closed and its files are gone.
             if (record.state === 'sending' && !await isAbandoned(record.key)) continue;
-            const send = new Send(record);
-            this.sends.push(send);
+            const send = mine ?? new Send(record);
+            if (mine) mine.record = record;
+            else this.sends.push(send);
             if (record.state === 'sending') {
                 await this.#noteCancel(send);
                 await this.#finish(send, 'failed', 'closed');
@@ -242,7 +257,6 @@ export class Outbox extends EventTarget {
         }
         this.sends.sort((a, b) => b.record.at - a.record.at);
         this.changed();
-        if (this.account.connected) this.#catchUp();
     }
 
     /** After connecting: cancels what was given up meanwhile, and asks how the others stand. */
@@ -254,7 +268,7 @@ export class Outbox extends EventTarget {
     }
 
     /** Asks about everything that waits to be delivered: the event that says so can get lost. */
-    async #askAll() {
+    async askAll() {
         if (this.account.phase !== 'ready' || Date.now() - this.#asked < JUST_ASKED) return;
         this.#asked = Date.now();
         for (const send of this.sends) {
@@ -264,12 +278,12 @@ export class Outbox extends EventTarget {
 
     // ─── Sending ──────────────────────────────────────────────────────────
 
-    /** Sends a message and files to a device. The draft is kept with it, in case it fails. Without room for that it isn't sent. Returns its key. */
-    async send(destination, content) {
+    /** Sends a message and files to a device. The draft is kept with it, in case it fails. Without room for that it isn't sent. `more` is noted with it. Returns its key. */
+    async send(destination, content, more = {}) {
         const record = {
             key: b64(randomBytes(9)), at: Date.now(), state: 'sending', reason: null, destination: destination.id,
             destinationName: destination.name, title: titleOf(content), files: content.files.length,
-            size: content.files.reduce((sum, f) => sum + f.size, 0), text: content.text, tags: content.tags,
+            size: content.files.reduce((sum, f) => sum + f.size, 0), text: content.text, tags: content.tags, ...more,
         };
         const send = new Send(record, content);
         this.sends.unshift(send);
@@ -442,7 +456,7 @@ export class Outbox extends EventTarget {
         for (const send of this.sends) {
             if (send.state === 'sending' && send.lastMoved && Date.now() - send.lastMoved > STUCK) send.attempt?.abort();
         }
-        this.#askAll();
+        this.askAll();
     }
 
     // ─── Ending ───────────────────────────────────────────────────────────
@@ -544,12 +558,7 @@ export class Outbox extends EventTarget {
         const { record } = send;
         if (transfer.state === 'delivered') {
             if (record.state === 'delivered' && !record.reason) return;
-            const route = {
-                account: this.account.id, transfer: record.transfer, sender: this.account.me, destination: record.destination, keyNo: record.keyNo,
-            };
-            const proven = Boolean(transfer.receipt) && await receiptIsValid(
-                route, unb64(record.destSignPub, 32), unb64(record.manifestHash, 32), 'delivered', unb64(transfer.receipt, 64));
-            return this.#finish(send, 'delivered', proven ? null : 'unproven');
+            return this.#finish(send, 'delivered', await this.#isProven(record, transfer.receipt) ? null : 'unproven');
         }
         if (transfer.state === 'ready' && record.state === 'sending') {
             record.state = 'ready';
@@ -557,6 +566,18 @@ export class Outbox extends EventTarget {
         }
         if (!send.unfinished || !ENDED.includes(transfer.state)) return;
         await this.#finish(send, transfer.state, transfer.result === 'declined' ? 'declined' : transfer.reason);
+    }
+
+    /** Whether a receipt was signed by the device a send went to, for exactly what was sent. */
+    async #isProven(record, receipt) {
+        const route = {
+            account: this.account.id, transfer: record.transfer, sender: this.account.me, destination: record.destination, keyNo: record.keyNo,
+        };
+        try {
+            return await receiptIsValid(route, unb64(record.destSignPub, 32), unb64(record.manifestHash, 32), 'delivered', unb64(receipt, 64));
+        } catch {
+            return false; // it's missing, or isn't even base64
+        }
     }
 
     async #finish(send, state, reason) {

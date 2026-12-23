@@ -143,6 +143,16 @@
             <button type="button" id="keptErase" class="button small danger">Erase all</button>
           </div>
           <p id="inboxWhy" class="card warning" hidden></p>
+          <div id="moving" class="card" hidden>
+            <p id="movingText" role="status"></p>
+            <progress id="movingBar" max="100" value="0" aria-label="Moved"></progress>
+            <p id="movingWhy" class="hint"></p>
+            <div class="buttons">
+              <button type="button" id="movingRetry" class="button small">Try again</button>
+              <button type="button" id="movingStop" class="button small quiet">Stop moving</button>
+              <button type="button" id="movingClose" class="button small quiet">OK</button>
+            </div>
+          </div>
           <p id="inboxComing" class="hint" hidden></p>
           <p id="inboxError" class="error" role="alert" hidden></p>
           <ul id="inboxList" class="items"></ul>
@@ -150,8 +160,12 @@
           <button type="button" id="inboxMore" class="button quiet" hidden>Show older</button>
         </div>
         <div id="selection" class="selection" role="group" aria-label="Selected" hidden>
-          <p id="selectionText" role="status"></p>
+          <div class="pane-head">
+            <p id="selectionText" role="status"></p>
+            <button type="button" id="selectionAll" class="link">Select all</button>
+          </div>
           <div class="buttons">
+            <button type="button" id="selectionMove" class="button small quiet">Move to a PC</button>
             <button type="button" id="selectionShare" class="button small quiet">Share</button>
             <button type="button" id="selectionSave" class="button small quiet">Save</button>
             <button type="button" id="selectionDelete" class="button small danger">Delete</button>
@@ -248,6 +262,7 @@
         <h2 id="receivedTitle" tabindex="-1">Received here</h2>
         <div class="card">
           <p id="receivedText"></p>
+          <button type="button" id="moveReceived" class="button quiet" hidden>Move all to a PC</button>
           <button type="button" id="deleteReceived" class="button danger" hidden>Delete all received</button>
         </div>
       </section>
@@ -390,6 +405,37 @@
       <button type="button" id="fileCopy" class="button small quiet">Copy</button>
       <button type="button" id="fileClose" class="button small quiet">Close</button>
     </div>
+  </dialog>
+
+  <dialog id="moveDialog" aria-labelledby="moveTitle">
+    <form method="dialog" id="moveForm">
+      <h2 id="moveTitle" tabindex="-1"></h2>
+      <p id="moveText"></p>
+      <fieldset>
+        <legend>Move to</legend>
+        <div id="movePlaces"></div>
+      </fieldset>
+      <p id="moveNote" class="hint" role="status"></p>
+      <p id="moveError" class="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button type="submit" id="moveYes" class="button" value="yes"></button>
+        <button type="submit" id="moveWithout" class="button quiet" value="without" hidden></button>
+        <button type="submit" class="button quiet" value="no">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="waitDialog" aria-labelledby="waitTitle">
+    <form method="dialog">
+      <h2 id="waitTitle" tabindex="-1">Moving what's here first</h2>
+      <p id="waitText" role="status"></p>
+      <progress id="waitBar" max="100" value="0" aria-label="Moved"></progress>
+      <p id="waitWhy" class="hint"></p>
+      <div class="buttons">
+        <button type="submit" id="waitGoOn" class="button quiet" value="yes"></button>
+        <button type="submit" class="button quiet" value="no">Stay signed in</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="askDialog" aria-labelledby="askTitle">

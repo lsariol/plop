@@ -285,7 +285,7 @@ export class Account extends EventTarget {
     /** Leaves only what arrived whole. The IDs of the rest aren't needed: a removed device comes back as another. */
     async #dropUnfinished() {
         for (const { id } of await database.allReceived()) {
-            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true }));
+            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true, move: undefined }));
             if (!left) await removeFiles(id);
         }
     }

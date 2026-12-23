@@ -165,7 +165,7 @@ export class Inbox extends EventTarget {
             this.#stop();
             this.items = [];
             this.changed();
-            this.#load().catch((err) => console.error(err)); // some may have stayed
+            this.load().catch((err) => console.error(err)); // some may have stayed
         });
         this.#worker.addEventListener('progress', ({ detail: { id, chunk, bytes } }) => {
             const run = this.#runs.get(id);
@@ -212,13 +212,14 @@ export class Inbox extends EventTarget {
     // ─── Starting and stopping ────────────────────────────────────────────
 
     async start() {
-        await this.#load();
+        await this.load();
         this.canReceive = (await capabilities()).receive;
         this.changed();
         if (this.account.connected) this.#connected();
     }
 
-    async #load() {
+    /** Takes over what's stored. */
+    async load() {
         const items = [];
         const owner = this.account.inboxOwner;
         const isKept = (r) => !r.gone && (r.state === 'saved' || r.state === 'receiving' || Date.now() - r.at < KEEP_LISTED);
@@ -528,7 +529,7 @@ export class Inbox extends EventTarget {
         return {
             id: transfer.id, account: this.account.id, state: 'receiving', reason: null, answered: false, seen: false, listed: true, at: Date.now(),
             sender: sender.id, senderName: sender.name, keyNo: transfer.key_no, manifestHash, text, tags: tags.map(plainText),
-            files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type })), size: list.reduce((sum, f) => sum + f.size, 0), chunkSize,
+            files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type, modifiedAt: f.modified_at })), size: list.reduce((sum, f) => sum + f.size, 0), chunkSize,
         };
     }
 
@@ -710,6 +711,30 @@ export class Inbox extends EventTarget {
             await files.removeFiles(id);
         }
         this.wake(); // something may have waited for the room
+    }
+
+    /** Notes where something is being moved to, or with undefined that it stays. */
+    async setMove(id, move) {
+        await this.#change(id, (r) => (r?.state === 'saved' ? { ...r, move } : undefined));
+    }
+
+    /** Deletes something once it was moved, unless that was stopped or another move began meanwhile. */
+    async release(id, move) {
+        const left = await this.#change(id, (r) => (r?.state === 'saved' && r.move?.id === move && !r.move.failed ? remembered(r) : undefined));
+        if (!left?.gone) return false;
+        await files.removeFiles(id);
+        this.wake();
+        return true;
+    }
+
+    /** Something received as the outbox takes it, or null if its files aren't all here. They're read only as they're sent. */
+    async contentOf({ id, text, tags, files: list, at }) {
+        const isWhole = await Promise.all(list.map((f, i) => files.fileOf(id, i).then((file) => file.size === f.size, () => false)));
+        if (isWhole.includes(false)) return null;
+        return { text, tags, files: list.map(({ name, size, type, modifiedAt }, i) => ({
+            name, size, type, lastModified: modifiedAt ? modifiedAt * 1000 : at,
+            slice: (from, to) => ({ arrayBuffer: async () => (await files.fileOf(id, i)).slice(from, to).arrayBuffer() }),
+        })) };
     }
 
     /** Takes a transfer that's over off the list of what happened. What was received stays. */

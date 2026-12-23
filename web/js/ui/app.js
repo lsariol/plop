@@ -3,6 +3,7 @@
 import { Account } from '../engine/account.js';
 import { Inbox } from '../engine/inbox.js';
 import { Introductions } from '../engine/introductions.js';
+import { Mover } from '../engine/mover.js';
 import { Outbox } from '../engine/outbox.js';
 import { isInstalled, isPhone, platform } from '../engine/platform.js';
 import { Push } from '../engine/push.js';
@@ -13,6 +14,7 @@ import { createComposer } from './composer.js';
 import { $, setText, show } from './dom.js';
 import { createInbox } from './inbox.js';
 import { createInvite } from './invite.js';
+import { createMoving } from './moving.js';
 import { createNotices } from './notices.js';
 import { createPanes } from './panes.js';
 import { createSettings } from './settings.js';
@@ -27,6 +29,7 @@ const introductions = new Introductions(account);
 const outbox = new Outbox(account);
 const inbox = new Inbox(account);
 const push = new Push(account);
+const mover = new Mover({ account, inbox, outbox });
 
 const removeDevice = (id) => settings.removeDevice(id);
 const signIn = createSignIn({ account, inbox, showKept });
@@ -36,10 +39,11 @@ const invite = createInvite({ account, introductions, compare, removeDevice });
 const notices = createNotices({ account, introductions, inbox, push, compare, removeDevice });
 const panes = createPanes({ onShow: () => renderSoon() });
 const composer = createComposer({ account, outbox, isInFront: () => panes.isInFront('send') });
-const inboxPane = createInbox({ account, inbox, panes });
+const moving = createMoving({ account, inbox, outbox, mover });
+const inboxPane = createInbox({ account, inbox, panes, mover, moving });
 const activity = createActivity({ account, outbox, inbox, composer, panes });
 const attention = createAttention({ inbox, panes, showInbox });
-const settings = createSettings({ account, introductions, outbox, inbox, push, composer, compare, invite, tell: notices.tell });
+const settings = createSettings({ account, introductions, outbox, inbox, push, mover, moving, composer, compare, invite, tell: notices.tell });
 
 const VIEWS = ['signInView', 'waitingView', 'settingsView'];
 let shown = null;
@@ -90,7 +94,7 @@ function render() {
     show($('outdated'), account.outdated);
     renderConnection();
     show($('notices'), ready);
-    [signIn, waiting, compare, invite, notices, composer, inboxPane, activity, settings, attention].forEach((part) => part.render());
+    [signIn, waiting, compare, invite, notices, composer, inboxPane, moving, activity, settings, attention].forEach((part) => part.render());
     if (view !== shown) {
         const before = shown;
         shown = view;
@@ -118,7 +122,7 @@ const updater = createUpdater({
         && !introductions.busy && !inbox.busy && !document.querySelector('dialog[open], input:focus, textarea:focus'),
 });
 
-[account, introductions, outbox, inbox, push].forEach((part) => part.addEventListener('change', renderSoon));
+[account, introductions, outbox, inbox, push, mover].forEach((part) => part.addEventListener('change', renderSoon));
 $('settingsButton').addEventListener('click', () => {
     history.pushState({ settings: true }, '');
     render();

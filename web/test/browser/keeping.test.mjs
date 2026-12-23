@@ -93,6 +93,7 @@ test('added to the same account again, everything is back, and the next removal 
     await send(home, again, { text: 'later', files: [FILE] });
     await item(page, 'later').waitFor();
     await page.reload();
+    await page.locator('#sendView').waitFor();
     await go(page, 'inbox');
     await item(page, 'later').waitFor();
     assert.equal(await page.locator('#inboxList .item').count(), 2);

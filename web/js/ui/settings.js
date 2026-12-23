@@ -11,7 +11,7 @@ import { ago, count, duration, names, presence, problem, size, thisDevice } from
 /** What a device says it is and the part of its ID that nobody can make up. */
 export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
-export function createSettings({ account, introductions, outbox, inbox, push, composer, compare, invite, tell }) {
+export function createSettings({ account, introductions, outbox, inbox, push, mover, moving, composer, compare, invite, tell }) {
     let removing = null;
     let renaming = null;
 
@@ -215,9 +215,13 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
         const most = account.own?.capabilities?.max_file_bytes;
         const about = saved.length === 0 ? 'Nothing right now.' : `${count(saved.length, 'thing', 'things')}, ${size(held)} on this device.`;
         setText($('receivedText'), inbox.canReceive === false ? CANNOT_RECEIVE : `${about}${most ? ` It takes files up to ${size(most)}.` : ''}`);
+        show($('moveReceived'), mover.places.length > 0 && saved.some(moving.canMove));
         show($('deleteReceived'), saved.length > 0);
     }
 
+    $('moveReceived').addEventListener('click', () => run($('moveReceived'), async () => {
+        if (await moving.move(inbox.saved.filter(moving.canMove)) === 'yes') tell(`They're being moved. Your Inbox shows how far it is.`);
+    }));
     $('deleteReceived').addEventListener('click', () => run($('deleteReceived'), async () => {
         if (await deleteAll(inbox)) refocus($('receivedTitle'));
     }));
@@ -268,7 +272,8 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
     });
     $('deleteAccount').addEventListener('click', openDelete);
     $('signOut').addEventListener('click', () => run($('signOut'), async () => {
-        if (!await maySignOut()) return;
+        if (!await moving.first('Sign out') || !await maySignOut()) return;
+        await mover.stop({ letGo: true });
         await stopSending();
         await account.signOut();
         composer.erase();
@@ -276,10 +281,12 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
         await inbox.clear();
     }));
     $('leave').addEventListener('click', () => run($('leave'), async () => {
+        if (!await moving.first('Remove')) return;
         const dependents = account.dependents().map((d) => `“${d.name}”`);
-        const text = `Plop forgets everything here. What's still in Plop's Inbox on this device is erased. Files you saved elsewhere stay.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} To use it again, this device has to be added like a new one.`
+        const text = `Plop forgets everything here. What's still in Plop's Inbox on this device is erased. Files you saved elsewhere stay.${outbox.sends.some((s) => s.unfinished) ? " What's still on its way to your other devices is canceled." : ''} To use it again, this device has to be added like a new one.`
             + (dependents.length > 0 ? ` ${names(dependents)} know each other only through this device: afterwards they can't send to each other until you compare a number there.` : '');
         if (!await ask('Remove this device from your account?', text, 'Remove', true)) return;
+        await mover.stop({ letGo: true });
         await stopSending();
         await account.leave();
     }));
