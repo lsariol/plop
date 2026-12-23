@@ -2,17 +2,20 @@
 
 /** Leaves out what would end a sentence, and characters that could make an address read differently. */
 const ADDRESS = /https?:\/\/[^\s<>"\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gi;
-const TRAILING = /[.,;:!?'’”»*_]+$/;
+const TRAILING = new Set('.,;:!?\'’"”»*_');
+const PAIRS = { ')': '(', ']': '[', '}': '{' };
 
+/** Leaves off what ends the sentence rather than the address, such as a bracket that was opened before it. */
 function trim(address) {
-    for (;;) {
-        let next = address.replace(TRAILING, '');
-        for (const [open, close] of ['()', '[]', '{}']) {
-            if (next.endsWith(close) && next.split(close).length > next.split(open).length) next = next.slice(0, -1);
-        }
-        if (next === address) return address;
-        address = next;
+    const counts = {};
+    for (const c of address) counts[c] = (counts[c] ?? 0) + 1;
+    let end = address.length;
+    for (; end > 0; end--) {
+        const last = address[end - 1];
+        if (last in PAIRS && counts[last] > (counts[PAIRS[last]] ?? 0)) counts[last]--;
+        else if (!TRAILING.has(last)) break;
     }
+    return address.slice(0, end);
 }
 
 /** Cuts a text into parts, of which those with a link are {text, link}. */

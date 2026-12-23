@@ -85,4 +85,7 @@ test('links in a text', () => {
         assert.deepEqual(linksIn(text), want, text);
         assert.equal(findLinks(text).map((part) => part.text).join(''), text);
     }
+    const started = performance.now();
+    assert.deepEqual(linksIn(`https://example.com/${')'.repeat(200_000)}`), ['https://example.com/']);
+    assert.ok(performance.now() - started < 1000, 'a long text takes too long');
 });
