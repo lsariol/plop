@@ -5,13 +5,15 @@ import { $, busy, setError, setText, show } from './dom.js';
 import * as setup from './setup.js';
 import { problem } from './words.js';
 
+const ERASED = "What was in Plop's Inbox here was erased. Files you saved elsewhere are still there.";
+
 const WHY = {
     expired: "You were signed out. Sign in again to go on: this device doesn't have to be approved again.",
-    removed: 'This device was removed from the account. To use it again, add it like a new one.',
-    again: 'This device has to be added again.',
+    removed: `This device was removed from the account. ${ERASED} To use it again, add it like a new one.`,
+    again: `This device has to be added again. ${ERASED}`,
     refused: "This device wasn't added. Sign in to try again.",
     tries: 'The numbers were compared three times, so this device has to sign in again.',
-    unusable: "The browser lost this device's keys, so it has to be added again.",
+    unusable: `The browser lost this device's keys, so it has to be added again. ${ERASED}`,
 };
 
 const FORMS = {
@@ -22,7 +24,7 @@ const FORMS = {
     },
     reset: {
         title: 'Forgot your password?', button: 'Set password and sign in', label: 'New password', autocomplete: 'new-password',
-        hint: 'If one of your devices is still signed in, choose a new password there, in Settings. If not, ask whoever runs this server for a reset code.',
+        hint: "If one of your devices is still signed in, choose a new password there, in Settings. If not, ask whoever runs this server for a reset code. With it this device starts over, and what's in Plop's Inbox here is erased.",
     },
 };
 

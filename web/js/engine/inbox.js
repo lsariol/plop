@@ -48,8 +48,8 @@ class Waiting extends Error {
 }
 
 /** What's kept of a transfer forever, so it's never saved twice. */
-const remembered = ({ id, state, reason, answered, sender, keyNo, manifestHash }) =>
-    ({ id, state, reason, answered, sender, keyNo, manifestHash, gone: true });
+const remembered = ({ id, account, state, reason, answered, sender, keyNo, manifestHash }) =>
+    ({ id, account, state, reason, answered, sender, keyNo, manifestHash, gone: true });
 
 /** The hash a receipt names a sealed manifest by, or nothing if it isn't even base64. */
 async function hashOf(sealed) {
@@ -154,7 +154,6 @@ export class Inbox extends EventTarget {
             this.#stop();
             this.items = [];
             this.changed();
-            files.removeAllFiles().catch((err) => console.warn('Received files are left for the next cleanup', err));
         });
         this.#worker.addEventListener('progress', ({ detail: { id, chunk, bytes } }) => {
             const run = this.#runs.get(id);
@@ -203,7 +202,11 @@ export class Inbox extends EventTarget {
     async start() {
         const isKept = (r) => !r.gone && (r.state === 'saved' || r.state === 'receiving' || Date.now() - r.at < KEEP_LISTED);
         for (const record of await database.allReceived()) {
-            if (isKept(record)) this.items.push(record);
+            // A version from before there was an Inbox leaves these when somebody else signs in with it.
+            if (record.account !== this.account.id) {
+                await database.changeReceived(record.id, () => null);
+                await files.removeFiles(record.id);
+            } else if (isKept(record)) this.items.push(record);
             else if (!record.gone) await database.changeReceived(record.id, remembered);
         }
         this.items.sort((a, b) => b.at - a.at);
@@ -416,6 +419,7 @@ export class Inbox extends EventTarget {
         const sender = await this.#trustedSender(transfer.sender_id);
         const content = await this.#open(sender, transfer, known);
         const { manifest } = content;
+        run.attempt.signal.throwIfAborted(); // nothing is recorded any more once this device was removed
         if (!known) await this.#add(sender, transfer, content);
         run.attempt.signal.throwIfAborted();
 
@@ -465,7 +469,7 @@ export class Inbox extends EventTarget {
     #record(sender, transfer, manifestHash, { text, tags, files: list }) {
         const names = safeNames(list.map((f) => f.name));
         return {
-            id: transfer.id, state: 'receiving', reason: null, answered: false, seen: false, listed: true, at: Date.now(),
+            id: transfer.id, account: this.account.id, state: 'receiving', reason: null, answered: false, seen: false, listed: true, at: Date.now(),
             sender: sender.id, senderName: sender.name, keyNo: transfer.key_no, manifestHash, text, tags: tags.map(plainText),
             files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type })), size: list.reduce((sum, f) => sum + f.size, 0),
         };

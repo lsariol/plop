@@ -304,7 +304,7 @@
   <dialog id="removeDialog" aria-labelledby="removeTitle">
     <form method="dialog" id="removeForm">
       <h2 id="removeTitle" tabindex="-1"></h2>
-      <p>It's signed out at once, and what's on its way to it is canceled. To come back it has to be added again.</p>
+      <p>It's signed out at once, and what's on its way to it is canceled. To come back it has to be added again. <span id="removeReceived"></span></p>
       <div id="removeLost" hidden>
         <p>Only that device approved these, so your devices would stop trusting them too. Keep only those you know.</p>
         <div id="removeChoices"></div>
@@ -353,7 +353,7 @@
   <dialog id="deleteDialog" aria-labelledby="deleteTitle">
     <form method="dialog" id="deleteForm">
       <h2 id="deleteTitle">Delete account</h2>
-      <p>This removes your account from the server for good, with every device and everything still waiting. Files already on your devices stay there.</p>
+      <p>This removes your account from the server for good, with every device and everything still waiting. What's still in Plop's Inbox on your phones and browsers is lost, on this one too. Files you saved elsewhere, and files on a PC, stay.</p>
       <div class="field">
         <label for="deletePassword">Your password</label>
         <input id="deletePassword" type="password" autocomplete="current-password">

@@ -5,6 +5,7 @@ import { ApiError, request } from './api.js';
 import { b64, randomBytes, unb64 } from './bytes.js';
 import { capabilities, sameCapabilities } from './capabilities.js';
 import { CLOSED_REVOKED, CLOSED_TOO_OLD, EventStream } from './events.js';
+import { removeAllFiles } from './files.js';
 import { keysAreValid, makeKeys, openKeys } from './keys.js';
 import { joinToken } from './pairing.js';
 import { platform } from './platform.js';
@@ -252,8 +253,15 @@ export class Account extends EventTarget {
         throw new ApiError('no_keys', "This browser can't keep this device's keys.");
     }
 
-    /** Erases everything this device keeps, its keys included. */
+    /** Erases what this device received. It's a step of its own: nothing else here needs it to happen. */
+    async #eraseReceived() {
+        await database.clearReceived();
+        await removeAllFiles().catch((err) => console.warn('Received files are left for the next cleanup', err));
+    }
+
+    /** Erases everything this device keeps, its keys last, so that an erasing cut short is done again. */
     async #forget() {
+        await this.#eraseReceived();
         await database.clear();
         this.identity = this.id = this.info = null;
         this.username = '';

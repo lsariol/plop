@@ -73,6 +73,9 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
         const lost = account.lostWith(id);
         removing = id;
         setText($('removeTitle'), `Remove “${account.nameOf(id)}”?`);
+        setText($('removeReceived'), account.device(id)?.kind === 'web'
+            ? "What's still in Plop's Inbox there is erased when Plop next opens on it. Files saved elsewhere on it stay."
+            : 'What it received stays on it.');
         show($('removeLost'), lost.length > 0);
         $('removeChoices').replaceChildren(...lost.map((d) => el('fieldset', { className: 'choice' },
             el('legend', {}, el('strong', {}, d.name), el('br'), el('span', { className: 'muted' }, `${deviceText(d)}, approved by ${names(account.approversOf(d.id))}`)),
@@ -244,7 +247,7 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
     /** Signing out leaves nothing to read here. Asks first if that would lose something. */
     async function maySignOut() {
         if (composer.isEmpty && outbox.sends.every((s) => s.state === 'delivered') && inbox.saved.length === 0) return true;
-        return ask('Sign out?', `Your draft, the list of what you sent and everything received here are erased from this device.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} What's waiting for a device that's offline still arrives.`, 'Sign out');
+        return ask('Sign out?', `Your draft, the list of what you sent and everything received here are erased from this device. Files you saved elsewhere stay.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} What's waiting for a device that's offline still arrives.`, 'Sign out');
     }
 
     $('addDevice').addEventListener('click', () => invite.start());
@@ -263,7 +266,7 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
     }));
     $('leave').addEventListener('click', () => run($('leave'), async () => {
         const dependents = account.dependents().map((d) => `“${d.name}”`);
-        const text = `Plop forgets everything here, and deletes what was received on this device.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} To use it again, this device has to be added like a new one.`
+        const text = `Plop forgets everything here. What's still in Plop's Inbox on this device is erased. Files you saved elsewhere stay.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} To use it again, this device has to be added like a new one.`
             + (dependents.length > 0 ? ` ${names(dependents)} know each other only through this device: afterwards they can't send to each other until you compare a number there.` : '');
         if (!await ask('Remove this device from your account?', text, 'Remove', true)) return;
         await stopSending();

@@ -150,6 +150,10 @@ export const removePieces = (id, chunks) => run(PIECES, 'readwrite', (t) => {
     for (const chunk of chunks) t.objectStore(PIECES).delete([id, chunk]);
 });
 
-export const clear = () => run([VALUES, SENDS, RECEIVED, PIECES], 'readwrite', (t) => {
-    [VALUES, SENDS, RECEIVED, PIECES].forEach((store) => t.objectStore(store).clear());
+const clearStores = (...stores) => run(stores, 'readwrite', (t) => {
+    stores.forEach((store) => t.objectStore(store).clear());
 });
+
+/** Erases the keys, all other values and the sends. What was received is separate. */
+export const clear = () => clearStores(VALUES, SENDS);
+export const clearReceived = () => clearStores(RECEIVED, PIECES);
