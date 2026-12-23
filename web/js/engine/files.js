@@ -40,7 +40,7 @@ export class FileWorker extends EventTarget {
         });
     }
 
-    open(id, manifest, contentKey) {
+    open(id, manifest, contentKey = null) {
         return this.call('open', { id, manifest, contentKey, client: clientName() });
     }
 

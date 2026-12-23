@@ -146,10 +146,11 @@ const operations = {
         return works;
     },
 
+    /** Without a content key, what's here can only be checked. */
     async open({ id, manifest, contentKey, client }) {
         setClientName(client);
         await forget(id);
-        incoming.set(id, new Incoming(id, manifest, await Sealer.create(id, contentKey)));
+        incoming.set(id, new Incoming(id, manifest, contentKey && await Sealer.create(id, contentKey)));
     },
 
     fetch: ({ id, chunk }) => incoming.get(id).fetch(chunk),

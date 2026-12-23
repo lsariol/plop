@@ -11,6 +11,8 @@ const PIECES = 'pieces'; // the hash of each piece that's safely in a file, by [
 const CANCEL = 'cancel ';
 /** Opening takes a moment, but sometimes a browser never answers. */
 const PATIENCE = 3_000;
+/** For what the server is told right afterwards: it has to be here even if the power fails. */
+const SAFELY = { durability: 'strict' };
 
 let connection;
 
@@ -62,10 +64,10 @@ function connect() {
     return connection;
 }
 
-async function attempt(stores, mode, act) {
+async function attempt(stores, mode, act, options) {
     const db = await connect();
     return new Promise((resolve, reject) => {
-        const transaction = db.transaction(stores, mode);
+        const transaction = db.transaction(stores, mode, options);
         const request = act(transaction);
         transaction.oncomplete = () => resolve(request?.result);
         transaction.onerror = transaction.onabort = () => reject(transaction.error ?? new Error('storage: the change was stopped'));
@@ -73,14 +75,14 @@ async function attempt(stores, mode, act) {
 }
 
 /** Tries again on a new connection: an iPhone drops the old one while the app sleeps. */
-async function run(stores, mode, act) {
+async function run(stores, mode, act, options) {
     try {
-        return await attempt(stores, mode, act);
+        return await attempt(stores, mode, act, options);
     } catch {
         connection = undefined;
     }
     try {
-        return await attempt(stores, mode, act);
+        return await attempt(stores, mode, act, options);
     } catch (err) {
         connection = undefined;
         if (err?.name === 'QuotaExceededError') throw new ApiError('storage_full', "This device's storage is full.");
@@ -127,7 +129,7 @@ export async function changeReceived(id, change) {
             else if (next === null) records.delete(id);
             if (next !== undefined && next?.state !== 'receiving') t.objectStore(PIECES).delete(piecesOf(id));
         };
-    });
+    }, SAFELY);
     return now;
 }
 
@@ -144,7 +146,7 @@ export async function piecesHere(id) {
 
 export const savePieces = (id, pieces) => run(PIECES, 'readwrite', (t) => {
     for (const [chunk, hash] of pieces) t.objectStore(PIECES).put(hash, [id, chunk]);
-});
+}, SAFELY);
 
 export const removePieces = (id, chunks) => run(PIECES, 'readwrite', (t) => {
     for (const chunk of chunks) t.objectStore(PIECES).delete([id, chunk]);

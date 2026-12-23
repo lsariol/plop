@@ -5,9 +5,9 @@ import * as files from './files.js';
 import { ApiError } from './api.js';
 import { b64, sha256, unb64 } from './bytes.js';
 import { capabilities } from './capabilities.js';
-import { piecesOf, signReceipt } from './content.js';
+import { piecesOf, receiptIsValid, signReceipt } from './content.js';
 import { plainText, safeNames } from './names.js';
-import { Unfit, checkTrailer, openTransfer } from './opening.js';
+import { Unfit, checkTrailer, countChunks, openTransfer } from './opening.js';
 import { Slots } from './slots.js';
 
 /** Of several tabs, the one that holds this receives. */
@@ -412,8 +412,9 @@ export class Inbox extends EventTarget {
         }
         if (transfer.destination_id !== account.me) return this.#notMine.add(id);
         if (ENDED.includes(transfer.state)) {
-            if (known) await this.#end(id, transfer.state, transfer.reason);
-            return;
+            if (!known) return;
+            if (transfer.state === 'delivered' && await this.#wasSaved(known, transfer)) return this.#keep(id, true);
+            return this.#end(id, transfer.state, transfer.reason);
         }
 
         const sender = await this.#trustedSender(transfer.sender_id);
@@ -433,13 +434,41 @@ export class Inbox extends EventTarget {
         await this.#trustedSender(transfer.sender_id);
         if (!await this.#worker.call('finish', { id })) throw new ApiError('files_lost', 'A received file is gone.');
         await this.#worker.call('close', { id });
-        const saved = await this.#change(id, (r) => (r?.state === 'receiving' ? { ...r, state: 'saved', at: Date.now(), answered: false } : undefined));
+        const saved = await this.#keep(id, false);
+        if (saved) await this.#answer(saved);
+    }
+
+    /** Puts something that's here whole into the Inbox, unless it ended another way meanwhile. */
+    async #keep(id, answered) {
+        const saved = await this.#change(id, (r) => (r?.state === 'receiving' ? { ...r, state: 'saved', at: Date.now(), answered } : undefined));
         if (saved?.state === 'saved') {
             this.dispatchEvent(new CustomEvent('arrived', { detail: saved }));
             // Asked for once there's something to lose: some browsers ask the person.
             if (this.saved.length === 1) navigator.storage.persist?.().catch(() => {});
         }
-        if (saved) await this.#answer(saved);
+        return saved;
+    }
+
+    /**
+     * Whether something delivered is all here, and only the record of that was lost, as in a crash. This
+     * device's own receipt proves it had checked everything, and the hashes that the files are still the same.
+     */
+    async #wasSaved({ id, sender, keyNo, manifestHash, files: list, chunkSize }, { receipt }) {
+        const { me, identity } = this.account;
+        const route = { account: this.account.id, transfer: id, sender, destination: me, keyNo };
+        try {
+            if (!await receiptIsValid(route, identity.signPub, unb64(manifestHash, 32), 'delivered', unb64(receipt, 64))) return false;
+        } catch {
+            return false; // it isn't even base64
+        }
+        await this.#trustedSender(sender);
+        const manifest = { files: list, chunk_size: chunkSize };
+        const recorded = await database.piecesHere(id);
+        if (recorded.length !== countChunks(manifest)) return false;
+        await this.#worker.open(id, manifest);
+        const isWhole = (await this.#worker.call('check', { id, recorded })).length === 0 && await this.#worker.call('finish', { id });
+        await this.#worker.call('close', { id });
+        return isWhole;
     }
 
     /** Nothing is opened for a device this one doesn't trust. */
@@ -466,12 +495,12 @@ export class Inbox extends EventTarget {
         }
     }
 
-    #record(sender, transfer, manifestHash, { text, tags, files: list }) {
+    #record(sender, transfer, manifestHash, { text, tags, files: list, chunk_size: chunkSize }) {
         const names = safeNames(list.map((f) => f.name));
         return {
             id: transfer.id, account: this.account.id, state: 'receiving', reason: null, answered: false, seen: false, listed: true, at: Date.now(),
             sender: sender.id, senderName: sender.name, keyNo: transfer.key_no, manifestHash, text, tags: tags.map(plainText),
-            files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type })), size: list.reduce((sum, f) => sum + f.size, 0),
+            files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type })), size: list.reduce((sum, f) => sum + f.size, 0), chunkSize,
         };
     }
 
