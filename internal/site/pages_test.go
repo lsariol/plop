@@ -1,11 +1,13 @@
 package site
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -114,6 +116,27 @@ func TestInstalledAppKeepsItsIdentity(t *testing.T) {
 	}
 	if strings.Contains(string(manifest), `"id"`) {
 		t.Error("the manifest has an id, which the installed app doesn't know")
+	}
+}
+
+// The setup manifest has no start_url, so an iPhone's icon opens the page's address and the code in it.
+func TestSetupManifestIsTheManifestWithoutAStart(t *testing.T) {
+	read := func(name string) map[string]any {
+		raw, err := fs.ReadFile(web.Files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest map[string]any
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return manifest
+	}
+	want := read("manifest.json")
+	want["id"] = want["start_url"]
+	delete(want, "start_url")
+	if got := read("manifest-setup.json"); !reflect.DeepEqual(got, want) {
+		t.Errorf("manifest-setup.json is %v, want %v", got, want)
 	}
 }
 

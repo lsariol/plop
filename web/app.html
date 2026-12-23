@@ -53,16 +53,11 @@
     <section id="signInView" class="view narrow" aria-labelledby="signInTitle" hidden>
       <h1 id="signInTitle" tabindex="-1">Set up this device</h1>
       <p id="signInWhy" class="card warning" hidden></p>
+      <p id="joining" class="card" role="status" hidden>Adding this device to your account. This takes a moment.</p>
 
       <form id="codeForm" class="card" novalidate>
         <h2>With a code</h2>
         <p class="muted">On your PC, open Plop and choose “Add a phone”. On another device, it's in Settings.</p>
-        <button type="button" id="pasteButton" class="button" hidden>Paste setup code</button>
-        <div id="pasteField" class="field" hidden>
-          <label for="setupCode">Setup code</label>
-          <input id="setupCode" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="setupCodeHint">
-          <p id="setupCodeHint" class="hint">Press and hold in the field, then choose Paste.</p>
-        </div>
         <div class="field">
           <label for="shortCode">Code from your PC</label>
           <input id="shortCode" class="code" type="text" placeholder="ABCD-EFGH" maxlength="12" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false">
@@ -99,7 +94,7 @@
         </div>
       </form>
 
-      <div class="card">
+      <div id="nameCard" class="card">
         <div class="field">
           <label for="deviceName">Name of this device</label>
           <input id="deviceName" type="text" maxlength="64" autocomplete="off" aria-describedby="deviceNameHint">
