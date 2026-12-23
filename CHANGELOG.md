@@ -2,6 +2,24 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
+## v0.6.0 (2026-12-23)
+
+Phones and browsers can now receive too, so things go both ways between your devices. Sending from a PC takes [Plop for Windows](https://github.com/lsariol/plop-desktop) v0.2.0.
+
+### Added
+
+- The web app has an Inbox. Messages, photos and files sent to a phone or browser arrive there, and can be viewed, played, copied, shared, saved or deleted.
+- Notifications on a phone or browser say that something arrived while Plop is closed. They're turned on in Settings, once the server has the new setting `WEBPUSH_SECRET`. On an iPhone they work from the home screen.
+- "Move to a PC" sends what a phone or browser received to a PC, and deletes each item only once the PC has confirmed that it has it. It's also offered before signing out or removing the device.
+- Whoever removes a phone or browser chooses whether its Inbox is erased or stays there.
+- A default destination can be set for each device, or for all of them.
+
+### Changed
+
+- On a wide screen, the Inbox, sending and activity show side by side.
+- After an account is reset with `plop reset-account`, what a phone or browser received stays on it.
+- The tables that only versions before v0.5.0 used are removed from the database. Going back to v0.5.0 works; going back further doesn't.
+
 ## v0.5.0 (2026-12-23)
 
 A new web app that encrypts everything on the device that sends it, so the server can't read it. PCs receive with [Plop for Windows](https://github.com/lsariol/plop-desktop), which replaces the earlier Windows client.
