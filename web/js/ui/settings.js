@@ -144,9 +144,10 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
         show($('sendingSettings'), isKnown);
         if (!isKnown) return;
         const devices = account.devices.filter((d) => d.id === account.me || account.canSendTo(d.id)).sort((a, b) => a.name.localeCompare(b.name));
-        const common = account.info.default_destination;
+        // One that was removed meanwhile counts as none.
+        const [own, common] = [account.own, account.info].map(({ default_destination: id }) => (account.trusted.has(id) || id === account.me ? id : null));
         setText($('ownDestinationLabel'), `${thisDevice()} sends to`);
-        renderChoice($('ownDestination'), devices.filter((d) => d.id !== account.me), account.own.default_destination,
+        renderChoice($('ownDestination'), devices.filter((d) => d.id !== account.me), own,
             common && common !== account.me ? `The same as all your devices (${account.nameOf(common)})` : 'The same as all your devices');
         renderChoice($('commonDestination'), devices, common, 'Ask each time');
     }
