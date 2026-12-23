@@ -463,7 +463,7 @@ type Removal struct {
 }
 
 // AddStatements records and applies what the caller signed about other devices. The devices it's the first
-// to revoke are asked to keep what they received if keepReceived says so.
+// to revoke are asked to keep what they received if keepReceived says so. Without it, one asked earlier no longer is.
 func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protocol.Statement, keepReceived bool) (out Removal, err error) {
 	if len(statements) == 0 || len(statements) > maxStatementsAtOnce {
 		return out, Refuse(InvalidRequest, "Send 1 to 1000 statements.")
@@ -538,6 +538,14 @@ func (s *Store) addStatement(ctx context.Context, tx pgx.Tx, account, by protoco
 		return out, err
 	}
 	if st.Kind == protocol.Revocation {
+		if !keepReceived {
+			if _, err := tx.Exec(ctx,
+				`UPDATE statements SET keep_received = false
+                  WHERE account_id = $1 AND kind = 'revocation' AND subject_id = $2 AND keep_received`, account[:], st.Subject[:],
+			); err != nil {
+				return out, err
+			}
+		}
 		return s.revoke(ctx, tx, account, st.Subject)
 	}
 	_, err = tx.Exec(ctx,

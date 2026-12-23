@@ -740,10 +740,9 @@ func TestKeepingWhatARemovedDeviceReceived(t *testing.T) {
 	a.remove(false, d.id)
 	d.do("GET", "/devices", nil).keeps(false)
 
-	// The first choice stands, whoever repeats the removal with another one.
-	a.remove(false, b.id)
-	last.remove(false, c.id)
-	last.remove(true, d.id, erased.id)
+	// The same again, as after a lost answer, or by another device, leaves both choices as they are.
+	a.remove(true, b.id, c.id)
+	last.remove(true, c.id, d.id, erased.id)
 	for removed, want := range map[*device]bool{b: true, c: true, d: false, erased: false} {
 		removed.do("GET", "/devices", nil).keeps(want)
 	}
@@ -756,6 +755,17 @@ func TestKeepingWhatARemovedDeviceReceived(t *testing.T) {
 		again := &device{client: s.client(), Identity: gone.Identity, id: gone.id}
 		again.login(a.username)
 		again.do("POST", "/devices", again.registration()).keeps(true)
+	}
+
+	// Whoever removes it again without the field, or with false, has it erase, and nothing takes that back.
+	a.remove(nil, b.id)
+	last.remove(false, c.id)
+	for _, gone := range []*device{b, c} {
+		a.remove(true, gone.id)
+		last.remove(true, gone.id)
+		again := &device{client: s.client(), Identity: gone.Identity, id: gone.id}
+		again.login(a.username)
+		again.do("POST", "/devices", again.registration()).keeps(false)
 	}
 
 	// The choice of somebody else isn't for a device that removes itself.
