@@ -8,15 +8,15 @@ import { count, problem } from './words.js';
 const ERASED = "What was in Plop's Inbox here was erased. Files you saved elsewhere are still there.";
 
 const WHY = {
-    expired: "You were signed out. Sign in again to go on: this device doesn't have to be approved again.",
-    removed: `This device was removed from the account. ${ERASED} To use it again, add it like a new one.`,
-    again: `This device has to be added again. ${ERASED}`,
+    expired: 'You were signed out. Sign in again to go on.',
+    removed: 'This device was removed from the account. To use it again, add it like a new one.',
+    again: 'This device has to be added to the account again.',
     refused: "This device wasn't added. Sign in to try again.",
     tries: 'The numbers were compared three times, so this device has to sign in again.',
-    unusable: `The browser lost this device's keys, so it has to be added again. ${ERASED}`,
+    unusable: "The browser lost this device's keys, so it has to be added to the account again.",
 };
-
-const STAYED = 'This device was removed from the account. To use it again, add it like a new one.';
+/** With these the Inbox is erased, unless it was kept. */
+const LEFT = ['removed', 'unusable'];
 
 const FORMS = {
     password: { title: 'With your password', button: 'Sign in', label: 'Password', autocomplete: 'current-password' },
@@ -160,12 +160,12 @@ export function createSignIn({ account, inbox, showKept }) {
 
     function render() {
         const { kept } = account;
-        const why = kept && account.signedOutWhy === 'removed' ? STAYED : WHY[account.signedOutWhy];
-        setText($('signInWhy'), why ?? '');
+        const why = WHY[account.signedOutWhy];
+        setText($('signInWhy'), !why ? '' : !kept && LEFT.includes(account.signedOutWhy) ? `${why} ${ERASED}` : why);
         show($('signInWhy'), Boolean(why));
         const { length } = inbox.saved;
         show($('keptHere'), Boolean(kept) && length > 0 && !joining);
-        setText($('keptText'), `${count(length, 'thing', 'things')} this device received ${length === 1 ? 'is' : 'are'} still here, from before it was removed from its account.`);
+        setText($('keptText'), `${count(length, 'thing', 'things')} this device received ${length === 1 ? 'is' : 'are'} still here, and ${length === 1 ? 'comes' : 'come'} back to the Inbox once it's added to its account again.`);
         const hint = mode === 'reset' ? `${FORMS.reset.hint} ${kept ? 'With it this device starts over.' : "With it this device starts over, and what's in Plop's Inbox here is erased."}` : FORMS[mode].hint;
         setText($('passwordHint'), hint ?? '');
         show($('passwordHint'), Boolean(hint));

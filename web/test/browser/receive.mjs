@@ -20,7 +20,8 @@ export const kept = (page) => page.evaluate(async () => {
     const all = {};
     const walk = async (folder, path) => {
         for await (const [name, handle] of folder.entries()) {
-            if (handle.kind === 'directory') await walk(handle, `${path}${name}/`);
+            // A folder may be deleted while it's looked at.
+            if (handle.kind === 'directory') await walk(handle, `${path}${name}/`).catch((err) => { if (err.name !== 'NotFoundError') throw err; });
             else all[path + name] = (await handle.getFile()).size;
         }
     };

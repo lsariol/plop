@@ -114,10 +114,11 @@ export class Account extends EventTarget {
         this.kept = (!saved?.trusted && kept) || null;
         if (keys) {
             try {
-                this.identity = await openKeys(keys);
+                this.identity = await openKeys(keys).catch(async () => openKeys(await database.get('keys')));
             } catch (err) {
                 console.warn("This device's keys can't be used", err);
-                await this.#forget();
+                Object.assign(this, { id: saved?.id, username: saved?.username });
+                await this.#forget(Boolean(saved));
                 this.signedOutWhy = 'unusable';
             }
         }
@@ -203,8 +204,9 @@ export class Account extends EventTarget {
         if (await this.#mustStartOver(device)) {
             // One sign-in registers one device, so becoming a new one takes a second sign-in.
             await request('DELETE', '/devices/self');
-            await this.#forget();
-            if (!fields.password) throw new ApiError('start_over', 'This device was removed from the account earlier.');
+            this.username = username;
+            await this.#forget(true); // it's the same account
+            if (!fields.password) throw new ApiError('start_over', 'This device has to be added again.');
             username = await this.#startSession('password', { username: fields.username, password: fields.password });
             device = await this.#register(name);
         }
@@ -375,7 +377,8 @@ export class Account extends EventTarget {
         const wasReady = this.phase === 'ready';
         if (!wasReady && this.phase !== 'waiting') return;
         if (code === 'device_revoked' || (code === 'not_trusted' && wasReady)) {
-            return this.#wasRemoved(code === 'device_revoked' ? 'removed' : 'again', keepsReceived);
+            // An account that lost this device didn't ask for its Inbox to be erased.
+            return code === 'device_revoked' ? this.#wasRemoved('removed', keepsReceived) : this.#wasRemoved('again', true);
         }
         if (code === 'signed_out') {
             this.#enter('signed-out');
@@ -399,7 +402,7 @@ export class Account extends EventTarget {
                 this.signedOutWhy = why;
                 this.changed();
                 // Its cookie is all with which a device that keeps its Inbox can ask about that again.
-                if (!keepsReceived) await request('DELETE', '/devices/self').catch(() => {});
+                if (why === 'again' || !keepsReceived) await request('DELETE', '/devices/self').catch(() => {});
             });
         } catch (err) {
             if (err.code !== 'other_tab') throw err;

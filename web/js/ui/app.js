@@ -33,7 +33,7 @@ const mover = new Mover({ account, inbox, outbox });
 
 const removeDevice = (id) => settings.removeDevice(id);
 const signIn = createSignIn({ account, inbox, showKept });
-const waiting = createWaiting({ account, introductions });
+const waiting = createWaiting({ account, inbox, introductions });
 const compare = createCompare({ account, introductions });
 const invite = createInvite({ account, introductions, compare, removeDevice });
 const notices = createNotices({ account, introductions, inbox, push, compare, removeDevice });
