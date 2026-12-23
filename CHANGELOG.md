@@ -2,6 +2,33 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
+## v0.5.0 (unreleased)
+
+A new web app that encrypts everything on the device that sends it, so the server can't read it. PCs receive with [Plop for Windows](https://github.com/lsariol/plop-desktop), which replaces the earlier Windows client.
+
+### Breaking
+
+- The Windows client from earlier versions stops working. Install Plop for Windows on each PC, sign in with the same account, and uninstall the old client.
+- The API that apps before this version used is gone.
+- The settings `PAYLOAD_TTL_HOURS`, `MAX_UPLOAD_MB`, `MAX_PENDING_MB`, `MAX_PENDING_PAYLOADS` and `ALLOW_REGISTRATION` have no effect any more. `plop limits` sets what each account may keep on the server, and creating an account takes a code from `plop invite`.
+
+### Added
+
+- Messages, tags, file names and files are encrypted before they leave the phone or browser, and only the chosen computer can open them.
+- A phone is added by scanning the QR code a computer shows, with nothing to copy or type. Any other device is added by comparing six digits on both screens.
+- Settings lists every device of the account. Each can be renamed or removed, and nothing is sent to a removed device any more.
+- Files can be far larger than before, up to what `plop limits` allows the account. After a lost connection a send goes on where it stopped.
+- "Delivered" shows only once the computer has confirmed it with its signature.
+- A send that failed or was canceled can be sent again.
+- A forgotten password can be replaced from any device that's still signed in.
+
+### Changed
+
+- A new look and logo, in light and dark.
+- Existing accounts and passwords go on working. Each phone and browser signs in once more after the update.
+- Tags stay with what was sent, and no longer choose its folder on the computer.
+- What waits for a computer that's offline is kept for 24 hours, unless `plop limits` says otherwise.
+
 ## v0.4.0 (2026-12-22)
 
 The server learns a new protocol, version 1, next to the one today's apps use. Transfers through it are encrypted on the sending device and readable only on the receiving one. No released app uses it yet, and nothing changes for the web app or the Windows client.
