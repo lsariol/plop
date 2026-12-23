@@ -132,35 +132,242 @@ test('closed while it waits for the PC: still here, and deleted only once it was
 test("closed before it knew that all was sent: the PC's receipt settles it, and nothing is sent twice", async () => {
     const { home, page } = await phoneWith([{ text: 'once', files: [FILE()] }]);
     const context = page.context();
-    let closed = null;
-    h.line.onAny = async (req) => {
-        if (!req.url.endsWith('/complete')) return false;
-        h.line.onAny = null;
-        // The server gets it, but the answer finds nobody.
-        const parts = [];
-        for await (const part of req) parts.push(part);
-        await fetch(`http://127.0.0.1:${h.PORT + 1}${req.url}`, { method: 'POST', body: Buffer.concat(parts), headers: { cookie: req.headers.cookie, 'plop-client': req.headers['plop-client'], 'content-type': 'application/json' } })
-            .then((r) => { closed = r.status; });
-        await page.close();
-        req.socket.destroy();
-        return true;
-    };
+    const closed = closeAtComplete(page);
     await moveAll(page).catch(() => {});
-    await until('the server has it', async () => closed);
-    assert.equal(closed, 200);
+    await closed;
     await until('the PC has it', async () => (await received(home)).length === 1);
     // Looking up the files may take so long that the server's answer about the first transfer comes in between.
-    await context.addInitScript(() => {
-        const { getDirectoryHandle } = FileSystemDirectoryHandle.prototype;
-        FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function slowly(...args) {
-            await new Promise((ok) => { setTimeout(ok, 800); });
-            return getDirectoryHandle.apply(this, args);
-        };
-    });
+    await slowly(context);
     const next = await open(context);
     await isEmpty(next);
     await h.sleep(1500);
     assert.deepEqual(await texts(home), ['once']);
+});
+
+/** Closes the page once the server has a transfer whole, but before the page hears of it. Resolves when it's closed. */
+function closeAtComplete(page) {
+    return new Promise((closed) => {
+        h.line.onAny = async (req) => {
+            if (!req.url.endsWith('/complete')) return false;
+            h.line.onAny = null;
+            const parts = [];
+            for await (const part of req) parts.push(part);
+            await fetch(`http://127.0.0.1:${h.PORT + 1}${req.url}`, { method: 'POST', body: Buffer.concat(parts), headers: { cookie: req.headers.cookie, 'plop-client': req.headers['plop-client'], 'content-type': 'application/json' } });
+            await page.close();
+            req.socket.destroy();
+            closed();
+            return true;
+        };
+    });
+}
+/** Has the browser take a while to look up files from the next page on. */
+const slowly = (context) => context.addInitScript(() => {
+    const { getDirectoryHandle } = FileSystemDirectoryHandle.prototype;
+    FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function slowly(...args) {
+        await new Promise((ok) => { setTimeout(ok, 800); });
+        return getDirectoryHandle.apply(this, args);
+    };
+});
+const canceled = () => h.line.requests.filter((r) => r.endsWith('/cancel'));
+
+test('closed with one of several at the PC already and another halfway: each arrives once', async () => {
+    const { home, page } = await phoneWith([{ text: 'small' }, { text: 'big', files: [FILE('big.bin', 20_000_000)] }]);
+    const context = page.context();
+    h.line.rate = 1_500_000;
+    const closed = closeAtComplete(page);
+    await moveAll(page).catch(() => {});
+    await closed;
+    h.line.rate = 0;
+    await until('the PC has the small one', async () => (await received(home)).length === 1);
+    // While the big one's files are looked up, the server's answer about the small one comes in.
+    await slowly(context);
+    const next = await open(context);
+    await isEmpty(next);
+    await h.sleep(1500);
+    assert.deepEqual(await texts(home), ['big', 'small']);
+});
+
+test('closed right after all of it was sent: it goes on waiting for the PC, and is neither canceled nor sent again', async () => {
+    const { home, page } = await phoneWith([{ text: 'once', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'hold' });
+    const context = page.context();
+    const closed = closeAtComplete(page);
+    await moveAll(page).catch(() => {});
+    await closed;
+    const [puts, cancels] = [h.line.chunkPuts, canceled().length];
+    const next = await open(context);
+    await item(next, "hasn't confirmed it yet").waitFor();
+    assert.deepEqual([h.line.chunkPuts, canceled().length], [puts, cancels]);
+    await home.pc.do('mode', { mode: '' });
+    await isEmpty(next);
+    assert.deepEqual(await texts(home), ['once']);
+});
+
+test('closed right after all of it was sent, then stopped: it is canceled', async () => {
+    const { home, page } = await phoneWith([{ text: 'stays', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'hold' });
+    const context = page.context();
+    const closed = closeAtComplete(page);
+    await moveAll(page).catch(() => {});
+    await closed;
+    // It can't ask yet whether all of it was sent.
+    h.line.onAny = async (req, res) => {
+        if (!/transfers\/[^/?]+(\/cancel)?$/.test(req.url)) return false;
+        res.writeHead(503).end();
+        return true;
+    };
+    const next = await open(context);
+    await next.click('#movingStop');
+    await next.locator('#moving').waitFor({ state: 'hidden' });
+    h.line.onAny = null;
+    await next.reload();
+    await until('told', async () => (await records(next, 'values')).every((v) => !v?.transfer));
+    await home.pc.do('mode', { mode: '' });
+    await h.sleep(1000);
+    assert.deepEqual(await texts(home), []);
+    assert.equal((await here(next)).length, 1);
+});
+
+test('a copy of a send that was read before it changed does not replace it', async () => {
+    const { home, page } = await phoneWith([{ text: 'once', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'hold' });
+    const context = page.context();
+    const closed = closeAtComplete(page);
+    await moveAll(page).catch(() => {});
+    await closed;
+    const puts = h.line.chunkPuts;
+    // What the browser reads comes back late, as it was when it was read.
+    await context.addInitScript(() => {
+        const complete = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+        Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...complete, set(act) {
+            complete.set.call(this, this.mode === 'readonly' && this.objectStoreNames.contains('sends') ? () => setTimeout(act, 1000) : act);
+        } });
+    });
+    h.line.onAny = async (req) => {
+        if (/\/transfers\/[^/?]+$/.test(req.url)) await h.sleep(300);
+        return false;
+    };
+    const next = await open(context);
+    await item(next, "hasn't confirmed it yet").waitFor();
+    await h.sleep(2000);
+    assert.equal(h.line.chunkPuts, puts);
+    await home.pc.do('mode', { mode: '' });
+    await isEmpty(next);
+    assert.deepEqual(await texts(home), ['once']);
+});
+
+test('removed in the middle of a move, with its Inbox kept: added again, it does not go on moving', async () => {
+    const { home, page, id } = await phoneWith([{ text: 'mine', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'hold' });
+    await moveAll(page);
+    await until('sent', async () => (await records(page, 'sends'))[0]?.state === 'ready');
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await page.locator('#keptText', { hasText: '1 thing' }).waitFor();
+    await home.pc.do('mode', { mode: '' });
+    await h.joinByPassword(home, page);
+    await go(page, 'inbox');
+    await item(page, 'mine').waitFor();
+    await h.sleep(1000);
+    assert.equal(await page.locator('#moving').isVisible(), false);
+    assert.equal((await here(page))[0].move, undefined);
+    assert.deepEqual(await texts(home), []);
+});
+
+const unknown = (req, res) => {
+    if (!/^\/api\/v1\/transfers\/[^/?]+(\/cancel)?$/.test(req.url)) return false;
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: { code: 'not_found', message: 'There is no such transfer.' } }));
+    return true;
+};
+const UNSURE = "Whether Desk PC has it couldn't be checked. Look there before you try again.";
+
+test('the server forgot what became of it: Plop says that it does not know', async () => {
+    const { home, page } = await phoneWith([{ text: 'mine', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'hold' });
+    await moveAll(page);
+    await until('sent', async () => (await records(page, 'sends'))[0]?.state === 'ready');
+    h.line.onAny = unknown;
+    await reopen(page);
+    await item(page, UNSURE).waitFor();
+    assert.equal(await files(page), 1);
+    await go(page, 'activity');
+    await page.locator('#activityList li', { hasText: 'Not confirmed' }).waitFor();
+});
+
+test('closed for so long that the server forgot what became of it: it is not sent again by itself', async () => {
+    const { home, page } = await phoneWith([{ text: 'mine', files: [FILE()] }]);
+    const context = page.context();
+    const closed = closeAtComplete(page);
+    await moveAll(page).catch(() => {});
+    await closed;
+    await until('the PC has it', async () => (await received(home)).length === 1);
+    const beside = await context.newPage();
+    await beside.goto(`${h.ORIGIN}/health`);
+    const [{ key, at }] = await records(beside, 'sends');
+    await change(beside, 'sends', key, { at: at - 8 * 24 * 3600_000 });
+    h.line.onAny = unknown;
+    const next = await open(context);
+    await item(next, UNSURE).waitFor();
+    assert.deepEqual(await texts(home), ['mine']);
+});
+
+test('canceled without a connection, though the PC had it already: it counts as moved', async () => {
+    const { home, page } = await phoneWith([{ text: 'mine', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'hold' });
+    await moveAll(page);
+    await until('sent', async () => (await records(page, 'sends'))[0]?.state === 'ready');
+    h.cut();
+    await home.pc.do('mode', { mode: '' });
+    await until('the PC has it', async () => (await received(home)).length === 1);
+    await go(page, 'activity');
+    await page.locator('#activityList').getByRole('button', { name: 'Cancel' }).click();
+    await go(page, 'inbox');
+    await item(page, 'You canceled it').waitFor();
+    h.restore();
+    await isEmpty(page);
+    await state(page, '1 thing moved to Desk PC.');
+    assert.equal(await files(page), 0);
+    assert.deepEqual(await texts(home), ['mine']);
+});
+
+test('stopped and moved again without a connection, though the PC had it already: it arrives once', async () => {
+    const { home, page } = await phoneWith([{ text: 'mine', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'hold' });
+    await moveAll(page);
+    await until('sent', async () => (await records(page, 'sends'))[0]?.state === 'ready');
+    h.cut();
+    await home.pc.do('mode', { mode: '' });
+    await until('the PC has it', async () => (await received(home)).length === 1);
+    await page.click('#movingStop');
+    await page.locator('#moving').waitFor({ state: 'hidden' });
+    await moveAll(page);
+    h.restore();
+    await isEmpty(page);
+    await h.sleep(1000);
+    assert.deepEqual(await texts(home), ['mine']);
+});
+
+test('stopped, though the PC had it already: it stays here and says so, and is sent again if it is moved again', async () => {
+    const { home, page } = await phoneWith([{ text: 'mine', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'hold' });
+    await moveAll(page);
+    await until('sent', async () => (await records(page, 'sends'))[0]?.state === 'ready');
+    h.cut();
+    await home.pc.do('mode', { mode: '' });
+    await until('the PC has it', async () => (await received(home)).length === 1);
+    await page.click('#movingStop');
+    await page.locator('#moving').waitFor({ state: 'hidden' });
+    h.restore();
+    await item(page, 'Desk PC got this already.').waitFor({ timeout: 40_000 });
+    assert.equal(await files(page), 1);
+    // It may have been deleted on the PC by now, so only a new receipt proves that it's there.
+    await home.pc.do('mode', { mode: 'hold' });
+    await moveAll(page);
+    await item(page, "hasn't confirmed it yet").waitFor();
+    assert.equal(await files(page), 1);
+    await home.pc.do('mode', { mode: '' });
+    await isEmpty(page);
+    assert.deepEqual(await texts(home), ['mine', 'mine']);
 });
 
 for (const [what, receiptOf] of [
@@ -351,6 +558,21 @@ test('deleted here meanwhile, or its files are gone: nothing is made up', async 
     h.line.rate = 0;
     await h.sleep(1000);
     assert.ok(!(await texts(home)).includes('deleted'));
+});
+
+test('a file here is shorter than what was received: it is not passed on as if it were whole', async () => {
+    const { home, page } = await phoneWith([{ text: 'cut off', files: [FILE()] }]);
+    const [{ id }] = await here(page);
+    await page.evaluate(async (name) => {
+        const folder = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('received')).getDirectoryHandle(name);
+        const file = await (await folder.getFileHandle('0')).createWritable({ keepExistingData: true });
+        await file.truncate(1000);
+        await file.close();
+    }, id);
+    await moveAll(page);
+    await item(page, "Its files aren't all here any more").waitFor();
+    assert.equal((await here(page)).length, 1);
+    assert.deepEqual(await texts(home), []);
 });
 
 test('the PC is removed meanwhile: everything stays', async () => {

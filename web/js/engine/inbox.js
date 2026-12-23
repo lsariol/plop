@@ -732,7 +732,7 @@ export class Inbox extends EventTarget {
 
     /** Deletes something once it was moved, unless that was stopped or another move began meanwhile. */
     async release(id, move) {
-        const left = await this.#change(id, (r) => (r?.state === 'saved' && !r.gone && r.move?.id === move && !r.move.failed ? remembered(r) : undefined));
+        const left = await this.#change(id, (r) => (r?.state === 'saved' && !r.gone && r.move?.id === move ? remembered(r) : undefined));
         if (!left?.gone) return false;
         await files.removeFiles(id);
         this.wake();

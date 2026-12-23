@@ -184,6 +184,7 @@ async function read(file, { offset, length }) {
 export class Outbox extends EventTarget {
     sends = []; // newest first
     #cancels = new Map(); // by transfer, the records of those the server must still be told to cancel
+    #telling = new Map(); // the server what to cancel, by transfer
     #tellAgain; // a timer
     #wakers = new Set();
     #loading = Promise.resolve();
@@ -251,7 +252,7 @@ export class Outbox extends EventTarget {
             if (mine) mine.record = record;
             else this.sends.push(send);
             if (record.state === 'sending') {
-                await this.#noteCancel(send);
+                await this.#noteCancel(send, { cutShort: true });
                 await this.#finish(send, 'failed', 'closed');
             }
         }
@@ -375,7 +376,7 @@ export class Outbox extends EventTarget {
             transfer.created = true;
             // Canceled before the server knew of it, so it has to be told now.
             if (send.state !== 'sending' || send.transfer !== transfer) {
-                await this.#noteCancel(send, transfer.id);
+                await this.#noteCancel(send, { transfer: transfer.id });
                 await this.#tellCancels();
             }
         }
@@ -462,7 +463,7 @@ export class Outbox extends EventTarget {
     // ─── Ending ───────────────────────────────────────────────────────────
 
     async cancel(send) {
-        if (!send.unfinished) return;
+        if (!send.unfinished && !this.#cancels.get(send.record.transfer)?.cutShort) return;
         await this.#noteCancel(send);
         await this.#finish(send, 'canceled', null);
         this.wake(); // if it was waiting for a connection, it's over now
@@ -489,11 +490,11 @@ export class Outbox extends EventTarget {
         await database.clearSends();
     }
 
-    /** Remembers that the server has to cancel a send's transfer, whatever becomes of the send. */
-    async #noteCancel(send, transfer = send.record.transfer) {
-        if (!transfer) return;
-        const record = { ...send.record, transfer, text: '' };
-        this.#cancels.set(transfer, record);
+    /** Remembers that the server has to cancel a send's transfer, whatever becomes of the send. `cutShort` if only closing Plop ended it. */
+    async #noteCancel(send, more = {}) {
+        const record = { ...send.record, ...more, text: '' };
+        if (!record.transfer) return;
+        this.#cancels.set(record.transfer, record);
         await database.saveCancel(record).catch((err) => console.warn('A cancel could not be kept', err));
     }
 
@@ -509,16 +510,49 @@ export class Outbox extends EventTarget {
         }
     }
 
-    async #tellCancel(transfer) {
+    /** Calls made meanwhile for the same transfer share the answer. */
+    #tellCancel(transfer) {
+        if (!this.#telling.has(transfer)) this.#telling.set(transfer, this.#tell(transfer).finally(() => this.#telling.delete(transfer)));
+        return this.#telling.get(transfer);
+    }
+
+    async #tell(transfer) {
         const { account } = this;
         try {
-            await account.call('POST', `/transfers/${transfer}/cancel`);
+            if (!await this.#goesOn(transfer)) await account.call('POST', `/transfers/${transfer}/cancel`);
         } catch (err) {
             if (passes(err) || !(err instanceof ApiError)) throw err;
             if (err.code === 'wrong_state') await this.#takeEnd(transfer);
         }
         if (this.#cancels.delete(transfer)) await database.removeCancel(transfer);
         this.changed();
+    }
+
+    /**
+     * Perhaps all of a send was on the server when Plop was closed. Then it goes on, instead of being canceled
+     * just as the other device takes it, and sent a second time.
+     */
+    async #goesOn(transfer) {
+        const record = this.#cancels.get(transfer);
+        const send = this.sends.find((s) => s.key === record.key);
+        const isCutShort = () => record.cutShort && send && !send.transfer && (send.state === 'sending' || send.record.reason === 'closed');
+        if (!isCutShort()) return false;
+        try {
+            const { state } = await this.account.call('GET', `/transfers/${transfer}`);
+            if (state !== 'ready' || !isCutShort()) return false;
+            this.#takeOver(send, record);
+            await this.#finish(send, 'ready', null);
+        } catch (err) {
+            // The server may have forgotten how it ended, or else it never knew of it.
+            if (err.code !== 'not_found' || Date.now() - record.at < KEEP_FINISHED || !isCutShort()) throw err;
+            await this.#finish(send, 'expired', 'forgotten');
+        }
+        return true;
+    }
+
+    /** Has a send stand for an earlier transfer of it again. */
+    #takeOver(send, { transfer, keyNo, destSignPub, manifestHash }) {
+        Object.assign(send.record, { transfer, keyNo, destSignPub, manifestHash });
     }
 
     /** A transfer had ended before it could be canceled. If it was delivered, its row says so, even one taken off the list. */
@@ -531,8 +565,7 @@ export class Outbox extends EventTarget {
             send = new Send(record);
             this.sends = [...this.sends, send].sort((a, b) => b.record.at - a.record.at);
         }
-        const { keyNo, destSignPub, manifestHash } = record;
-        Object.assign(send.record, { transfer, keyNo, destSignPub, manifestHash });
+        this.#takeOver(send, record);
         await this.#apply(send, answer);
     }
 
@@ -549,7 +582,7 @@ export class Outbox extends EventTarget {
             if (send.record.transfer === transfer) await this.#apply(send, answer);
         } catch (err) {
             if (!(err instanceof ApiError)) throw err;
-            if (err.code === 'not_found' && send.unfinished) await this.#finish(send, 'expired', null);
+            if (err.code === 'not_found' && send.unfinished) await this.#finish(send, 'expired', 'forgotten');
         }
     }
 
@@ -581,7 +614,7 @@ export class Outbox extends EventTarget {
     }
 
     async #finish(send, state, reason) {
-        Object.assign(send.record, { state, reason });
+        Object.assign(send.record, { state, reason, changedAt: Date.now() });
         if (state === 'delivered' && !reason) {
             send.content = null;
             send.record.text = '';

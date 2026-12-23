@@ -15,6 +15,9 @@ const LOOK_EVERY = 20_000;
 /** What keeps things from being sent for a while, and passes. */
 const HOLDS = { quota_full: 'full', destination_offline: 'offline' };
 
+/** Whether the PC's own receipt proves that it has what was sent. */
+const isThere = (send) => send?.state === 'delivered' && !send.record.reason;
+
 /** Dispatches "change" when moving things gets on, stops or has to wait. */
 export class Mover extends EventTarget {
     trouble = null; // why the rest isn't sent yet: "full", "offline" or "elsewhere" (another tab moves them)
@@ -66,9 +69,19 @@ export class Mover extends EventTarget {
         return this.outbox.sends.find(({ record }) => record.item === id && record.move === move?.id);
     }
 
+    /** What the PC turned out to have, though the move was given up here. */
+    get #late() {
+        return this.stuck.filter((item) => isThere(this.sendOf(item)));
+    }
+
+    /** Where a thing that isn't being moved has arrived already, because its move was stopped too late. */
+    arrivedAt({ id }) {
+        return this.outbox.sends.find((send) => send.record.item === id && isThere(send))?.record.destinationName;
+    }
+
     /** Moves things to a PC, or tries again with those that couldn't be. */
     async start(items, { id: to, name }) {
-        const move = { id: b64(randomBytes(9)), to, name, of: items.length };
+        const move = { id: b64(randomBytes(9)), to, name, of: items.length, at: Date.now() };
         this.finished = null;
         this.#held = null;
         await this.#cancel(items);
@@ -83,7 +96,7 @@ export class Mover extends EventTarget {
         await this.#cancel(items, letGo ? ['sending'] : undefined);
     }
 
-    async #cancel(items, states = ['sending', 'ready']) {
+    async #cancel(items, states = ['sending', 'ready', 'failed']) {
         for (const send of items.map((item) => this.sendOf(item))) {
             if (states.includes(send?.state)) await this.outbox.cancel(send);
         }
@@ -102,7 +115,7 @@ export class Mover extends EventTarget {
 
     /** Looks what there is to do. Calls made meanwhile share one more look. */
     #look() {
-        if (this.moving.length === 0 && !this.#release) return;
+        if (this.moving.length + this.#late.length === 0 && !this.#release) return;
         this.#lookAgain = true;
         this.#looking ??= this.#lookUntilCurrent().catch((err) => console.error(err)).finally(() => {
             this.#looking = null;
@@ -114,7 +127,7 @@ export class Mover extends EventTarget {
         while (this.#lookAgain) {
             this.#lookAgain = false;
             if (this.#release) await this.#cancelDeleted();
-            if (this.moving.length === 0) return this.#rest();
+            if (this.moving.length + this.#late.length === 0) return this.#rest();
             if (this.account.phase !== 'ready') return;
             if (!this.#release) return this.#askForLock();
             await this.#step();
@@ -162,11 +175,13 @@ export class Mover extends EventTarget {
     async #step() {
         const queued = [];
         const underway = [];
+        for (const item of this.#late) await this.#arrived(item, this.sendOf(item));
         for (const item of this.moving) {
+            this.#adoptProof(item);
             const send = this.sendOf(item);
             if (!send) queued.push(item);
             else if (send.unfinished) underway.push(send);
-            else if (send.state === 'delivered' && !send.record.reason) await this.#arrived(item, send);
+            else if (isThere(send)) await this.#arrived(item, send);
             else if (send.record.reason === 'closed') queued.push(item);
             else if (HOLDS[send.record.reason]) {
                 this.#held = HOLDS[send.record.reason];
@@ -176,6 +191,17 @@ export class Mover extends EventTarget {
         }
         await this.#sendMore(queued, underway);
         this.#changed();
+    }
+
+    /** The send that an earlier move to the same PC left behind. */
+    #earlier(item) {
+        return this.outbox.sends.find(({ record }) => record.item === item.id && record.destination === item.move.to);
+    }
+
+    /** An earlier move's proof counts if it came after this move began. Before that, the PC's copy may have been deleted. */
+    #adoptProof(item) {
+        const earlier = this.#earlier(item);
+        if (isThere(earlier) && earlier.record.changedAt > item.move.at) earlier.record.move = item.move.id;
     }
 
     /** The one place where moving deletes something. The outbox has checked the PC's signature. */
@@ -216,15 +242,15 @@ export class Mover extends EventTarget {
     }
 
     async #send(item, device) {
-        const before = this.sendOf(item)?.state;
         const content = await this.inbox.contentOf(item);
-        // Meanwhile it may have been stopped, or its earlier transfer turned out to have arrived.
-        if (!this.moving.some((i) => i.id === item.id && i.move.id === item.move.id) || this.sendOf(item)?.state !== before) return false;
+        // Meanwhile it may have been stopped, or its earlier transfer turned out to go on or to have arrived.
+        this.#adoptProof(item);
+        if (!this.moving.some((i) => i.id === item.id && i.move.id === item.move.id) || !['failed', undefined].includes(this.sendOf(item)?.state)) return false;
         if (!content) {
             await this.#fail(item, 'unreadable');
             return false;
         }
-        const earlier = this.outbox.sends.find(({ record }) => record.item === item.id && record.destination === device.id);
+        const earlier = this.#earlier(item);
         try {
             // The same send again: it first makes sure that its earlier transfer won't arrive, or already has.
             if (earlier) {

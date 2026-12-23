@@ -63,6 +63,7 @@ export function describeSent(send, account, outbox) {
             if (outbox.isCanceling(send)) return ['Canceling', `This needs a connection. Until then ${name} may still get it.`, 'doubtful'];
             return reason === 'declined' ? ['Turned down', `${name} didn't take it.`] : ['Canceled', route];
         case 'expired':
+            if (reason === 'forgotten') return ['Not confirmed', `Whether ${name} has it couldn't be checked.`, 'doubtful'];
             return ["Didn't send", `${name} didn't come online in time.`, 'failed'];
         default:
             return ["Didn't send", FAILED[reason] ?? `Something went wrong on ${name} or on the way.`, 'failed'];

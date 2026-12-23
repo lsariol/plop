@@ -94,6 +94,7 @@ export function createMoving({ account, inbox, outbox, mover }) {
         declined: (name) => `${name} didn't take it.`,
         expired: (name) => `${name} didn't come online in time.`,
         unproven: (name) => `The server says ${name} has it, but that couldn't be checked. Look there before you try again.`,
+        forgotten: (name) => `Whether ${name} has it couldn't be checked. Look there before you try again.`,
         too_large_there: (name) => `${name} doesn't take files this big.`,
         unreadable: () => "Its files aren't all here any more.",
     };
@@ -101,7 +102,10 @@ export function createMoving({ account, inbox, outbox, mover }) {
     /** What a thing in the Inbox says about its move. */
     function about(item) {
         const { move: to } = item;
-        if (!to) return '';
+        if (!to) {
+            const name = mover.arrivedAt(item);
+            return name ? `${name} got this already.` : '';
+        }
         if (to.failed) return `Not moved. ${WHY[to.failed]?.(to.name) ?? FAILED[to.failed] ?? `Something went wrong on ${to.name} or on the way.`}`;
         const send = mover.sendOf(item);
         if (send?.state === 'sending' && !send.trouble) return `Moving to ${to.name}, ${Math.floor(send.progress * 100)}%`;
