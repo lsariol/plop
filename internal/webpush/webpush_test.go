@@ -3,10 +3,16 @@ package webpush
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"math/big"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func unb64(t *testing.T, text string) []byte {
@@ -53,6 +59,37 @@ func TestMessageSizes(t *testing.T) {
 	}
 	if _, err := encrypt(sub, make([]byte, recordSize-overhead+1)); err == nil {
 		t.Error("a message over the limit was encrypted")
+	}
+}
+
+// One signature in 128 has a number that starts with a zero byte, which has to stay in it.
+func TestEverySignatureIsRight(t *testing.T) {
+	sender, err := New("any", "https://plop.test", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), sender.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := 0
+	for range 4000 {
+		header, err := sender.authorize(&url.URL{Scheme: "https", Host: "web.push.apple.com"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, _, _ := strings.Cut(strings.TrimPrefix(header, "vapid t="), ",")
+		dot := strings.LastIndexByte(token, '.')
+		sig, digest := unb64(t, token[dot+1:]), sha256.Sum256([]byte(token[:dot]))
+		if len(sig) != 64 || !ecdsa.Verify(public, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
+			t.Fatalf("a wrong signature: %x", sig)
+		}
+		if sig[0] == 0 || sig[32] == 0 {
+			short++
+		}
+	}
+	if short == 0 {
+		t.Error("no signature had a short number, so this checked nothing")
 	}
 }
 
