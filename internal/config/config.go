@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type Config struct {
@@ -16,7 +17,11 @@ type Config struct {
 	TrustedProxy bool
 	PublicOrigin string // e.g. https://plop.example.com; used for the CSP and WebSocket origin check
 	Version      string // the deployed release, shown to clients
+	// WebPushSecret is what the key for waking web apps comes from; empty turns that off.
+	WebPushSecret string
 }
+
+const minWebPushSecret = 32 // characters
 
 // Load reads the settings from the environment; a malformed value is an error, so a typo fails at startup.
 func Load() (Config, error) {
@@ -43,18 +48,27 @@ func Load() (Config, error) {
 		fail(fmt.Errorf("invalid PUBLIC_ORIGIN %q: must start with http:// or https://", publicOrigin))
 	}
 
+	webPushSecret := os.Getenv("WEBPUSH_SECRET")
+	if n := utf8.RuneCountInString(webPushSecret); n > 0 && n < minWebPushSecret {
+		fail(fmt.Errorf("invalid WEBPUSH_SECRET: it has %d characters and needs at least %d", n, minWebPushSecret))
+	}
+	if webPushSecret != "" && publicOrigin == "" {
+		fail(errors.New("WEBPUSH_SECRET needs PUBLIC_ORIGIN, which tells the push services whose server this is"))
+	}
+
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
 	}
 
 	return Config{
-		ServerPort:   port,
-		PayloadDir:   payloadDir,
-		DatabaseURL:  dbURL,
-		MigratorURL:  migratorURL,
-		TrustedProxy: trustedProxy,
-		PublicOrigin: publicOrigin,
-		Version:      getEnv("PLOP_VERSION", "dev"),
+		ServerPort:    port,
+		PayloadDir:    payloadDir,
+		DatabaseURL:   dbURL,
+		MigratorURL:   migratorURL,
+		TrustedProxy:  trustedProxy,
+		PublicOrigin:  publicOrigin,
+		Version:       getEnv("PLOP_VERSION", "dev"),
+		WebPushSecret: webPushSecret,
 	}, nil
 }
 

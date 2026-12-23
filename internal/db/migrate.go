@@ -42,22 +42,10 @@ func Migrate(ctx context.Context, connString string, log *slog.Logger) error {
 		return err
 	}
 
-	fsys, err := fs.Sub(migrationsFS, "migrations")
+	provider, err := newProvider(db)
 	if err != nil {
-		return fmt.Errorf("migrations: %w", err)
+		return err
 	}
-	locker, err := lock.NewPostgresSessionLocker()
-	if err != nil {
-		return fmt.Errorf("goose: %w", err)
-	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, fsys,
-		goose.WithTableName(migrationsTable),
-		goose.WithSessionLocker(locker),
-	)
-	if err != nil {
-		return fmt.Errorf("database: preparing migrations: %w", err)
-	}
-
 	results, err := provider.Up(ctx)
 	for _, r := range results {
 		log.Info("migration applied", "migration", r.Source.Path, "duration_ms", r.Duration.Milliseconds())
@@ -66,6 +54,25 @@ func Migrate(ctx context.Context, connString string, log *slog.Logger) error {
 		return fmt.Errorf("database: applying migrations: %w", err)
 	}
 	return nil
+}
+
+func newProvider(db *sql.DB) (*goose.Provider, error) {
+	fsys, err := fs.Sub(migrationsFS, "migrations")
+	if err != nil {
+		return nil, fmt.Errorf("migrations: %w", err)
+	}
+	locker, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return nil, fmt.Errorf("goose: %w", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, fsys,
+		goose.WithTableName(migrationsTable),
+		goose.WithSessionLocker(locker),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("database: preparing migrations: %w", err)
+	}
+	return provider, nil
 }
 
 // adoptLegacy copies the old runner's records into goose's table once, keeping the old table for a rollback.

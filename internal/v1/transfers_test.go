@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/lsariol/plop/internal/protocol"
+	v1 "github.com/lsariol/plop/internal/v1"
 	"github.com/lsariol/plop/internal/v1/storage"
 )
 
@@ -867,7 +868,6 @@ func TestTransferLimitPerDevice(t *testing.T) {
 	b.seal(a, content{text: "x"}).open()
 }
 
-// What a crash can leave behind is found, and nothing else is touched.
 func TestUploadsAtOnce(t *testing.T) {
 	s := newServer(t)
 	a, b := s.pair()
@@ -946,6 +946,7 @@ func TestLostChunks(t *testing.T) {
 	b.do("GET", o.path("chunks", "0"), nil).refused(409, "wrong_state")
 }
 
+// What a crash can leave behind is found, and nothing else is touched.
 func TestSweep(t *testing.T) {
 	s := newServer(t)
 	a, b := s.pair()
@@ -982,4 +983,117 @@ func TestSweep(t *testing.T) {
 		t.Errorf("an hour later: %s", got)
 	}
 	o.put(2).ok(204, nil)
+}
+
+// The API before v1 kept each send in a folder of its own, beside v1's.
+func TestOlderSendsAreRemoved(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	o := a.seal(b, someFiles()).open()
+	o.put(0).ok(204, nil)
+
+	const id = "0b9e4a6e-1111-4222-8333-0123456789ab"
+	name := func(n int) string { return fmt.Sprintf("%s%02x", id[:len(id)-2], n) }
+	outside := t.TempDir()
+	write := func(parts ...string) string {
+		t.Helper()
+		path := filepath.Join(parts...)
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	link := func(to string, parts ...string) string {
+		t.Helper()
+		path := filepath.Join(parts...)
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, path); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+		return path
+	}
+	write(s.dir, name(1), "files", "photo.jpg")
+	write(s.dir, name(1), "files", "message.txt")
+	if err := os.MkdirAll(filepath.Join(s.dir, name(2)), 0o750); err != nil { // cut off before its first file
+		t.Fatal(err)
+	}
+	link(outside, s.dir, name(3), "files")
+	link(filepath.Join(s.dir, "v1"), s.dir, name(4), "files", "v1")
+
+	kept := []string{
+		write(outside, "files", "mine.txt"),
+		write(s.dir, "v1", name(5), "files", "x"),
+		write(s.dir, name(6), "something else"),
+		write(s.dir, name(7), "files", "x"),
+		write(s.dir, name(7), "and more"),
+		write(s.dir, strings.ToUpper(name(8)), "files", "x"),
+		write(s.dir, strings.ReplaceAll(name(9), "-", ""), "files", "x"),
+		write(s.dir, "{"+name(10)+"}", "files", "x"),
+		write(s.dir, "lost+found", "x"),
+		write(s.dir, name(11)),
+		link(outside, s.dir, name(12)),
+	}
+
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	for range 2 {
+		s.v1.Run(stopped) // it's done at the start, before anything else
+	}
+	for n := range 5 {
+		if _, err := os.Lstat(filepath.Join(s.dir, name(n))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there (%v)", name(n), err)
+		}
+	}
+	for _, path := range kept {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("it removed %v", err)
+		}
+	}
+	for n := range o.chunks[1:] {
+		o.put(n+1).ok(204, nil)
+	}
+	o.complete().ok(200, nil)
+	b.receiveAll(o.id())
+}
+
+func TestEndedTransfersAreTimed(t *testing.T) {
+	var logged strings.Builder
+	log, mu := newTextLog(&logged)
+	s := newServer(t, func(c *v1.Config) { c.Log = log })
+	a, b := s.pair()
+	ended := func(o *outgoing) string {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		for line := range strings.Lines(logged.String()) {
+			if strings.Contains(line, `msg="transfer ended"`) && strings.Contains(line, o.id().String()) {
+				return line
+			}
+		}
+		t.Fatal("the end isn't logged")
+		return ""
+	}
+	took := func(o *outgoing, from, to int) {
+		t.Helper()
+		line := ended(o)
+		_, rest, _ := strings.Cut(line, "duration_ms=")
+		ms, err := strconv.Atoi(strings.TrimSpace(rest))
+		if err != nil || ms < from || ms > to {
+			t.Errorf("%q, want %d to %d ms", line, from, to)
+		}
+	}
+	o := a.seal(b, content{text: "x"}).send()
+	s.advance(90 * time.Second)
+	b.receiveAll(o.id())
+	took(o, 90_000, 120_000)
+
+	o = a.seal(b, content{text: "x"}).open()
+	s.advance(time.Hour)
+	s.v1.Cleanup(context.Background())
+	took(o, 3_600_000, 3_630_000)
 }

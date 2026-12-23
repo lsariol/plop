@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/lsariol/plop/internal/protocol"
@@ -70,7 +71,7 @@ func (s *Store) RemoveWaitingDevices(ctx context.Context) ([]protocol.ID, error)
 	return accounts, dbError("remove waiting devices", err)
 }
 
-// DeleteExpired deletes the records whose time is over.
+// DeleteExpired deletes the records whose time is over, and defaults whose device was removed.
 func (s *Store) DeleteExpired(ctx context.Context) error {
 	now := s.now()
 	for _, pass := range []struct {
@@ -79,6 +80,9 @@ func (s *Store) DeleteExpired(ctx context.Context) error {
 	}{
 		{"old transfers", `DELETE FROM transfers WHERE finished_at <= $1 AND content_removed_at IS NOT NULL`, now.Add(-recordTTL)},
 		{"expired sessions", `DELETE FROM device_sessions WHERE expires_at <= $1`, now},
+		{"signed-out devices' push subscriptions", `DELETE FROM push_subscriptions p WHERE NOT EXISTS (
+             SELECT 1 FROM device_sessions s
+              WHERE s.account_id = p.account_id AND s.device_id = p.device_id AND NOT s.signin AND s.expires_at > $1)`, now},
 		{"expired pairings", `DELETE FROM pairings WHERE expires_at <= $1`, now},
 		{"old pairing messages", `DELETE FROM pairing_messages m WHERE NOT EXISTS (
              SELECT 1 FROM pairing_messages o
@@ -87,6 +91,17 @@ func (s *Store) DeleteExpired(ctx context.Context) error {
 	} {
 		if _, err := s.pool.Exec(ctx, pass.sql, pass.before); err != nil {
 			return dbError("delete "+pass.what, err)
+		}
+	}
+	// v0.5.0 revokes devices without clearing the defaults that name them, so a rollback can leave some.
+	for _, sql := range []string{
+		`UPDATE devices d SET default_destination = NULL FROM devices r
+          WHERE r.account_id = d.account_id AND r.id = d.default_destination AND r.state = 'revoked'`,
+		`UPDATE accounts a SET default_destination = NULL FROM devices r
+          WHERE r.account_id = a.id AND r.id = a.default_destination AND r.state = 'revoked'`,
+	} {
+		if _, err := s.pool.Exec(ctx, sql); err != nil {
+			return dbError("clear the defaults that name a removed device", err)
 		}
 	}
 	return nil
@@ -136,6 +151,50 @@ func (s *Store) SweepStrays(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// RemoveOlderSends deletes what the API before v1 left beside the transfers: folders named by a UUID, holding only "files".
+func (s *Store) RemoveOlderSends() error {
+	// A Root can't be led outside by a symbolic link.
+	root, err := os.OpenRoot(filepath.Dir(s.dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("disk: open the payload folder: %w", err)
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return fmt.Errorf("disk: list the payload folder: %w", err)
+	}
+	removed := 0
+	var failed []error
+	for _, e := range entries {
+		id, err := uuid.Parse(e.Name())
+		if err != nil || id.String() != e.Name() || !e.IsDir() {
+			continue
+		}
+		inside, err := fs.ReadDir(root.FS(), e.Name())
+		if err == nil && (len(inside) > 1 || len(inside) == 1 && inside[0].Name() != "files") {
+			continue // not one of its sends
+		}
+		if err == nil {
+			err = root.RemoveAll(e.Name())
+		}
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		removed++
+	}
+	if removed > 0 {
+		s.log.Info("sends of the older API removed", "count", removed)
+	}
+	if err := errors.Join(failed...); err != nil {
+		return fmt.Errorf("disk: remove the older API's sends: %w", err)
 	}
 	return nil
 }
