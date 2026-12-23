@@ -59,6 +59,7 @@ The server reads everything from the environment, or from a `.env` file in the w
 | `SERVER_PORT` | `8080` | Port to listen on |
 | `PAYLOAD_DIR` | `/var/plop/payloads` | Where files wait until they're delivered |
 | `PUBLIC_ORIGIN` | | The site's public address, such as `https://plop.example.com` |
+| `WEBPUSH_SECRET` | | At least 32 random characters turn on push notifications, which tell a phone about a send while the web app is closed. Needs `PUBLIC_ORIGIN`. After a change, browsers have to subscribe again |
 | `TRUSTED_PROXY` | `false` | `true` behind Cloudflare: the client address comes from `CF-Connecting-IP` |
 | `APP_ENV` | | `dev` for readable logs |
 | `PLOP_VERSION` | `dev` | The version the server reports to its clients |
@@ -95,6 +96,9 @@ pieces until the chosen computer has them or they expire, then deletes them.
 - A record of each send, without its contents, is kept for 7 days.
 - Devices check each other's keys themselves, so the server can't quietly add one of its own to
   what your phone trusts.
+- With push notifications on, the server asks Apple's, Google's, Mozilla's or Microsoft's push
+  service to wake a closed web app. That service sees that the browser was woken, when, and by
+  whose server, but not what was sent.
 - The web app itself comes from the server, so whoever runs it could change the app. Run your
   own, or use one from somebody you trust.
 - Logs hold user names, addresses and send IDs, never contents or passwords. Passwords, session
@@ -125,9 +129,9 @@ its icons from the drawings in `assets/icons`.
 
 `docker-compose.yaml` is written for [Lighthouse](https://github.com/lsariol/lighthouse),
 which deploys each version tag. It expects an external Docker network named `spark` and
-reads `PLOP_DATABASE_URL` and `PLOP_DATABASE_MIGRATOR_URL` from the environment. The
-container runs as user 10001 with a read-only root filesystem, so the payload volume must
-be writable by that user. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+reads `PLOP_DATABASE_URL`, `PLOP_DATABASE_MIGRATOR_URL` and the optional `PLOP_WEBPUSH_SECRET`
+from the environment. The container runs as user 10001 with a read-only root filesystem, so the
+payload volume must be writable by that user. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

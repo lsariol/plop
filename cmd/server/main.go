@@ -20,6 +20,7 @@ import (
 	"github.com/lsariol/plop/internal/store"
 	v1 "github.com/lsariol/plop/internal/v1"
 	"github.com/lsariol/plop/internal/v1/storage"
+	"github.com/lsariol/plop/internal/webpush"
 )
 
 func main() {
@@ -64,6 +65,15 @@ func main() {
 	}
 	defer pool.Close()
 
+	var push *webpush.Sender
+	if cfg.WebPushSecret != "" {
+		if push, err = webpush.New(cfg.WebPushSecret, cfg.PublicOrigin, time.Now); err != nil {
+			log.Error("push notifications not set up", "err", err)
+			os.Exit(1)
+		}
+	}
+	log.Info("push notifications", "enabled", push != nil)
+
 	v1Server := v1.New(v1.Config{
 		Users:        store.New(pool),
 		Storage:      storage.New(pool, cfg.PayloadDir, time.Now, log),
@@ -73,9 +83,14 @@ func main() {
 		Now:          time.Now,
 		Heartbeat:    30 * time.Second,
 		Oldest:       v1.OldestClients,
+		Push:         push,
 		Log:          log,
 	})
-	go v1Server.Run(ctx)
+	workDone := make(chan struct{})
+	go func() {
+		defer close(workDone)
+		v1Server.Run(ctx)
+	}()
 
 	mux := http.NewServeMux()
 	site.RegisterRoutes(mux, site.New(pool, cfg, log))
@@ -118,6 +133,11 @@ func main() {
 		log.Warn("shutdown cut short", "err", fmt.Errorf("http: %w", err))
 	}
 	<-eventsClosed
+	select {
+	case <-workDone:
+	case <-shutdownCtx.Done():
+		log.Warn("shutdown cut short", "err", errors.New("cleanup or pushes still running"))
+	}
 	log.Info("shutdown complete")
 }
 

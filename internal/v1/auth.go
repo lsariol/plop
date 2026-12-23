@@ -21,9 +21,6 @@ const (
 	protocolRevision = 2
 )
 
-// features are the optional parts of the protocol this server has.
-var features = []string{"direct"}
-
 // stunServers tell a device its own public address, for the direct route.
 var stunServers = []string{"stun:stun.cloudflare.com:3478"}
 
@@ -32,11 +29,11 @@ func (s *Server) getServer(c *call) error {
 	for kind, v := range s.cfg.Oldest {
 		oldest[kind] = v.String()
 	}
-	return c.json(http.StatusOK, map[string]any{
+	answer := map[string]any{
 		"version":  s.cfg.Version,
 		"protocol": 1,
 		"revision": protocolRevision,
-		"features": features,
+		"features": []string{"direct"},
 		"limits": map[string]int64{
 			"chunk_bytes":           storage.MaxChunk,
 			"request_bytes":         maxBody,
@@ -44,7 +41,11 @@ func (s *Server) getServer(c *call) error {
 		},
 		"oldest_clients": oldest,
 		"stun":           stunServers,
-	})
+	}
+	if s.push != nil {
+		answer["features"], answer["push_key"] = []string{"direct", "push"}, protocol.Bytes(s.push.PublicKey())
+	}
+	return c.json(http.StatusOK, answer)
 }
 
 // setCookie keeps a token in the browser; an empty one clears it.
@@ -225,7 +226,7 @@ func (s *Server) logout(c *call) error {
 		return err
 	}
 	s.clearCookie(c)
-	s.hub.recheck(c.caller.Account)
+	s.devicesChanged(c.caller.Account)
 	return c.noContent()
 }
 

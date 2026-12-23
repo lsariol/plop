@@ -79,6 +79,9 @@ func (s *Store) DeleteExpired(ctx context.Context) error {
 	}{
 		{"old transfers", `DELETE FROM transfers WHERE finished_at <= $1 AND content_removed_at IS NOT NULL`, now.Add(-recordTTL)},
 		{"expired sessions", `DELETE FROM device_sessions WHERE expires_at <= $1`, now},
+		{"signed-out devices' push subscriptions", `DELETE FROM push_subscriptions p WHERE NOT EXISTS (
+             SELECT 1 FROM device_sessions s
+              WHERE s.account_id = p.account_id AND s.device_id = p.device_id AND NOT s.signin AND s.expires_at > $1)`, now},
 		{"expired pairings", `DELETE FROM pairings WHERE expires_at <= $1`, now},
 		{"old pairing messages", `DELETE FROM pairing_messages m WHERE NOT EXISTS (
              SELECT 1 FROM pairing_messages o

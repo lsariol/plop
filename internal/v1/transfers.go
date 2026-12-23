@@ -88,6 +88,7 @@ func (s *Server) transfersChanged(transfers ...storage.Transfer) {
 // transfersEnded tells both ends, and deletes the content even if the client that caused it has left.
 func (s *Server) transfersEnded(ctx context.Context, ended ...storage.Transfer) {
 	for _, t := range ended {
+		s.hub.forgetTransfer(connKey{t.Account, t.Destination}, t.ID)
 		s.log.InfoContext(ctx, "transfer ended", "transfer_id", t.ID.String(), "state", t.State, "reason", t.Reason,
 			"duration_ms", t.FinishedAt.Sub(t.CreatedAt).Milliseconds())
 	}
@@ -276,10 +277,22 @@ func (s *Server) getChunk(c *call) error {
 	h.Set("Content-Length", strconv.FormatInt(chunk.Size, 10))
 	h.Set("Content-Digest", "sha-256=:"+base64.StdEncoding.EncodeToString(chunk.SHA256)+":")
 	c.w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(c.w, chunk); err != nil {
+	if _, err := io.Copy(busyWriter{c.w, func() { s.heardAbout(c.transfer) }}, chunk); err != nil {
 		s.log.DebugContext(c.r.Context(), "chunk download cut short", "err", fmt.Errorf("http: %w", err))
 	}
 	return nil
+}
+
+// busyWriter calls busy as an answer goes out, so a long download counts as a sign of life all the way.
+type busyWriter struct {
+	io.Writer
+	busy func()
+}
+
+func (w busyWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	w.busy()
+	return n, err
 }
 
 func (s *Server) received(c *call) error {
@@ -308,6 +321,7 @@ func (s *Server) complete(c *call) error {
 	}
 	if changed {
 		s.transfersChanged(t)
+		s.lookForPushes()
 	}
 	return c.json(http.StatusOK, view(t))
 }

@@ -5,10 +5,12 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/lsariol/plop/internal/store"
 	"github.com/lsariol/plop/internal/v1/storage"
+	"github.com/lsariol/plop/internal/webpush"
 )
 
 const (
@@ -29,6 +31,7 @@ type Config struct {
 	Heartbeat    time.Duration // between pings on an event connection
 	// Oldest is the oldest accepted version of each kind of client.
 	Oldest map[string]Version
+	Push   *webpush.Sender // nil: devices aren't woken
 	Log    *slog.Logger
 }
 
@@ -40,6 +43,9 @@ type Server struct {
 	log     *slog.Logger
 	mux     *http.ServeMux
 	hub     *hub
+	push    *webpush.Sender
+	pushNow chan struct{}
+	started time.Time
 
 	signIns, registrations, joins, newTransfers, signals *limiter
 	uploads                                              *inFlight
@@ -48,8 +54,11 @@ type Server struct {
 }
 
 func New(cfg Config) *Server {
-	s := &Server{cfg: cfg, users: cfg.Users, storage: cfg.Storage, log: cfg.Log, mux: http.NewServeMux(), noticed: cfg.Now()}
-	s.hub = newHub(s.checkConnection, cfg.Heartbeat, cfg.Log)
+	s := &Server{
+		cfg: cfg, users: cfg.Users, storage: cfg.Storage, log: cfg.Log, mux: http.NewServeMux(),
+		push: cfg.Push, pushNow: make(chan struct{}, 1), started: cfg.Now(), noticed: cfg.Now(),
+	}
+	s.hub = newHub(s.checkConnection, cfg.Heartbeat, cfg.Now, cfg.Log)
 
 	s.signIns = perAddress(5, cfg.Now)
 	s.registrations = perAddress(3, cfg.Now)
@@ -93,6 +102,8 @@ func (s *Server) routes() []route {
 		{"PATCH", "/devices/{id}", trustedDevice, s.changeDevice, nil},
 		{"PUT", "/devices/self/capabilities", trustedDevice, s.setCapabilities, nil},
 		{"PUT", "/devices/self/keys", trustedDevice, s.setKey, nil},
+		{"PUT", "/devices/self/push", trustedDevice, s.setSubscription, nil},
+		{"DELETE", "/devices/self/push", trustedDevice, s.removeSubscription, nil},
 		{"POST", "/devices/statements", anyDevice, s.addStatements, nil},
 		{"DELETE", "/devices/self", evenRevoked, s.leave, nil},
 
@@ -121,8 +132,13 @@ func (s *Server) routes() []route {
 	}
 }
 
-// Run cleans up now and then every minute until ctx ends.
+// Run wakes devices, and cleans up now and then every minute, until ctx ends.
 func (s *Server) Run(ctx context.Context) {
+	if s.push != nil {
+		var pushing sync.WaitGroup
+		pushing.Go(func() { s.pushLoop(ctx) })
+		defer pushing.Wait()
+	}
 	ticker := time.NewTicker(cleanupInterval)
 	defer ticker.Stop()
 	for i := 0; ; i++ {

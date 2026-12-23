@@ -43,18 +43,22 @@ type Device struct {
 	Capabilities json.RawMessage `json:"capabilities"`
 	// DefaultDestination is where it sends unless its person picks another; nil: where the account says.
 	DefaultDestination *protocol.ID `json:"default_destination"`
-	Online             bool         `json:"online"` // filled in by who knows the connections
+	Push               bool         `json:"push"`   // these two are filled in by who knows
+	Online             bool         `json:"online"` // the server's key and the connections
 	CreatedAt          time.Time    `json:"created_at"`
 	LastSeenAt         time.Time    `json:"last_seen_at"`
+
+	PushKey []byte `json:"-"` // the server's key its push subscription was made with; nil without one
 }
 
-const deviceColumns = `id, kind, platform, name, state, sign_pub, enc_pub, key_no, key_sig, capabilities, created_at, last_seen_at, default_destination`
+const deviceColumns = `id, kind, platform, name, state, sign_pub, enc_pub, key_no, key_sig, capabilities, created_at, last_seen_at,
+	default_destination, (SELECT server_key FROM push_subscriptions p WHERE p.account_id = devices.account_id AND p.device_id = devices.id)`
 
 func scanDevice(row pgx.Row) (d Device, err error) {
 	var to protocol.ID
 	err = row.Scan(idColumn{&d.ID}, &d.Kind, &d.Platform, &d.Name, &d.State,
 		(*[]byte)(&d.SignPub), (*[]byte)(&d.EncPub), &d.KeyNo, (*[]byte)(&d.Sig),
-		(*[]byte)(&d.Capabilities), &d.CreatedAt, &d.LastSeenAt, idColumn{&to})
+		(*[]byte)(&d.Capabilities), &d.CreatedAt, &d.LastSeenAt, idColumn{&to}, &d.PushKey)
 	d.DefaultDestination = idOrNull(to)
 	d.CreatedAt, d.LastSeenAt = d.CreatedAt.UTC().Truncate(time.Second), d.LastSeenAt.UTC().Truncate(time.Second)
 	return d, err
@@ -523,6 +527,7 @@ func (s *Store) revoke(ctx context.Context, tx pgx.Tx, account, id protocol.ID) 
 		`UPDATE devices SET state = 'revoked' WHERE account_id = $1 AND id = $2`,
 		`DELETE FROM pairings WHERE account_id = $1 AND maker_id = $2`,
 		`DELETE FROM pairing_messages WHERE account_id = $1 AND (device_id = $2 OR peer_id = $2)`,
+		`DELETE FROM push_subscriptions WHERE account_id = $1 AND device_id = $2`,
 	} {
 		if _, err := tx.Exec(ctx, sql, account[:], id[:]); err != nil {
 			return out, err

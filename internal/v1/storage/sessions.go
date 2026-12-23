@@ -187,8 +187,21 @@ func (s *Store) useChallenge(ctx context.Context, c Caller, challenge []byte) er
 	return nil
 }
 
-// SignOut ends one session; its device stays registered.
+// SignOut ends one session; its device stays registered, but isn't woken any more.
 func (s *Store) SignOut(ctx context.Context, c Caller) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM device_sessions WHERE token_hash = $1`, c.TokenHash)
-	return dbError("end the session", err)
+	return s.inTx(ctx, "end the session", func(tx pgx.Tx) error {
+		// The lock keeps out a subscription that's just being saved.
+		if _, err := lockAccount(ctx, tx, c.Account); err != nil {
+			return err
+		}
+		if !c.SignIn {
+			if _, err := tx.Exec(ctx,
+				`DELETE FROM push_subscriptions WHERE account_id = $1 AND device_id = $2`, c.Account[:], c.Device.ID[:],
+			); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM device_sessions WHERE token_hash = $1`, c.TokenHash)
+		return err
+	})
 }

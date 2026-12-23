@@ -8,8 +8,9 @@ import (
 	"github.com/lsariol/plop/internal/v1/storage"
 )
 
-func (s *Server) withOnline(account protocol.ID, d storage.Device) storage.Device {
-	d.Online = s.hub.online(connKey{account, d.ID})
+// withStatus fills in what the database doesn't know about a device.
+func (s *Server) withStatus(account protocol.ID, d storage.Device) storage.Device {
+	d.Online, d.Push = s.hub.online(connKey{account, d.ID}), s.canWake(d)
 	return d
 }
 
@@ -22,7 +23,7 @@ func (s *Server) registerDevice(c *call) error {
 	if err != nil {
 		return err
 	}
-	d := s.withOnline(c.caller.Account, done.Device)
+	d := s.withStatus(c.caller.Account, done.Device)
 	s.log.InfoContext(c.r.Context(), "device registered", "user", c.caller.Username, "device_id", d.ID.String(), "kind", d.Kind, "state", d.State)
 	s.devicesChanged(c.caller.Account)
 	// One that scanned a QR code is let in by the device showing it, without anyone being asked.
@@ -41,7 +42,7 @@ func (s *Server) listDevices(c *call) error {
 		return err
 	}
 	for i, d := range devices {
-		devices[i] = s.withOnline(c.caller.Account, d)
+		devices[i] = s.withStatus(c.caller.Account, d)
 	}
 	return c.json(http.StatusOK, map[string]any{"devices": devices, "statements": statements})
 }
@@ -52,7 +53,7 @@ func (s *Server) deviceSaved(c *call, d storage.Device, err error) error {
 		return err
 	}
 	s.devicesChanged(c.caller.Account)
-	return c.json(http.StatusOK, s.withOnline(c.caller.Account, d))
+	return c.json(http.StatusOK, s.withStatus(c.caller.Account, d))
 }
 
 func (s *Server) changeDevice(c *call) error {
