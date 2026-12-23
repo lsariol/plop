@@ -108,6 +108,9 @@ export const mostSealed = (piece) => piece.length + 1 + SEAL_OVERHEAD;
 
 export const mostSealedBytes = (pieces) => pieces.reduce((n, p) => n + mostSealed(p), 0);
 
+/** What sending some files counts for against the account's limits: a little more than the files themselves. */
+export const bytesToSend = (files) => mostSealedBytes(piecesOf({ files, chunk_size: CHUNK_SIZE }));
+
 async function through(bytes, stream) {
     const response = new Response(new Blob([bytes]).stream().pipeThrough(stream));
     return new Uint8Array(await response.arrayBuffer());

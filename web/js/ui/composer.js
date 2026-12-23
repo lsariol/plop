@@ -1,6 +1,6 @@
 // Writing a message and choosing files, and where they go.
 
-import { MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT } from '../engine/content.js';
+import { MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT, bytesToSend } from '../engine/content.js';
 import { utf8, wellFormed } from '../engine/bytes.js';
 import { defaultDestination } from '../engine/destinations.js';
 import { $, announce, el, icon, setError, setText, show, updateList } from './dom.js';
@@ -118,7 +118,10 @@ export function createComposer({ account, outbox, isInFront }) {
         if (!text.trim() && files.length === 0) return 'Type a message or add a file first.';
         if (utf8(text).length > MAX_TEXT) return 'This message is too long. Save it as a file and send that.';
         const { most, mostPerFile } = limits();
-        if (total() > most) return `Together these files are ${size(total())}. Up to ${size(most)} can be sent at once.`;
+        if (bytesToSend(files.map((f) => f.file)) > most) {
+            const these = files.length === 1 ? `“${files[0].file.name}” is` : 'Together these files are';
+            return `${these} ${size(total())}. ${total() > most ? 'Up to' : 'A little less than'} ${size(most)} can be sent at once.`;
+        }
         const tooBig = files.find((f) => f.file.size > mostPerFile);
         if (tooBig) return `“${device.name}” takes files up to ${size(mostPerFile)}, and “${tooBig.file.name}” is ${size(tooBig.file.size)}.`;
         if (isUnreachable(device)) return `“${device.name}” is offline. Open Plop there first.`;

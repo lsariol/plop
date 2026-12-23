@@ -65,6 +65,12 @@ test('a piece is compressed only when that helps', async () => {
     assert.ok(!content.worthCompressing({ name: 'beach', type: 'video/quicktime' }));
 });
 
+test('sending counts for a little more than the files', () => {
+    assert.equal(content.bytesToSend([]), 0);
+    assert.equal(content.bytesToSend([{ size: 0 }]), 0);
+    assert.equal(content.bytesToSend([{ size: 5 }, { size: content.CHUNK_SIZE + 1 }]), 5 + 29 + content.CHUNK_SIZE + 29 + 1 + 29);
+});
+
 test('halves of characters are replaced', () => {
     assert.equal(wellFormed('a\ud83d'), 'a\ufffd');
     assert.equal(wellFormed('\ufeffplop 🦆'), '\ufeffplop 🦆');
