@@ -480,7 +480,8 @@ export class Account extends EventTarget {
             if (d.id !== this.me && this.trusted.has(d.id)) now[d.id] = d.name;
         }
         for (const id of Object.keys(before ? now : {})) {
-            if (!(id in before)) this.#notice({ kind: 'added', device: id, name: now[id], by: this.approversOf(id) });
+            const isNews = !(id in before) && !this.#signersAbout('approval', id).includes(this.me);
+            if (isNews) this.#notice({ kind: 'added', device: id, name: now[id], by: this.approversOf(id) });
         }
         for (const [id, name] of Object.entries(before ?? {})) {
             if (this.trusted.has(id)) continue;
