@@ -1,4 +1,4 @@
-// Package request answers what every version of the API asks about a request: who sent it, and from which site.
+// Package request answers what the server asks about a request: who sent it, and from which site.
 package request
 
 import (

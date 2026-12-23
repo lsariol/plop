@@ -1,4 +1,4 @@
-package api
+package site
 
 import (
 	"crypto/sha256"

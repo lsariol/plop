@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -151,79 +150,6 @@ func TestResettingAnAccount(t *testing.T) {
 	}
 }
 
-// The older API's sessions, desktops and codes go too; its records stay.
-func TestResettingAnOlderAccount(t *testing.T) {
-	s := newServer(t)
-	ctx := context.Background()
-	name := s.user() // never signed in to v1
-	browser := s.oldAPI(name)
-	token, err := s.users.CreateDesktop(ctx, name, "pc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pairingCode, err := s.users.CreatePairingCode(ctx, name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.exec(`INSERT INTO payloads (id, user_id, desktop_id, expires_at, text)
-            SELECT 'waiting', user_id, id, now() + interval '1 day', 'hello' FROM desktops WHERE user_id = $1`, name)
-	desktop, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(s.URL, "http")+"/ws/client", http.Header{"Authorization": {"Bearer " + token}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer desktop.Close()
-
-	code := s.reset(name)
-	if status := browser("GET", "/transfers", ""); status != 401 {
-		t.Errorf("the older session is answered %d, want 401", status)
-	}
-	if _, err := s.users.AuthenticateDesktop(ctx, token); err == nil {
-		t.Error("the older desktop's token still works")
-	}
-	if _, _, err := s.users.PairDesktop(ctx, pairingCode, "pc"); err == nil {
-		t.Error("an older pairing code still works")
-	}
-	s.v1.Cleanup(ctx)
-	desktop.SetReadDeadline(time.Now().Add(patience))
-	for {
-		_, _, err := desktop.ReadMessage()
-		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
-			t.Error("the older desktop's connection stayed open")
-		}
-		if err != nil {
-			break
-		}
-	}
-	var status, text string
-	if err := s.pool.QueryRow(ctx, `SELECT status, text FROM payloads WHERE id = 'waiting'`).Scan(&status, &text); err != nil || status != "canceled" || text != "" {
-		t.Errorf("the waiting payload is %s, %q, %v", status, text, err)
-	}
-
-	oldLogin := func(password string) int {
-		resp, err := s.Client().Post(s.URL+"/auth/login", "application/json", strings.NewReader(`{"username":"`+name+`","password":"`+password+`"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		return resp.StatusCode
-	}
-	if status := oldLogin(password); status != 401 {
-		t.Errorf("the older API answers the old password %d, want 401", status)
-	}
-	if status := oldLogin(""); status != 400 {
-		t.Errorf("the older API answers an empty password %d, want 400", status)
-	}
-	d := s.newDevice()
-	d.signedIn(d.useCode(name, code, newPassword).ok(200, nil))
-	if state := d.register(nil); state != "trusted" {
-		t.Errorf("the first device is %s", state)
-	}
-	if status := oldLogin(newPassword); status != 200 {
-		t.Errorf("the older API answers the new password %d, want 200", status)
-	}
-}
-
 // Checking a password takes a while; what it allowed ends if the account is reset meanwhile.
 func TestResetWhileAPasswordIsChecked(t *testing.T) {
 	s := newServer(t)
@@ -235,13 +161,7 @@ func TestResetWhileAPasswordIsChecked(t *testing.T) {
 	}
 	s.reset(name)
 	if _, err := s.storage.SignIn(ctx, name, hash, false); err == nil {
-		t.Error("a v1 sign-in went through")
-	}
-	if token, err := s.users.SignIn(ctx, name, hash, time.Hour); err != nil || token != "" {
-		t.Errorf("a sign-in to the older API went through (%v)", err)
-	}
-	if changed, err := s.users.UpdatePassword(ctx, name, hash, "$2a$12$whatever"); err != nil || changed {
-		t.Errorf("the older API gave a reset account a password (%v)", err)
+		t.Error("the sign-in went through")
 	}
 	if hash, err := s.users.CheckPassword(ctx, name, ""); err != nil || hash != "" {
 		t.Errorf("an empty password was accepted (%v)", err)
@@ -322,10 +242,6 @@ func TestChangingThePassword(t *testing.T) {
 	waiting := s.waitingDevice(name)
 	signIn := s.newDevice()
 	signIn.login(name)
-	old, err := s.users.CreateSession(context.Background(), name, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
 	onA, onB, onWaiting := a.connect(), b.connect(), waiting.connect()
 
 	waiting.do("PUT", "/auth/password", object{"new": newPassword}).refused(403, "not_trusted")
@@ -345,58 +261,8 @@ func TestChangingThePassword(t *testing.T) {
 	}
 	waiting.do("GET", "/devices", nil).refused(401, "signed_out")
 	signIn.do("POST", "/auth/challenge", nil).refused(401, "signed_out")
-	if _, err := s.users.SessionUser(context.Background(), old); err == nil {
-		t.Error("a session of the older API survived the password change")
-	}
 	s.client().logIn(name, password).refused(403, "forbidden")
 	s.client().logIn(name, newPassword).ok(200, nil)
-}
-
-func (s *server) oldAPI(username string) (post func(method, path, body string) int) {
-	s.t.Helper()
-	token, err := s.users.CreateSession(context.Background(), username, time.Hour)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	return func(method, path, body string) int {
-		s.t.Helper()
-		req, _ := http.NewRequest(method, s.URL+path, strings.NewReader(body))
-		req.AddCookie(&http.Cookie{Name: "session", Value: token})
-		resp, err := s.Client().Do(req)
-		if err != nil {
-			s.t.Fatal(err)
-		}
-		resp.Body.Close()
-		return resp.StatusCode
-	}
-}
-
-func TestOldAPIChangesThePassword(t *testing.T) {
-	s := newServer(t)
-	a := s.firstDevice(s.user())
-	waiting := s.waitingDevice(a.username)
-	signIn := s.browser(a.username)
-	onA := a.connect()
-	old := s.oldAPI(a.username)
-	change := `{"current_password":"` + password + `","new_password":"` + newPassword + `"}`
-	if status := old("PUT", "/auth/password", change); status != 204 {
-		t.Fatalf("the older API answered %d", status)
-	}
-	signIn.do("POST", "/auth/challenge", nil).refused(401, "signed_out")
-	waiting.do("GET", "/devices", nil).refused(401, "signed_out")
-	// Whoever had only the old password may have added even the first device.
-	a.do("PUT", "/auth/password", object{"password": "a thief's choice"}).refused(401, "signed_out")
-	s.v1.Cleanup(context.Background())
-	onA.closesWith(4002)
-
-	owner := s.newDevice()
-	owner.signedIn(owner.do("POST", "/auth/login", object{"username": a.username, "password": newPassword, "transport": "bearer"}).ok(200, nil))
-	if state := owner.register(nil); state != "trusted" {
-		t.Errorf("the owner's first device is %s", state)
-	}
-	if l := owner.list(); len(l.Devices) != 1 || len(l.Statements) != 0 {
-		t.Errorf("%d devices and %d statements, want only the owner's", len(l.Devices), len(l.Statements))
-	}
 }
 
 func TestDeletingAnAccount(t *testing.T) {
@@ -408,37 +274,15 @@ func TestDeletingAnAccount(t *testing.T) {
 	kept := bystander.seal(friend, someFiles()).open()
 	kept.put(0).ok(204, nil)
 	onB := b.connect()
-	desktop, err := s.users.CreateDesktop(context.Background(), a.username, "pc")
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	a.do("DELETE", "/account", object{"password": "wrong one"}).refused(403, "forbidden")
 	a.do("DELETE", "/account", object{"password": password}).ok(204, nil)
 	onB.closesWith(4002)
 	b.do("GET", "/devices", nil).refused(401, "signed_out")
-	if _, err := s.users.AuthenticateDesktop(context.Background(), desktop); err == nil {
-		t.Error("the older API's desktop survived")
-	}
 	if files := s.chunkFiles(); len(files) != 1 {
 		t.Errorf("files left: %v, want only the other account's", files)
 	}
 	kept.put(1).ok(204, nil)
-}
-
-func TestOldAPIDeletesTheAccount(t *testing.T) {
-	s := newServer(t)
-	a, b := s.pair()
-	o := a.seal(b, someFiles()).open()
-	o.put(0).ok(204, nil)
-	if status := s.oldAPI(a.username)("DELETE", "/auth/account", `{"password":"`+password+`"}`); status != 204 {
-		t.Fatalf("the older API answered %d", status)
-	}
-	b.do("GET", "/devices", nil).refused(401, "signed_out")
-	s.v1.Cleanup(context.Background())
-	if files := s.chunkFiles(); len(files) != 0 {
-		t.Errorf("content left: %v", files)
-	}
 }
 
 func TestSignInLimits(t *testing.T) {

@@ -1,4 +1,4 @@
-package api
+package site
 
 import (
 	"bufio"
@@ -11,13 +11,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lsariol/blackboxlog"
-
-	"github.com/lsariol/plop/internal/request"
 )
 
-// Middleware wraps the routes in security headers, request logging and the cross-origin check, outermost first.
+// Middleware wraps the routes in security headers and request logging, outermost first.
 func Middleware(publicOrigin string, log *slog.Logger, routes http.Handler) http.Handler {
-	return SecurityHeaders(publicOrigin, RequestLogger(log, RejectCrossOrigin(publicOrigin, routes)))
+	return SecurityHeaders(publicOrigin, RequestLogger(log, routes))
 }
 
 // RequestLogger logs every request except health checks, with a short request ID.
@@ -65,32 +63,9 @@ func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return h.Hijack()
 }
 
-func (r *statusRecorder) Flush() {
-	if f, ok := r.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
 // Unwrap lets http.ResponseController traverse this wrapper to reach the real writer.
 func (r *statusRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
-}
-
-// RejectCrossOrigin refuses changes a browser sent from another site; clients without browser headers pass.
-func RejectCrossOrigin(publicOrigin string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
-			next.ServeHTTP(w, r)
-			return
-		}
-		// v1 decides for itself: its errors look different, and a bearer token may come from any origin.
-		if !strings.HasPrefix(r.URL.Path, "/api/v1/") && request.IsCrossOrigin(r, publicOrigin) {
-			writeError(w, "cross-site request refused", http.StatusForbidden)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 // SecurityHeaders sets the CSP and other headers, and no-store on everything but static files and sw.js.

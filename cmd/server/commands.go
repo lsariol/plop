@@ -51,11 +51,10 @@ var commands = []command{
 		name:    "reset-account",
 		summary: "Remove the password and devices of someone locked out",
 		usage:   "plop reset-account <username> [--yes]",
-		details: "The old password stops working and every device is signed out and removed,\n" +
-			"computers paired with the older client included. What's waiting for them is\n" +
-			"lost; the account and its history stay. Prints a one-time code, good for 24\n" +
-			"hours: with it, the person sets a new password (POST /api/v1/auth/reset), and\n" +
-			"their next device is the account's first.",
+		details: "The old password stops working and every device is signed out and removed.\n" +
+			"What's waiting for them is lost; the account and its history stay. Prints a\n" +
+			"one-time code, good for 24 hours: with it, the person sets a new password\n" +
+			"when they sign in, and their next device is the account's first.",
 		flags:   []flag{{"--yes", "-y", "", "Don't ask for confirmation"}},
 		example: "plop reset-account alice",
 		args:    [2]int{1, 1},

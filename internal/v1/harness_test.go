@@ -22,12 +22,9 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/lsariol/plop/internal/api"
-	"github.com/lsariol/plop/internal/auth"
 	"github.com/lsariol/plop/internal/config"
-	"github.com/lsariol/plop/internal/notify"
 	"github.com/lsariol/plop/internal/protocol"
-	"github.com/lsariol/plop/internal/sse"
+	"github.com/lsariol/plop/internal/site"
 	"github.com/lsariol/plop/internal/store"
 	"github.com/lsariol/plop/internal/testutil"
 	v1 "github.com/lsariol/plop/internal/v1"
@@ -39,7 +36,7 @@ const (
 	password = "correct horse"
 )
 
-// server runs both versions of the API on a database, payload folder and clock of its own.
+// server runs the API and the pages on a database, payload folder and clock of its own.
 type server struct {
 	*httptest.Server
 	t       *testing.T
@@ -60,32 +57,23 @@ func newServer(t *testing.T, change ...func(*v1.Config)) *server {
 	t.Parallel()
 	s := &server{t: t, pool: testutil.NewDatabase(t), dir: t.TempDir()}
 	log := slog.New(slog.DiscardHandler)
-	s.users = store.New(s.pool, s.dir, log)
+	s.users = store.New(s.pool)
 	s.storage = storage.New(s.pool, s.dir, s.now, log)
-	hub, sseHub := notify.NewHub(log), sse.NewHub()
 	cfg := v1.Config{
 		Users: s.users, Storage: s.storage, Version: "test", PublicOrigin: origin, TrustedProxy: true,
 		Now: s.now, Heartbeat: 30 * time.Second, Oldest: v1.OldestClients, Log: log,
-		UserSignedOut: sseHub.CloseUser,
-		UserRemoved:   func(u string) { hub.CloseUser(u); sseHub.CloseUser(u) },
 	}
 	for _, f := range change {
 		f(&cfg)
 	}
 	s.v1 = v1.New(cfg)
 
-	oldCfg := config.Config{PayloadDir: s.dir, MaxUploadBytes: 5 << 20, PayloadTTL: time.Hour, PublicOrigin: origin, TrustedProxy: true}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	mux := http.NewServeMux()
-	api.RegisterRoutes(mux, api.New(s.pool, hub, sseHub, s.users, s.storage.SignOutEverywhere, oldCfg, log), ctx,
-		func(next http.Handler) http.Handler { return auth.RequireSession(s.users, log, next) },
-		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(s.users, log, next) },
-	)
+	site.RegisterRoutes(mux, site.New(s.pool, config.Config{PayloadDir: s.dir, PublicOrigin: origin, TrustedProxy: true}, log))
 	mux.Handle("/api/v1/", s.v1)
-	s.Server = httptest.NewServer(api.Middleware(origin, log, mux))
+	s.Server = httptest.NewServer(site.Middleware(origin, log, mux))
 	t.Cleanup(func() {
-		closing, cancel := context.WithTimeout(ctx, 5*time.Second)
+		closing, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		s.v1.CloseEvents(closing)
 		s.Close()
@@ -240,7 +228,11 @@ func (s *server) newDevice() *device {
 func (s *server) user() string {
 	s.t.Helper()
 	name := fmt.Sprintf("user%d", s.people.Add(1))
-	if err := s.users.CreateUser(context.Background(), name, password); err != nil {
+	hash, err := store.HashPassword(password)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if err := store.InsertUser(context.Background(), s.pool, name, hash); err != nil {
 		s.t.Fatal(err)
 	}
 	return name

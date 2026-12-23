@@ -170,7 +170,7 @@ func (s *Store) CreateUser(ctx context.Context, invite, username, passwordHash s
 	})
 }
 
-// ResetAccount removes a user's password and devices in both APIs, and returns a code that sets a new password.
+// ResetAccount removes a user's password and devices, and returns a code that sets a new password.
 func (s *Store) ResetAccount(ctx context.Context, username string) (code string, expires time.Time, err error) {
 	code, expires = newCode(operatorCodeGroups), s.now().Add(resetCodeTTL)
 	err = s.inTx(ctx, "reset the account", func(tx pgx.Tx) error {
@@ -189,9 +189,6 @@ func (s *Store) ResetAccount(ctx context.Context, username string) (code string,
 			return err
 		}
 		if err := s.removeAllDevices(ctx, tx, id); err != nil {
-			return err
-		}
-		if err := store.RemoveSignInsAndDesktops(ctx, tx, username); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx,
@@ -218,24 +215,6 @@ func (s *Store) removeAllDevices(ctx context.Context, tx pgx.Tx, account protoco
 		}
 	}
 	return nil
-}
-
-// SignOutEverywhere makes every device join again, after a password change in the older API.
-func (s *Store) SignOutEverywhere(ctx context.Context, username string) error {
-	return s.inTx(ctx, "sign the user out everywhere", func(tx pgx.Tx) error {
-		id, err := accountOf(ctx, tx, username)
-		if err != nil {
-			return err
-		}
-		if _, err := lockAccount(ctx, tx, id); err != nil {
-			return err
-		}
-		// The old password alone could have added the first device, which the older API doesn't show.
-		if err := s.removeAllDevices(ctx, tx, id); err != nil {
-			return err
-		}
-		return store.EndSignIns(ctx, tx, username)
-	})
 }
 
 // ResetPassword spends an operator's code on a new password; every wrong name or code gets the same answer.
@@ -287,23 +266,14 @@ func (s *Store) ChangePassword(ctx context.Context, c Caller, passwordHash strin
 	})
 }
 
-// ChangedAccount is one that the operator's command or the older API changed.
-type ChangedAccount struct {
-	ID       protocol.ID
-	Username string
-	Reset    bool
-}
-
-// ChangedElsewhere returns the accounts the operator's command or the older API changed since then.
-func (s *Store) ChangedElsewhere(ctx context.Context, since time.Time) ([]ChangedAccount, error) {
-	rows, err := s.pool.Query(ctx,
-		`SELECT id, username, reset_at IS NOT NULL AND reset_at > $1 FROM accounts
-          WHERE reset_at > $1 OR (password_changed_at > $1 AND password_changed_by IS NULL)`, since)
+// ResetSince returns the accounts that were reset since then.
+func (s *Store) ResetSince(ctx context.Context, since time.Time) ([]protocol.ID, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM accounts WHERE reset_at > $1`, since)
 	if err != nil {
-		return nil, dbError("list the changed accounts", err)
+		return nil, dbError("list the reset accounts", err)
 	}
-	changed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (a ChangedAccount, err error) {
-		return a, row.Scan(idColumn{&a.ID}, &a.Username, &a.Reset)
+	reset, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (id protocol.ID, err error) {
+		return id, row.Scan(idColumn{&id})
 	})
-	return changed, dbError("list the changed accounts", err)
+	return reset, dbError("list the reset accounts", err)
 }

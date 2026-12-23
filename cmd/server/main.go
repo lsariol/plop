@@ -14,12 +14,9 @@ import (
 
 	"github.com/joho/godotenv"
 	"github.com/lsariol/blackboxlog"
-	"github.com/lsariol/plop/internal/api"
-	"github.com/lsariol/plop/internal/auth"
 	"github.com/lsariol/plop/internal/config"
 	"github.com/lsariol/plop/internal/db"
-	"github.com/lsariol/plop/internal/notify"
-	"github.com/lsariol/plop/internal/sse"
+	"github.com/lsariol/plop/internal/site"
 	"github.com/lsariol/plop/internal/store"
 	v1 "github.com/lsariol/plop/internal/v1"
 	"github.com/lsariol/plop/internal/v1/storage"
@@ -67,58 +64,36 @@ func main() {
 	}
 	defer pool.Close()
 
-	s := store.New(pool, cfg.PayloadDir, log)
-	s.StartCleanup(ctx, 5*time.Minute)
-
-	hub := notify.NewHub(log)
-	sseHub := sse.NewHub()
-	v1Storage := storage.New(pool, cfg.PayloadDir, time.Now, log)
-	h := api.New(pool, hub, sseHub, s, v1Storage.SignOutEverywhere, cfg, log)
-
-	requireSession := func(next http.Handler) http.Handler {
-		return auth.RequireSession(s, log, next)
-	}
-	requireClient := func(next http.Handler) http.Handler {
-		return auth.RequireDesktopToken(s, log, next)
-	}
-
 	v1Server := v1.New(v1.Config{
-		Users:         s,
-		Storage:       v1Storage,
-		Version:       cfg.Version,
-		PublicOrigin:  cfg.PublicOrigin,
-		TrustedProxy:  cfg.TrustedProxy,
-		Now:           time.Now,
-		Heartbeat:     30 * time.Second,
-		Oldest:        v1.OldestClients,
-		Log:           log,
-		UserSignedOut: sseHub.CloseUser,
-		UserRemoved: func(username string) {
-			hub.CloseUser(username)
-			sseHub.CloseUser(username)
-		},
+		Users:        store.New(pool),
+		Storage:      storage.New(pool, cfg.PayloadDir, time.Now, log),
+		Version:      cfg.Version,
+		PublicOrigin: cfg.PublicOrigin,
+		TrustedProxy: cfg.TrustedProxy,
+		Now:          time.Now,
+		Heartbeat:    30 * time.Second,
+		Oldest:       v1.OldestClients,
+		Log:          log,
 	})
 	go v1Server.Run(ctx)
 
 	mux := http.NewServeMux()
-	api.RegisterRoutes(mux, h, ctx, requireSession, requireClient)
+	site.RegisterRoutes(mux, site.New(pool, cfg, log))
 	mux.Handle("/api/v1/", v1Server)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
-		Handler:           api.Middleware(cfg.PublicOrigin, log, mux),
+		Handler:           site.Middleware(cfg.PublicOrigin, log, mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
-	// Shutdown doesn't wait for WebSockets (hijacked) or event streams; end them.
+	// Shutdown doesn't wait for WebSockets (hijacked); end them.
 	eventsClosed := make(chan struct{})
 	srv.RegisterOnShutdown(func() {
 		defer close(eventsClosed)
-		hub.CloseAll()
-		sseHub.CloseAll()
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		v1Server.CloseEvents(closeCtx)

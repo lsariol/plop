@@ -1,9 +1,9 @@
-package api
+package site
 
 import (
 	"fmt"
-	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -137,28 +137,13 @@ func TestBrowserColorsAreTheStylesheets(t *testing.T) {
 	}
 }
 
-func TestOldPagesLeadToTheApp(t *testing.T) {
-	ts := newTestServer(t)
-	for _, path := range []string{"/login", "/create-account", "/settings"} {
-		resp, err := ts.client(t).Get(ts.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/app" {
-			t.Errorf("%s: status %d, Location %q", path, resp.StatusCode, resp.Header.Get("Location"))
-		}
-	}
-	for path, want := range map[string]string{"/app": "Plop", "/phone": "home screen", "/app/version": ""} {
-		resp, err := ts.client(t).Get(ts.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		body := string(raw)
-		if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" || !strings.Contains(body, want) {
-			t.Errorf("%s: status %d, Cache-Control %q", path, resp.StatusCode, resp.Header.Get("Cache-Control"))
+func TestPagesAreServed(t *testing.T) {
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, versionedHandler())
+	for path, want := range map[string]string{"/": "Plop", "/app": "Plop", "/phone": "home screen", "/app/version": "abc12345"} {
+		rec := get(Middleware("", slog.New(slog.DiscardHandler), mux), path)
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: status %d, Cache-Control %q", path, rec.Code, rec.Header().Get("Cache-Control"))
 		}
 	}
 }

@@ -32,38 +32,6 @@ func testDSN(t *testing.T) string {
 	return dsn
 }
 
-// NewTestDB migrates TEST_DATABASE_URL and empties plop's tables after each test; it skips when unset.
-func NewTestDB(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	dsn := testDSN(t)
-
-	ctx := context.Background()
-	pool, err := db.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect test db: %v", err)
-	}
-
-	if _, err := pool.Exec(ctx, createRoles); err != nil {
-		pool.Close()
-		t.Fatalf("create test roles: %v", err)
-	}
-	if err := db.Migrate(ctx, dsn, slog.Default()); err != nil {
-		pool.Close()
-		t.Fatalf("run migrations: %v", err)
-	}
-
-	t.Cleanup(func() {
-		_, _ = pool.Exec(ctx, `
-			TRUNCATE plop.pairing_codes, plop.desktops, plop.payloads,
-			         plop.sessions, plop.users
-			CASCADE
-		`)
-		pool.Close()
-	})
-
-	return pool
-}
-
 // databases bounds the tests with their own database, whose pools share the server's connections.
 var databases = make(chan struct{}, 8)
 

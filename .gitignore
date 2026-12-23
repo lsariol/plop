@@ -1,6 +1,5 @@
-# secrets / local config
+# secrets
 .env
-config.toml
 
 # build artifacts
 plop

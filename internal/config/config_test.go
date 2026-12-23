@@ -3,16 +3,13 @@ package config
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 // setEnv clears every variable Load reads, then applies overrides.
 func setEnv(t *testing.T, overrides map[string]string) {
 	t.Helper()
 	for _, k := range []string{
-		"DATABASE_URL", "SERVER_PORT", "PAYLOAD_DIR", "PAYLOAD_TTL_HOURS", "MAX_UPLOAD_MB",
-		"MAX_PENDING_MB", "MAX_PENDING_PAYLOADS", "DATABASE_MIGRATOR_URL",
-		"ALLOW_REGISTRATION", "TRUSTED_PROXY", "PUBLIC_ORIGIN",
+		"DATABASE_URL", "SERVER_PORT", "PAYLOAD_DIR", "DATABASE_MIGRATOR_URL", "TRUSTED_PROXY", "PUBLIC_ORIGIN",
 	} {
 		t.Setenv(k, "")
 	}
@@ -27,10 +24,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.ServerPort != "8080" || cfg.PayloadTTL != time.Hour || cfg.MaxUploadBytes != 50<<20 ||
-		cfg.MaxPendingBytes != 500<<20 || cfg.MaxPendingPayloads != 50 ||
-		cfg.MigratorURL != "postgres://x" ||
-		cfg.AllowRegistration || cfg.TrustedProxy || cfg.PublicOrigin != "" {
+	if cfg.ServerPort != "8080" || cfg.MigratorURL != "postgres://x" || cfg.TrustedProxy || cfg.PublicOrigin != "" {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -39,14 +33,13 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadProductionValues(t *testing.T) {
 	setEnv(t, map[string]string{
 		"DATABASE_URL": "postgres://x", "SERVER_PORT": "3110", "PAYLOAD_DIR": "/var/plop/payloads",
-		"PAYLOAD_TTL_HOURS": "24", "MAX_UPLOAD_MB": "95", "MAX_PENDING_MB": "1000",
-		"ALLOW_REGISTRATION": "false", "TRUSTED_PROXY": "true", "PUBLIC_ORIGIN": "https://plop.mobasity.com",
+		"TRUSTED_PROXY": "true", "PUBLIC_ORIGIN": "https://plop.mobasity.com",
 	})
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.PayloadTTL != 24*time.Hour || !cfg.TrustedProxy || cfg.AllowRegistration {
+	if cfg.ServerPort != "3110" || !cfg.TrustedProxy {
 		t.Errorf("unexpected config: %+v", cfg)
 	}
 }
@@ -59,14 +52,6 @@ func TestLoadNormalizesPublicOrigin(t *testing.T) {
 	}
 }
 
-func TestLoadZeroDisablesQuotas(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x", "MAX_PENDING_MB": "0", "MAX_PENDING_PAYLOADS": "0"})
-	cfg, err := Load()
-	if err != nil || cfg.MaxPendingBytes != 0 || cfg.MaxPendingPayloads != 0 {
-		t.Errorf("got %+v, err %v; want both quotas 0", cfg, err)
-	}
-}
-
 func TestLoadRejectsBadValues(t *testing.T) {
 	tests := []struct {
 		name string
@@ -76,12 +61,6 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"missing database url", map[string]string{"DATABASE_URL": ""}, "DATABASE_URL"},
 		{"port not a number", map[string]string{"SERVER_PORT": "abc"}, "SERVER_PORT"},
 		{"port out of range", map[string]string{"SERVER_PORT": "70000"}, "SERVER_PORT"},
-		{"ttl zero", map[string]string{"PAYLOAD_TTL_HOURS": "0"}, "PAYLOAD_TTL_HOURS"},
-		{"ttl negative", map[string]string{"PAYLOAD_TTL_HOURS": "-5"}, "PAYLOAD_TTL_HOURS"},
-		{"ttl fractional", map[string]string{"PAYLOAD_TTL_HOURS": "1.5"}, "PAYLOAD_TTL_HOURS"},
-		{"upload size zero", map[string]string{"MAX_UPLOAD_MB": "0"}, "MAX_UPLOAD_MB"},
-		{"pending mb negative", map[string]string{"MAX_PENDING_MB": "-1"}, "MAX_PENDING_MB"},
-		{"registration typo", map[string]string{"ALLOW_REGISTRATION": "yes"}, "ALLOW_REGISTRATION"},
 		{"trusted proxy typo", map[string]string{"TRUSTED_PROXY": "enabled"}, "TRUSTED_PROXY"},
 		{"public origin without scheme", map[string]string{"PUBLIC_ORIGIN": "plop.example.com"}, "PUBLIC_ORIGIN"},
 	}
@@ -101,9 +80,9 @@ func TestLoadRejectsBadValues(t *testing.T) {
 }
 
 func TestLoadReportsAllProblemsAtOnce(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x", "SERVER_PORT": "abc", "PAYLOAD_TTL_HOURS": "0"})
+	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x", "SERVER_PORT": "abc", "TRUSTED_PROXY": "maybe"})
 	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), "SERVER_PORT") || !strings.Contains(err.Error(), "PAYLOAD_TTL_HOURS") {
-		t.Errorf("error = %v, want both SERVER_PORT and PAYLOAD_TTL_HOURS reported", err)
+	if err == nil || !strings.Contains(err.Error(), "SERVER_PORT") || !strings.Contains(err.Error(), "TRUSTED_PROXY") {
+		t.Errorf("error = %v, want both SERVER_PORT and TRUSTED_PROXY reported", err)
 	}
 }

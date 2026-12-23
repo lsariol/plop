@@ -13,7 +13,6 @@ import { lostWithout, makeStatement, statementIsValid, statementKey, trustedBy }
 const CAPABILITIES = { protocol: 1, codecs: ['stored', 'gzip'], direct: false, receive: false, max_file_bytes: null };
 
 const KEYS_LOCK = 'plop-keys';
-const OLD_SESSION = 'oldSession';
 
 const SIGN_IN_PATHS = { password: '/auth/login', invite: '/auth/register', reset: '/auth/reset', code: '/auth/join', link: '/auth/join' };
 
@@ -116,7 +115,6 @@ export class Account extends EventTarget {
                 if (!await database.get('keys')) await request('POST', '/auth/logout');
             }).catch(() => {});
         }
-        if (await database.get(OLD_SESSION)) this.#endOldSession();
         if (!this.identity || !saved) return this.#enter('signed-out');
         await this.#open(saved);
     }
@@ -195,16 +193,6 @@ export class Account extends EventTarget {
         if (way === 'link') await database.set('joining', fields); // its secret is needed until this device is trusted
         await database.set('account', { id: this.id, username, trusted: device.state === 'trusted' });
         await this.#open(await database.get('account'));
-        this.#endOldSession();
-    }
-
-    /** Ends a sign-in of the app from before v0.5.0, which has a cookie of its own. It's tried again at the next start until it worked. */
-    async #endOldSession() {
-        try {
-            await database.set(OLD_SESSION, true);
-            const { ok, status } = await fetch('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(30_000) });
-            if (ok || status === 401) await database.remove(OLD_SESSION);
-        } catch { /* no connection */ }
     }
 
     /**
@@ -326,7 +314,6 @@ export class Account extends EventTarget {
                 await this.#forget();
                 this.signedOutWhy = why;
                 this.changed();
-                this.#endOldSession();
                 await request('DELETE', '/devices/self').catch(() => {}); // clears the cookie
             });
         } catch (err) {
@@ -552,13 +539,11 @@ export class Account extends EventTarget {
         });
         this.signedOutWhy = why;
         this.changed();
-        this.#endOldSession();
     }
 
     /** Ends this sign-in. The device keeps its keys and its place in the account. */
     async signOut() {
         await this.#lastly(() => request('POST', '/auth/logout'));
-        this.#endOldSession();
     }
 
     async deleteAccount(password) {
