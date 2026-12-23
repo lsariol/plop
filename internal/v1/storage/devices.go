@@ -239,9 +239,34 @@ func (s *Store) claimSignIn(ctx context.Context, tx pgx.Tx, c Caller, id protoco
 func checkNotRevoked(ctx context.Context, tx pgx.Tx, account, id protocol.ID) error {
 	revoked, err := isRevoked(ctx, tx, account, id)
 	if err == nil && revoked {
-		return Refuse(DeviceRevoked, "This device was removed from the account. Register it again with new keys.")
+		return refuseRevoked(ctx, tx, account, id)
 	}
 	return err
+}
+
+// refuseRevoked tells a removed device so, and whether to keep what it received.
+func refuseRevoked(ctx context.Context, db store.DB, account, id protocol.ID) error {
+	refused := &Refusal{Code: DeviceRevoked, Message: "This device was removed from the account. Register it again with new keys."}
+	err := db.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM statements WHERE account_id = $1 AND kind = 'revocation' AND subject_id = $2 AND keep_received)`,
+		account[:], id[:]).Scan(&refused.KeepReceived)
+	if err != nil {
+		return dbError("read what a removed device should keep", err)
+	}
+	return refused
+}
+
+// RefuseRevoked returns the error that tells the caller's device it was removed.
+func (s *Store) RefuseRevoked(ctx context.Context, c Caller) error {
+	return refuseRevoked(ctx, s.pool, c.Account, c.Device.ID)
+}
+
+// refuseUntrusted refuses a device that may have been removed since its request began.
+func refuseUntrusted(ctx context.Context, tx pgx.Tx, account protocol.ID, d Device, message string) error {
+	if d.State == Revoked {
+		return refuseRevoked(ctx, tx, account, d.ID)
+	}
+	return Refuse(NotTrusted, message)
 }
 
 func isRevoked(ctx context.Context, db store.DB, account, id protocol.ID) (revoked bool, err error) {
@@ -437,8 +462,9 @@ type Removal struct {
 	AccountDefault bool // the account's default destination was one of them
 }
 
-// AddStatements records and applies what the caller signed about other devices.
-func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protocol.Statement) (out Removal, err error) {
+// AddStatements records and applies what the caller signed about other devices. The devices it's the first
+// to revoke are asked to keep what they received if keepReceived says so.
+func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protocol.Statement, keepReceived bool) (out Removal, err error) {
 	if len(statements) == 0 || len(statements) > maxStatementsAtOnce {
 		return out, Refuse(InvalidRequest, "Send 1 to 1000 statements.")
 	}
@@ -460,9 +486,9 @@ func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protoc
 		for _, st := range statements {
 			inPairing := caller.State == Pending && st.Kind == protocol.Approval && peer != nil && st.Subject == *peer
 			if caller.State != Trusted && !inPairing {
-				return Refuse(NotTrusted, "A waiting device can only approve the one it's pairing with.")
+				return refuseUntrusted(ctx, tx, c.Account, caller, "A waiting device can only approve the one it's pairing with.")
 			}
-			more, err := s.addStatement(ctx, tx, c.Account, c.Device.ID, st)
+			more, err := s.addStatement(ctx, tx, c.Account, c.Device.ID, st, keepReceived)
 			if err != nil {
 				return err
 			}
@@ -475,7 +501,7 @@ func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protoc
 }
 
 // addStatement checks, saves and applies one statement by a device. The caller holds the account's lock.
-func (s *Store) addStatement(ctx context.Context, tx pgx.Tx, account, by protocol.ID, st protocol.Statement) (out Removal, err error) {
+func (s *Store) addStatement(ctx context.Context, tx pgx.Tx, account, by protocol.ID, st protocol.Statement, keepReceived bool) (out Removal, err error) {
 	if st.By != by {
 		return out, Refuse(Forbidden, "A device can only send statements it signed itself.")
 	}
@@ -485,14 +511,16 @@ func (s *Store) addStatement(ctx context.Context, tx pgx.Tx, account, by protoco
 	if st.Verify(account) != nil {
 		return out, Refuse(InvalidSignature, "A statement's signature is wrong.")
 	}
+	revoked, err := isRevoked(ctx, tx, account, st.Subject)
+	if err != nil {
+		return out, err
+	}
 	if st.Kind == protocol.Approval {
 		if st.Subject == by {
 			return out, Refuse(InvalidRequest, "A device can't approve itself.")
 		}
 		// Not device_revoked: that code tells the caller to erase its own keys.
-		if revoked, err := isRevoked(ctx, tx, account, st.Subject); err != nil {
-			return out, err
-		} else if revoked {
+		if revoked {
 			return out, Refuse(Conflict, "A removed device can't be approved again; it has to register with new keys.")
 		}
 		if _, err := getDevice(ctx, tx, account, st.Subject); errors.Is(err, pgx.ErrNoRows) {
@@ -502,9 +530,10 @@ func (s *Store) addStatement(ctx context.Context, tx pgx.Tx, account, by protoco
 		}
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO statements (account_id, kind, by_id, subject_id, by_sign_pub, issued_at, sig, received_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
+		`INSERT INTO statements (account_id, kind, by_id, subject_id, by_sign_pub, issued_at, sig, received_at, keep_received)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
 		account[:], string(st.Kind), st.By[:], st.Subject[:], []byte(st.SignPub), int64(st.IssuedAt), []byte(st.Sig), s.now(),
+		keepReceived && st.Kind == protocol.Revocation && st.Subject != by && !revoked,
 	); err != nil {
 		return out, err
 	}
