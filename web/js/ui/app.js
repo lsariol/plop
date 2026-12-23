@@ -168,6 +168,7 @@ window.addEventListener('beforeunload', (event) => {
 async function start() {
     // The phone page put its code in this address for the icon, so loading that page again comes here.
     if (location.hash && !isInstalled() && ['ios', 'ipados'].includes(platform())) return location.replace(`/phone${location.hash}`);
+    updater.start();
     setup.takeFromAddress();
     await account.start();
     attention.start();
