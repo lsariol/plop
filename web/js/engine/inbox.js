@@ -1,0 +1,735 @@
+// Everything this device receives, from the server's first word of it to the signed receipt.
+
+import * as database from './database.js';
+import * as files from './files.js';
+import { ApiError } from './api.js';
+import { b64, sha256, unb64 } from './bytes.js';
+import { capabilities } from './capabilities.js';
+import { piecesOf, receiptIsValid, signReceipt } from './content.js';
+import { plainText, safeNames } from './names.js';
+import { Unfit, checkTrailer, countChunks, openTransfer } from './opening.js';
+import { Slots } from './slots.js';
+
+/** Of several tabs, the one that holds this receives. */
+const LOCK = 'plop-receive';
+/** After this long, a tab that holds the lock but does nothing is one its browser has put to sleep. */
+const LOCK_PATIENCE = 10_000;
+const CHANNEL = 'plop-received';
+
+const TRANSFERS_AT_ONCE = 4;
+const CHUNKS_AT_ONCE = 4;
+/** Bytes of chunks held in memory at once, over all transfers. Each is there sealed, packed and open. */
+const CHUNK_MEMORY = 16 * 1024 * 1024;
+const MEGABYTE = 1024 * 1024;
+/** What arrived is flushed and reported after this much, or this long. */
+const CHECKPOINT_BYTES = 32 * MEGABYTE;
+const CHECKPOINT_TIME = 2_000;
+/** Left free, so the browser never has to clean up because of Plop. */
+const SPARE_SPACE = 64 * MEGABYTE;
+
+const FIRST_WAIT = 1_000;
+const LONGEST_WAIT = 30_000;
+/** After sleeping, a download that hasn't moved for this long won't move again. */
+const STUCK = 10_000;
+/** An event that says more is there can get lost. */
+const ASK_EVERY = 20_000;
+/** How long the list of what happened shows a transfer that's over. */
+const KEEP_LISTED = 7 * 24 * 3600_000;
+
+const RESULTS = { saved: 'delivered', declined: 'declined', failed: 'failed' };
+const ENDED = ['delivered', 'canceled', 'expired', 'failed'];
+
+/** Something in the way that may pass by itself, or once the person did something about it. */
+class Waiting extends Error {
+    constructor(trouble, details = {}, retryAfter = 0) {
+        super(`Receiving waits: ${trouble}.`);
+        Object.assign(this, { trouble, details, retryAfter });
+    }
+}
+
+/** What's kept of a transfer forever, so it's never saved twice. */
+const remembered = ({ id, account, state, reason, answered, sender, keyNo, manifestHash }) =>
+    ({ id, account, state, reason, answered, sender, keyNo, manifestHash, gone: true });
+
+/** The hash a receipt names a sealed manifest by, or nothing if it isn't even base64. */
+async function hashOf(sealed) {
+    try {
+        return b64(await sha256(unb64(sealed)));
+    } catch {
+        return '';
+    }
+}
+
+const inRanges = (ranges) => {
+    const chunks = new Set();
+    for (const [first, last] of ranges) {
+        for (let n = first; n <= last; n++) chunks.add(n);
+    }
+    return chunks;
+};
+
+function toRanges(chunks) {
+    const ranges = [];
+    for (const n of [...chunks].sort((a, b) => a - b)) {
+        if (ranges.length > 0 && ranges.at(-1)[1] === n - 1) ranges.at(-1)[1] = n;
+        else ranges.push([n, n]);
+    }
+    return ranges;
+}
+
+/** One transfer at work in this tab. */
+class Run {
+    trouble = null; // why it isn't getting on right now
+    details = {}; // more about the trouble
+    waiting = false; // for the sender to go on
+    checked = false; // whether what an earlier run left was looked at
+    progress = 0; // bytes that are here
+    underway = new Map(); // bytes of the chunks on their way
+    damaged = new Map(); // by chunk that came in damaged, how long it rests and until when
+    moved = 0; // when some last came in
+    over = false; // it was stopped, not finished
+    attempt = new AbortController();
+    #news = false;
+    #wake = null;
+
+    get bytes() {
+        return this.progress + [...this.underway.values()].reduce((sum, bytes) => sum + bytes, 0);
+    }
+
+    /** Leaves a chunk that keeps coming in damaged alone, for longer each time. */
+    rest(chunk) {
+        const pause = Math.min((this.damaged.get(chunk)?.pause ?? FIRST_WAIT / 2) * 2, LONGEST_WAIT);
+        this.damaged.set(chunk, { pause, until: Date.now() + pause });
+    }
+
+    /** Something happened that this run should look at. */
+    tell() {
+        this.#news = true;
+        this.#wake?.();
+    }
+
+    /** Starts over at once with a look at how things stand. */
+    interrupt() {
+        this.attempt.abort();
+        this.tell();
+    }
+
+    /** Waits for news, for at most this long. Returns whether there was any. */
+    async news(ms) {
+        if (!this.#news) {
+            await new Promise((resolve) => {
+                const timer = setTimeout(resolve, ms);
+                this.#wake = () => {
+                    clearTimeout(timer);
+                    resolve();
+                };
+            });
+            this.#wake = null;
+        }
+        const had = this.#news;
+        this.#news = false;
+        return had;
+    }
+}
+
+/**
+ * Dispatches "change" when something was received, removed or changed state, "progress" while a file
+ * comes in, and "arrived" when something was saved.
+ */
+export class Inbox extends EventTarget {
+    items = []; // newest first, everything that still has something to show
+    canReceive = null; // unknown until the browser was tried
+    #runs = new Map();
+    #notMine = new Set(); // transfers this device sent
+    #worker = new files.FileWorker();
+    #transfers = new Slots(TRANSFERS_AT_ONCE);
+    #memory = new Slots(CHUNK_MEMORY / MEGABYTE);
+    #release = null; // gives up the lock
+    #asking = null; // for the lock
+    #receiving = false;
+    #displaced = false; // another tab has the server's attention
+    #trusted; // the set of trusted devices the last time it changed
+    #others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(CHANNEL) : null;
+
+    constructor(account) {
+        super();
+        this.account = account;
+        account.addEventListener('connected', () => this.#connected());
+        account.addEventListener('displaced', () => {
+            this.#displaced = true;
+            this.#stop();
+        });
+        account.addEventListener('transfer', ({ detail }) => this.#onEvent(detail));
+        account.addEventListener('change', () => this.#onAccount());
+        account.addEventListener('forgotten', () => {
+            this.#stop();
+            this.items = [];
+            this.changed();
+        });
+        this.#worker.addEventListener('progress', ({ detail: { id, chunk, bytes } }) => {
+            const run = this.#runs.get(id);
+            if (!run?.underway.has(chunk)) return;
+            run.underway.set(chunk, bytes);
+            run.moved = Date.now();
+            this.dispatchEvent(new Event('progress'));
+        });
+        this.#others?.addEventListener('message', ({ data }) => this.#reload(data));
+    }
+
+    changed() {
+        this.dispatchEvent(new Event('change'));
+    }
+
+    /** Whether closing the app now would interrupt something. */
+    get busy() {
+        return [...this.#runs.values()].some((run) => !run.trouble && !run.waiting);
+    }
+
+    /** What the Inbox holds. */
+    get saved() {
+        return this.items.filter((item) => item.state === 'saved');
+    }
+
+    get unread() {
+        return this.saved.filter((item) => !item.seen).length;
+    }
+
+    /** What the list of what happened shows. */
+    get listed() {
+        return this.items.filter((item) => item.listed && (item.state === 'receiving' || Date.now() - item.at < KEEP_LISTED));
+    }
+
+    /** How a transfer that isn't here yet is getting on. */
+    progressOf({ id, size }) {
+        const run = this.#runs.get(id);
+        return {
+            part: run && size > 0 ? Math.min(1, run.bytes / size) : 0,
+            trouble: run ? run.trouble : this.#displaced ? 'displaced' : this.account.connected ? 'idle' : 'unreachable', details: run?.details ?? {}, waiting: run?.waiting ?? false,
+        };
+    }
+
+    // ─── Starting and stopping ────────────────────────────────────────────
+
+    async start() {
+        const isKept = (r) => !r.gone && (r.state === 'saved' || r.state === 'receiving' || Date.now() - r.at < KEEP_LISTED);
+        for (const record of await database.allReceived()) {
+            // A version from before there was an Inbox leaves these when somebody else signs in with it.
+            if (record.account !== this.account.id) {
+                await database.changeReceived(record.id, () => null);
+                await files.removeFiles(record.id);
+            } else if (isKept(record)) this.items.push(record);
+            else if (!record.gone) await database.changeReceived(record.id, remembered);
+        }
+        this.items.sort((a, b) => b.at - a.at);
+        this.changed();
+        this.canReceive = (await capabilities()).receive;
+        this.changed();
+        if (this.account.connected) this.#connected();
+    }
+
+    #connected() {
+        this.#displaced = false;
+        if (this.canReceive === false) return this.#lookAgain();
+        if (this.account.phase !== 'ready' || !this.canReceive) return;
+        if (this.#receiving) this.#catchUp();
+        else if (!this.#asking) this.#askForLock();
+    }
+
+    /** Whatever kept this browser from receiving may be over. */
+    async #lookAgain() {
+        this.canReceive = (await capabilities()).receive;
+        if (!this.canReceive) return;
+        this.changed();
+        if (this.account.connected) this.#connected();
+    }
+
+    /** Receives for as long as this tab has the server's attention and holds the lock. */
+    #askForLock() {
+        const asking = new AbortController();
+        this.#asking = asking;
+        let release = null;
+        const hold = () => new Promise((resolve) => {
+            clearTimeout(patience);
+            if (this.#asking !== asking) return resolve(); // another tab took over meanwhile
+            this.#asking = null;
+            this.#release = release = resolve;
+            this.#receiving = true;
+            this.#catchUp();
+        });
+        const ask = (options) => navigator.locks.request(LOCK, options, hold).catch(() => {
+            if (release && this.#release === release) this.#stop(); // another tab took the lock
+        });
+        const patience = setTimeout(() => {
+            if (this.#asking !== asking) return;
+            asking.abort();
+            ask({ steal: true });
+        }, LOCK_PATIENCE);
+        ask({ signal: asking.signal });
+    }
+
+    #stop() {
+        this.#asking?.abort();
+        this.#asking = null;
+        this.#receiving = false;
+        for (const run of this.#runs.values()) {
+            run.over = true;
+            run.interrupt();
+        }
+        this.#runs.clear();
+        this.#worker.stop();
+        this.#release?.();
+        this.#release = null;
+        this.changed();
+    }
+
+    /** Stops a transfer's downloads, and has it look again at how things stand. */
+    #interrupt(id, run) {
+        run.interrupt();
+        if (run.underway.size > 0) this.#worker.call('close', { id }).catch(() => {});
+    }
+
+    /** Goes on with what isn't finished, and asks what else there is. */
+    async #catchUp() {
+        try {
+            const all = await database.allReceived();
+            if (this.#runs.size === 0) await this.#sweep(all);
+            for (const { id, state, answered } of all) {
+                if (state === 'receiving' || !answered) this.#work(id);
+            }
+            for (let after = ''; ;) {
+                const { transfers } = await this.account.call('GET', `/transfers?role=destination&state=open,ready${after}`);
+                transfers.toReversed().forEach(({ id }) => this.#work(id));
+                if (transfers.length < 100) return;
+                after = `&after=${transfers.at(-1).id}`;
+            }
+        } catch (err) {
+            if (!(err instanceof ApiError)) console.error(err); // else it looks again once it's connected
+        }
+    }
+
+    /** Removes the files that no record knows, as after Plop was closed while it deleted some. */
+    async #sweep(all) {
+        const keep = new Set(all.filter((r) => !r.gone && ['receiving', 'saved'].includes(r.state)).map((r) => r.id));
+        await this.#worker.call('sweep', { keep }).catch((err) => {
+            if (err.code !== 'stopped') console.warn('storage: the cleanup failed', err);
+        });
+    }
+
+    /** The person or the network is back. */
+    wake() {
+        for (const [id, run] of this.#runs) {
+            if (run.underway.size > 0 && Date.now() - run.moved > STUCK) this.#interrupt(id, run);
+            else run.tell();
+        }
+    }
+
+    #onEvent({ id, state }) {
+        const run = this.#runs.get(id);
+        if (run && ENDED.includes(state)) this.#interrupt(id, run);
+        else if (run) run.tell();
+        else if (this.#receiving && !ENDED.includes(state) && !this.#notMine.has(id)) this.#work(id);
+    }
+
+    #onAccount() {
+        const { phase, events } = this.account;
+        if ((this.#receiving || this.#asking) && (phase !== 'ready' || events.resting)) return this.#stop();
+        if (this.#trusted === this.account.trusted) return;
+        this.#trusted = this.account.trusted;
+        this.wake();
+    }
+
+    // ─── Records ──────────────────────────────────────────────────────────
+
+    /** Changes a transfer's record, here and in the other tabs. */
+    async #change(id, change) {
+        const record = await database.changeReceived(id, change);
+        this.#take(id, record);
+        this.#others?.postMessage(id);
+        return record;
+    }
+
+    #take(id, record) {
+        const others = this.items.filter((item) => item.id !== id);
+        this.items = record && !record.gone ? [record, ...others].sort((a, b) => b.at - a.at) : others;
+        const run = this.#runs.get(id);
+        if (run && record?.state !== 'receiving') this.#interrupt(id, run);
+        this.changed();
+    }
+
+    /** Another tab changed a record. */
+    async #reload(id) {
+        const record = await database.oneReceived(id);
+        this.#take(id, record);
+        if (record && !record.answered) this.#work(id);
+    }
+
+    // ─── One transfer ─────────────────────────────────────────────────────
+
+    #work(id) {
+        if (!this.#receiving) return;
+        if (this.#runs.has(id)) return this.#runs.get(id).tell();
+        const run = new Run();
+        this.#runs.set(id, run);
+        this.#untilOver(id, run).catch((err) => console.error(err)).finally(() => {
+            if (this.#runs.get(id) === run) this.#runs.delete(id);
+            this.changed();
+        });
+    }
+
+    /** Works on a transfer until it's over for both sides, for as long as the trouble is one that passes. */
+    async #untilOver(id, run) {
+        let wait = FIRST_WAIT;
+        while (!run.over) {
+            const before = run.progress;
+            run.attempt = new AbortController();
+            await this.#transfers.take();
+            try {
+                if (run.over) return;
+                await this.#step(id, run);
+                return;
+            } catch (err) {
+                if (run.over) return;
+                if (run.attempt.signal.aborted) continue;
+                if (err instanceof Unfit) {
+                    await this.#end(id, 'failed', err.reason);
+                    continue;
+                }
+                if (!(err instanceof ApiError || err instanceof Waiting)) console.error(err);
+                if (err.code === 'files_lost') run.checked = false;
+                if (run.progress > before) wait = FIRST_WAIT;
+                run.trouble = err.trouble ?? err.code ?? 'internal';
+                run.details = err.details ?? {};
+                run.retryAfter = err.retryAfter ?? 0;
+            } finally {
+                this.#transfers.give();
+                run.waiting = false;
+                run.underway.clear();
+            }
+            this.changed();
+            const told = await run.news(Math.max(wait, run.retryAfter));
+            wait = told ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
+        }
+    }
+
+    #isGoingOn(run) {
+        if (!run.trouble && !run.waiting) return;
+        run.trouble = null;
+        run.details = {};
+        run.waiting = false;
+        this.changed();
+    }
+
+    async #step(id, run) {
+        const { account } = this;
+        const known = await database.oneReceived(id);
+        if (known && known.state !== 'receiving') return this.#answer(known);
+        let transfer;
+        try {
+            transfer = await account.call('GET', `/transfers/${id}`);
+        } catch (err) {
+            if (err.code !== 'not_found') throw err;
+            if (known) await this.#end(id, 'expired', null);
+            return;
+        }
+        if (transfer.destination_id !== account.me) return this.#notMine.add(id);
+        if (ENDED.includes(transfer.state)) {
+            if (!known) return;
+            if (transfer.state === 'delivered' && await this.#wasSaved(known, transfer)) return this.#keep(id, true);
+            return this.#end(id, transfer.state, transfer.reason);
+        }
+
+        const sender = await this.#trustedSender(transfer.sender_id);
+        const content = await this.#open(sender, transfer, known);
+        const { manifest } = content;
+        run.attempt.signal.throwIfAborted(); // nothing is recorded any more once this device was removed
+        if (!known) await this.#add(sender, transfer, content);
+        run.attempt.signal.throwIfAborted();
+
+        await this.#prepare(id, run, content);
+        const hashes = await this.#fetch(id, run, manifest);
+        const sealedTrailer = await this.#trailer(id, run);
+        await checkTrailer(content.sealer, manifest, sealedTrailer, hashes);
+
+        // The last look at who is trusted, just before anything shows up in the Inbox.
+        await account.renewTrust();
+        await this.#trustedSender(transfer.sender_id);
+        if (!await this.#worker.call('finish', { id })) throw new ApiError('files_lost', 'A received file is gone.');
+        await this.#worker.call('close', { id });
+        const saved = await this.#keep(id, false);
+        if (saved) await this.#answer(saved);
+    }
+
+    /** Puts something that's here whole into the Inbox, unless it ended another way meanwhile. */
+    async #keep(id, answered) {
+        const saved = await this.#change(id, (r) => (r?.state === 'receiving' ? { ...r, state: 'saved', at: Date.now(), answered } : undefined));
+        if (saved?.state === 'saved') {
+            this.dispatchEvent(new CustomEvent('arrived', { detail: saved }));
+            // Asked for once there's something to lose: some browsers ask the person.
+            if (this.saved.length === 1) navigator.storage.persist?.().catch(() => {});
+        }
+        return saved;
+    }
+
+    /**
+     * Whether something delivered is all here, and only the record of that was lost, as in a crash. This
+     * device's own receipt proves it had checked everything, and the hashes that the files are still the same.
+     */
+    async #wasSaved({ id, sender, keyNo, manifestHash, files: list, chunkSize }, { receipt }) {
+        const { me, identity } = this.account;
+        const route = { account: this.account.id, transfer: id, sender, destination: me, keyNo };
+        try {
+            if (!await receiptIsValid(route, identity.signPub, unb64(manifestHash, 32), 'delivered', unb64(receipt, 64))) return false;
+        } catch {
+            return false; // it isn't even base64
+        }
+        await this.#trustedSender(sender);
+        const manifest = { files: list, chunk_size: chunkSize };
+        const recorded = await database.piecesHere(id);
+        if (recorded.length !== countChunks(manifest)) return false;
+        await this.#worker.open(id, manifest);
+        const isWhole = (await this.#worker.call('check', { id, recorded })).length === 0 && await this.#worker.call('finish', { id });
+        await this.#worker.call('close', { id });
+        return isWhole;
+    }
+
+    /** Nothing is opened for a device this one doesn't trust. */
+    async #trustedSender(id) {
+        const { account } = this;
+        const find = () => (account.trusted.has(id) && account.device(id)?.keysValid ? account.device(id) : null);
+        if (!find()) await account.refresh();
+        const sender = find();
+        if (!sender) throw new Waiting('untrusted');
+        return sender;
+    }
+
+    async #open(sender, transfer, known) {
+        try {
+            const content = await openTransfer(this.account.id, this.account.identity, sender, transfer);
+            if (known && known.manifestHash !== content.manifestHash) throw new Unfit('invalid_manifest');
+            return content;
+        } catch (err) {
+            if (!(err instanceof Unfit) || known) throw err;
+            // There's nothing to show of it but who sent it.
+            const manifestHash = await hashOf(transfer.sealed_manifest);
+            await this.#change(transfer.id, () => this.#record(sender, transfer, manifestHash, { text: '', tags: [], files: [] }));
+            throw err;
+        }
+    }
+
+    #record(sender, transfer, manifestHash, { text, tags, files: list, chunk_size: chunkSize }) {
+        const names = safeNames(list.map((f) => f.name));
+        return {
+            id: transfer.id, account: this.account.id, state: 'receiving', reason: null, answered: false, seen: false, listed: true, at: Date.now(),
+            sender: sender.id, senderName: sender.name, keyNo: transfer.key_no, manifestHash, text, tags: tags.map(plainText),
+            files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type })), size: list.reduce((sum, f) => sum + f.size, 0), chunkSize,
+        };
+    }
+
+    async #add(sender, transfer, content) {
+        await this.#change(transfer.id, (r) => r ?? this.#record(sender, transfer, content.manifestHash, content.manifest));
+    }
+
+    /** Gets the files ready, and looks whether what an earlier run left in them is still right. */
+    async #prepare(id, run, { manifest, contentKey }) {
+        await this.#worker.open(id, manifest, contentKey);
+        if (!run.checked) {
+            const recorded = await database.piecesHere(id);
+            const lost = recorded.length > 0 ? await this.#worker.call('check', { id, recorded }) : [];
+            if (lost.length > 0) await database.removePieces(id, lost);
+            run.checked = true;
+        }
+    }
+
+    /** Fetches every chunk that isn't here yet, also while the sender is still uploading. Returns the hash of each. */
+    async #fetch(id, run, manifest) {
+        const pieces = piecesOf(manifest);
+        const here = new Map(await database.piecesHere(id));
+        run.progress = [...here.keys()].reduce((sum, chunk) => sum + pieces[chunk].length, 0);
+        const total = manifest.files.reduce((sum, f) => sum + f.size, 0);
+        await this.#makeRoom(total - run.progress);
+        while (pieces.length > 0) {
+            run.attempt.signal.throwIfAborted();
+            const { stored, received } = await this.account.call('GET', `/transfers/${id}/chunks`);
+            const onServer = inRanges(stored);
+            const reported = inRanges(received);
+            const missing = pieces.filter((p) => !here.has(p.chunk));
+            // The server may have deleted these, believing they were safe here.
+            if (missing.some((p) => reported.has(p.chunk) && !onServer.has(p.chunk))) throw new Unfit('chunks_lost');
+            const unreported = [...here.keys()].filter((chunk) => onServer.has(chunk) && !reported.has(chunk));
+            if (unreported.length > 0) await this.#report(id, unreported);
+            if (missing.length === 0) break;
+            const there = missing.filter((p) => onServer.has(p.chunk));
+            const ready = there.filter((p) => !(run.damaged.get(p.chunk)?.until > Date.now()));
+            if (ready.length === 0 && there.length > 0) {
+                throw new Waiting('digest_mismatch', {}, Math.min(...there.map((p) => run.damaged.get(p.chunk).until)) - Date.now());
+            }
+            if (ready.length === 0) {
+                await this.#forNews(run);
+                continue;
+            }
+            this.#isGoingOn(run);
+            await this.#fetchAll(id, run, ready, here);
+        }
+        return pieces.map((p) => here.get(p.chunk));
+    }
+
+    async #makeRoom(needed) {
+        const held = this.saved.reduce((sum, item) => sum + item.size, 0) + [...this.#runs.values()].reduce((sum, run) => sum + run.progress, 0);
+        const free = await files.freeSpace(held);
+        if (needed > 0 && needed + SPARE_SPACE > free) throw new Waiting('storage_full', { needed, free: Math.max(0, free - SPARE_SPACE) });
+    }
+
+    /** Fetches several chunks at a time. The first problem stops them, but what's here by then counts. */
+    async #fetchAll(id, run, ready, here) {
+        const { signal } = run.attempt;
+        const batch = { chunks: new Map(), bytes: 0, since: Date.now(), saving: Promise.resolve() };
+        let problem = null;
+        const save = () => {
+            const { chunks } = batch;
+            Object.assign(batch, { chunks: new Map(), bytes: 0, since: Date.now() });
+            batch.saving = batch.saving.then(() => (chunks.size > 0 ? this.#checkpoint(id, chunks, here) : null));
+            return batch.saving;
+        };
+        const weight = Math.max(CHUNK_MEMORY / MEGABYTE / CHUNKS_AT_ONCE, Math.ceil(ready[0].length / MEGABYTE));
+        const work = async () => {
+            while (!problem && !signal.aborted && ready.length > 0) {
+                await this.#memory.take(weight);
+                const piece = ready.shift();
+                try {
+                    if (!piece || problem || signal.aborted) return;
+                    run.underway.set(piece.chunk, 0);
+                    run.moved = Date.now();
+                    const hash = await this.#worker.call('fetch', { id, chunk: piece.chunk });
+                    batch.chunks.set(piece.chunk, hash);
+                    batch.bytes += piece.length;
+                    run.progress += piece.length;
+                } catch (err) {
+                    if (err.code === 'digest_mismatch') run.rest(piece.chunk);
+                    // The server has it no more, or not yet: the next look at its list tells.
+                    else if (err.code !== 'not_found') problem ??= err;
+                    else await new Promise((resolve) => { setTimeout(resolve, err.retryAfter); });
+                } finally {
+                    run.underway.delete(piece?.chunk);
+                    this.#memory.give(weight);
+                }
+                const isDue = batch.bytes >= CHECKPOINT_BYTES || Date.now() - batch.since >= CHECKPOINT_TIME;
+                if (isDue && !run.over) await save().catch((err) => { problem ??= err; });
+            }
+        };
+        await Promise.all(Array.from({ length: CHUNKS_AT_ONCE }, work));
+        if (!run.over) await save(); // else the worker is gone
+        signal.throwIfAborted();
+        if (problem) throw problem;
+    }
+
+    /** Pieces are recorded only once they're safely in a file, and reported only once they're recorded. */
+    async #checkpoint(id, chunks, here) {
+        await this.#worker.call('flush', { id });
+        await database.savePieces(id, chunks);
+        for (const [chunk, hash] of chunks) here.set(chunk, hash);
+        await this.#report(id, chunks.keys());
+    }
+
+    async #report(id, chunks) {
+        await this.account.call('POST', `/transfers/${id}/received`, { ranges: toRanges(chunks) });
+    }
+
+    /** Waits for the sender to finish. */
+    async #trailer(id, run) {
+        for (;;) {
+            const { state, sealed_trailer: sealedTrailer } = await this.account.call('GET', `/transfers/${id}`);
+            if (ENDED.includes(state)) {
+                run.interrupt();
+                run.attempt.signal.throwIfAborted();
+            }
+            if (state === 'ready' && sealedTrailer) {
+                this.#isGoingOn(run);
+                return sealedTrailer;
+            }
+            await this.#forNews(run);
+        }
+    }
+
+    /** Waits for the sender's next step, and lets other transfers go on meanwhile. */
+    async #forNews(run) {
+        this.#isGoingOn(run);
+        run.waiting = true;
+        this.changed();
+        this.#transfers.give();
+        await run.news(ASK_EVERY);
+        await this.#transfers.take();
+        run.attempt.signal.throwIfAborted();
+    }
+
+    // ─── Ending ───────────────────────────────────────────────────────────
+
+    /** Records how a transfer ended here, unless it already ended another way. */
+    async #end(id, state, reason) {
+        await this.#change(id, (r) => (r?.state === 'receiving' ? { ...r, state, reason, answered: !RESULTS[state], at: Date.now() } : undefined));
+        if (!RESULTS[state]) await this.#worker.call('remove', { id });
+    }
+
+    /** Tells the server how a transfer ended here, as often as it takes. */
+    async #answer(record) {
+        const { account } = this;
+        const { id, state, reason } = record;
+        if (state !== 'saved') await this.#worker.call('remove', { id });
+        const result = RESULTS[state];
+        if (result && record.manifestHash) {
+            const route = { account: account.id, transfer: id, sender: record.sender, destination: account.me, keyNo: record.keyNo };
+            const receipt = b64(await signReceipt(route, account.identity, unb64(record.manifestHash, 32), result));
+            try {
+                await account.call('POST', `/transfers/${id}/receipt`, { result, reason: reason ?? undefined, receipt });
+            } catch (err) {
+                // The server forgot it, or it had already ended another way.
+                if (!['not_found', 'wrong_state', 'conflict', 'invalid_signature'].includes(err.code)) throw err;
+            }
+        }
+        await this.#change(id, (r) => (r && !r.answered ? { ...r, answered: true } : undefined));
+    }
+
+    // ─── What the person does ─────────────────────────────────────────────
+
+    /** Turns down something that isn't here yet. */
+    async decline(id) {
+        await this.#change(id, (r) => (r?.state === 'receiving' ? { ...r, state: 'declined', at: Date.now() } : undefined));
+        this.#work(id);
+    }
+
+    /** Deletes received things. Only their IDs stay, so they never come back. */
+    async delete(ids) {
+        for (const id of ids) {
+            await this.#change(id, (r) => (r?.state === 'saved' ? remembered(r) : undefined));
+            await files.removeFiles(id);
+        }
+        this.wake(); // something may have waited for the room
+    }
+
+    /** Takes a transfer that's over off the list of what happened. What was received stays. */
+    async unlist(id) {
+        await this.#change(id, (r) => {
+            if (!r || r.state === 'receiving') return undefined;
+            return r.state === 'saved' ? { ...r, listed: false } : remembered(r);
+        });
+    }
+
+    async markSeen() {
+        for (const { id, seen } of this.saved) {
+            if (!seen) await this.#change(id, (r) => (r?.state === 'saved' && !r.seen ? { ...r, seen: true } : undefined));
+        }
+    }
+
+    /** Leaves nothing to read here, but remembers what this device had. What isn't here yet comes again later. */
+    async clear() {
+        this.#stop();
+        for (const { id } of await database.allReceived()) {
+            await this.#change(id, (r) => (r.state === 'receiving' ? null : remembered(r)));
+        }
+        await files.removeAllFiles();
+    }
+
+    /** Keeps a small picture beside the files it was made from. */
+    async keepBeside(id, name, data) {
+        await this.#worker.call('write', { id, name, data });
+    }
+}

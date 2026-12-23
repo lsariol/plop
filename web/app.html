@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="description" content="Send messages, photos and files to your own PC, encrypted on the way.">
+  <meta name="description" content="Send messages, photos and files between your own devices, encrypted on the way.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FFFFFF">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1A1B20">
@@ -25,6 +25,9 @@
     <symbol id="icon-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></symbol>
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="icon-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-video" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></symbol>
+    <symbol id="icon-sent" viewBox="0 0 24 24"><path d="M12 20V5M5 12l7-7 7 7"/></symbol>
+    <symbol id="icon-received" viewBox="0 0 24 24"><path d="M12 4v15M5 12l7 7 7-7"/></symbol>
   </svg>
 
   <header>
@@ -123,53 +126,81 @@
       <button type="button" id="waitingStop" class="link">Stop and sign out</button>
     </section>
 
-    <!-- Sending, and what was sent -->
-    <section id="sendView" class="view columns" aria-label="Send" hidden>
-      <h1 id="sendTitle" class="unseen" tabindex="-1">Send</h1>
-
-      <form id="composer" novalidate>
-        <fieldset id="destinations" class="field">
-          <legend>Send to</legend>
-          <div id="destinationList"></div>
-        </fieldset>
-
-        <div class="field">
-          <span class="label" id="attachmentsLabel">Photos and files</span>
-          <div class="drop">
-            <p class="drop-title">Drop a file. Plop it over.</p>
-            <button type="button" id="addFiles" class="button quiet" aria-describedby="filesTotal"><svg class="icon for-tapping"><use href="#icon-add"/></svg><span class="for-tapping">Add photos or files</span><span class="for-dropping">Choose files</span></button>
-            <p class="drop-hint">Pasting them works too.</p>
+    <!-- What arrived, sending, and how everything stands: side by side, or one at a time -->
+    <div id="panes" class="panes" hidden>
+      <section id="inboxView" class="pane" aria-labelledby="inboxTitle">
+        <div class="pane-content">
+          <div class="pane-head">
+            <h1 id="inboxTitle" tabindex="-1">Inbox</h1>
+            <button type="button" id="inboxSelect" class="button small quiet" hidden>Select</button>
           </div>
-          <input type="file" id="fileInput" multiple hidden>
-          <ul id="fileList" class="rows" aria-labelledby="attachmentsLabel"></ul>
-          <p id="filesTotal" class="hint"></p>
-          <p id="filesAgain" class="hint" hidden></p>
+          <p id="inboxWhy" class="card warning" hidden></p>
+          <p id="inboxComing" class="hint" hidden></p>
+          <p id="inboxError" class="error" role="alert" hidden></p>
+          <ul id="inboxList" class="items"></ul>
+          <p id="inboxEmpty" class="muted" hidden>What your other devices send here shows up here.</p>
+          <button type="button" id="inboxMore" class="button quiet" hidden>Show older</button>
         </div>
-
-        <div class="field">
-          <label for="message">Message</label>
-          <textarea id="message" rows="4" placeholder="Type or paste something to send"></textarea>
+        <div id="selection" class="selection" role="group" aria-label="Selected" hidden>
+          <p id="selectionText" role="status"></p>
+          <div class="buttons">
+            <button type="button" id="selectionShare" class="button small quiet">Share</button>
+            <button type="button" id="selectionSave" class="button small quiet">Save</button>
+            <button type="button" id="selectionDelete" class="button small danger">Delete</button>
+          </div>
         </div>
-
-        <div class="field">
-          <label for="tag">Tags <span class="optional">(optional, kept with what you send)</span></label>
-          <ul id="tagList" class="tags" aria-label="Tags added"></ul>
-          <input id="tag" type="text" maxlength="50" autocomplete="off" enterkeyhint="done" placeholder="Type a tag, then Enter">
-        </div>
-
-        <p id="composerError" class="error" role="alert" hidden></p>
-        <p id="composerHint" class="hint" role="status"></p>
-        <button type="submit" id="sendButton" class="button">Send</button>
-      </form>
-
-      <section class="recent" aria-labelledby="recentTitle">
-        <h2 id="recentTitle" tabindex="-1">Recent</h2>
-        <p id="recentHint" class="hint" hidden>Keep Plop open until everything is sent.</p>
-        <ul id="recentList" class="rows"></ul>
-        <p id="recentEmpty" class="muted">What you send from this device shows up here.</p>
-        <p id="recentStatus" class="unseen" role="status"></p>
       </section>
-    </section>
+
+      <section id="sendView" class="pane" aria-labelledby="sendTitle">
+        <div class="pane-content">
+          <h1 id="sendTitle" tabindex="-1">Send</h1>
+        <form id="composer" novalidate>
+          <fieldset id="destinations" class="field">
+            <legend>Send to</legend>
+            <div id="destinationList"></div>
+          </fieldset>
+
+          <div class="field">
+            <span class="label" id="attachmentsLabel">Photos and files</span>
+            <div class="drop">
+              <p class="drop-title">Drop a file. Plop it over.</p>
+              <button type="button" id="addFiles" class="button quiet" aria-describedby="filesTotal"><svg class="icon for-tapping"><use href="#icon-add"/></svg><span class="for-tapping">Add photos or files</span><span class="for-dropping">Choose files</span></button>
+              <p class="drop-hint">Pasting them works too.</p>
+            </div>
+            <input type="file" id="fileInput" multiple hidden>
+            <ul id="fileList" class="rows" aria-labelledby="attachmentsLabel"></ul>
+            <p id="filesTotal" class="hint"></p>
+            <p id="filesAgain" class="hint" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="message">Message</label>
+            <textarea id="message" rows="4" placeholder="Type or paste something to send"></textarea>
+          </div>
+
+          <div class="field">
+            <label for="tag">Tags <span class="optional">(optional, kept with what you send)</span></label>
+            <ul id="tagList" class="tags" aria-label="Tags added"></ul>
+            <input id="tag" type="text" maxlength="50" autocomplete="off" enterkeyhint="done" placeholder="Type a tag, then Enter">
+          </div>
+
+          <p id="composerError" class="error" role="alert" hidden></p>
+          <p id="composerHint" class="hint" role="status"></p>
+          <button type="submit" id="sendButton" class="button">Send</button>
+        </form>
+          <p id="lastSent" class="last-sent" hidden><span></span><button type="button" id="showActivity" class="link">Show in Activity</button></p>
+        </div>
+      </section>
+
+      <section id="activityView" class="pane" aria-labelledby="activityTitle">
+        <div class="pane-content">
+          <h1 id="activityTitle" tabindex="-1">Activity</h1>
+          <p id="activityHint" class="hint" hidden></p>
+          <ul id="activityList" class="rows"></ul>
+          <p id="activityEmpty" class="muted">What you send and receive on this device shows up here.</p>
+        </div>
+      </section>
+    </div>
 
     <!-- Settings -->
     <section id="settingsView" class="view narrow" aria-labelledby="settingsTitle" hidden>
@@ -180,6 +211,37 @@
         <h2 id="devicesTitle" tabindex="-1">Devices</h2>
         <ul id="deviceList" class="rows"></ul>
         <button type="button" id="addDevice" class="button">Add a phone or computer</button>
+      </section>
+
+      <section id="sendingSettings" aria-labelledby="sendingTitle" hidden>
+        <h2 id="sendingTitle">Where you send to</h2>
+        <div class="card">
+          <div class="field">
+            <label for="ownDestination" id="ownDestinationLabel"></label>
+            <select id="ownDestination"></select>
+          </div>
+          <div class="field">
+            <label for="commonDestination">All your devices, unless they have their own choice</label>
+            <select id="commonDestination"></select>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="notificationsTitle">
+        <h2 id="notificationsTitle">Notifications</h2>
+        <div class="card">
+          <p id="notificationsText" role="status"></p>
+          <button type="button" id="notificationsButton" class="button quiet" hidden></button>
+          <label id="previews" class="check" hidden><input type="checkbox" id="showsWhat"><span>Show what arrived <span class="optional">Such as “Photo from Desk”. Without it, a notification says only that something did.</span></span></label>
+        </div>
+      </section>
+
+      <section aria-labelledby="receivedTitle">
+        <h2 id="receivedTitle" tabindex="-1">Received here</h2>
+        <div class="card">
+          <p id="receivedText"></p>
+          <button type="button" id="deleteReceived" class="button danger" hidden>Delete all received</button>
+        </div>
       </section>
 
       <section aria-labelledby="accountTitle">
@@ -196,7 +258,14 @@
       </section>
       <p id="versionLine" class="hint"></p>
     </section>
+    <p id="status" class="unseen" role="status"></p>
   </main>
+
+  <div id="tabs" class="tabs" role="tablist" aria-label="Plop" hidden>
+    <button type="button" id="inboxTab" role="tab" aria-controls="inboxView">Inbox<span class="count" hidden><span></span><span class="unseen"> new</span></span></button>
+    <button type="button" id="sendTab" role="tab" aria-controls="sendView">Send</button>
+    <button type="button" id="activityTab" role="tab" aria-controls="activityView">Activity<span class="count" hidden><span></span><span class="unseen"> underway</span></span></button>
+  </div>
 
   <!-- Dialogs -->
   <dialog id="inviteDialog" aria-labelledby="inviteTitle">
@@ -235,7 +304,7 @@
   <dialog id="removeDialog" aria-labelledby="removeTitle">
     <form method="dialog" id="removeForm">
       <h2 id="removeTitle" tabindex="-1"></h2>
-      <p>It's signed out at once, and what's on its way to it is canceled. To come back it has to be added again.</p>
+      <p>It's signed out at once, and what's on its way to it is canceled. To come back it has to be added again. <span id="removeReceived"></span></p>
       <div id="removeLost" hidden>
         <p>Only that device approved these, so your devices would stop trusting them too. Keep only those you know.</p>
         <div id="removeChoices"></div>
@@ -284,7 +353,7 @@
   <dialog id="deleteDialog" aria-labelledby="deleteTitle">
     <form method="dialog" id="deleteForm">
       <h2 id="deleteTitle">Delete account</h2>
-      <p>This removes your account from the server for good, with every device and everything still waiting. Files already on your devices stay there.</p>
+      <p>This removes your account from the server for good, with every device and everything still waiting. What's still in Plop's Inbox on your phones and browsers is lost, on this one too. Files you saved elsewhere, and files on a PC, stay.</p>
       <div class="field">
         <label for="deletePassword">Your password</label>
         <input id="deletePassword" type="password" autocomplete="current-password">
@@ -295,6 +364,19 @@
         <button type="button" class="button quiet" data-close>Cancel</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="fileDialog" class="file-dialog" aria-labelledby="fileTitle">
+    <h2 id="fileTitle" tabindex="-1"></h2>
+    <div id="filePreview" class="preview" hidden></div>
+    <p id="fileText" class="muted"></p>
+    <p id="fileError" class="error" role="alert" hidden></p>
+    <div class="buttons">
+      <button type="button" id="fileShare" class="button small quiet">Share</button>
+      <button type="button" id="fileSave" class="button small quiet">Save</button>
+      <button type="button" id="fileCopy" class="button small quiet">Copy</button>
+      <button type="button" id="fileClose" class="button small quiet">Close</button>
+    </div>
   </dialog>
 
   <dialog id="askDialog" aria-labelledby="askTitle">

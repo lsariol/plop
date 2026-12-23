@@ -1,5 +1,10 @@
-// Lets Plop open without a connection. The server fills in the build and its files, so every new
-// version is a new worker with a cache of its own.
+// Lets Plop open without a connection, and tells what arrived while it's closed. The server fills in the
+// build and its files, so every new version is a new worker with a cache of its own.
+
+import { setClientName } from '/static/__BUILD__/js/engine/api.js';
+import { countUnseen, describeArrival } from '/static/__BUILD__/js/engine/arrival.js';
+
+setClientName('web/__RELEASE__');
 
 const BUILD = '__BUILD__';
 const FILES = JSON.parse('__FILES__');
@@ -67,4 +72,61 @@ self.addEventListener('fetch', (event) => {
     } else if (FILES.includes(url.pathname)) {
         event.respondWith(caches.match(request, { cacheName: CACHE }).then((kept) => kept ?? fetch(request)));
     }
+});
+
+/** Every notification has this, so several things that wait make one. */
+const TAG = 'plop-arrived';
+/** The browser shows a message of its own if this worker takes too long. */
+const LOOK_FOR = 4_000;
+
+/** What to say about one transfer, or null when that can't be found out in time. */
+function look(id) {
+    return Promise.race([
+        describeArrival(id).catch((err) => console.info('A notification says only that something arrived', err)),
+        new Promise((resolve) => { setTimeout(resolve, LOOK_FOR); }),
+    ]).then((found) => found ?? null);
+}
+
+const openWindows = async () => (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+    .filter((w) => new URL(w.url).pathname === PAGE);
+
+async function tell(id) {
+    const { registration } = self;
+    // The server wakes this device too when it takes long to get to something. Whoever has Plop in front of
+    // them sees it there, but a browser wants every message shown, if only for a moment.
+    const isInFront = (await openWindows()).some((w) => w.visibilityState === 'visible');
+    const [found, shown] = await Promise.all([look(id), registration.getNotifications({ tag: TAG })]);
+    const before = shown.flatMap((n) => n.data?.arrivals ?? []);
+    const arrivals = [...before.filter((a) => a.id !== id), { id, from: found?.from }];
+    const { from } = arrivals[0];
+    const known = from && arrivals.every((a) => a.from === from) ? from : null;
+    let title = found ? `${found.what} from ${found.from}` : 'Something new from your devices';
+    if (arrivals.length > 1) title = `${arrivals.length} new things from ${known ?? 'your devices'}`;
+    await registration.showNotification(title, {
+        body: 'Tap to open your Inbox.', tag: TAG, renotify: !isInFront, silent: isInFront, icon: '/static/icons/icon-192.png?v=2', data: { arrivals },
+    });
+    if (isInFront) return (await registration.getNotifications({ tag: TAG })).forEach((n) => n.close());
+    const unseen = await countUnseen(arrivals.map((a) => a.id).filter(Boolean)).catch(() => arrivals.length);
+    await navigator.setAppBadge?.(unseen).catch(() => {});
+}
+
+self.addEventListener('push', (event) => {
+    let id;
+    try {
+        id = event.data.json().transfer_id;
+    } catch { /* a message from a later server still has to be shown */ }
+    event.waitUntil(tell(id));
+});
+
+/** Brings Plop up at the Inbox, where it is or in a new window. */
+async function openInbox() {
+    const [app] = await openWindows();
+    if (!app) return self.clients.openWindow(`${PAGE}?inbox`);
+    app.postMessage('inbox');
+    return app.focus();
+}
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    event.waitUntil(openInbox());
 });

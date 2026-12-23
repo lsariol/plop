@@ -14,9 +14,11 @@ export const CLOSED_TOO_OLD = 4003;
 const CLOSED_REPLACED = 4004;
 
 export class EventStream {
-    /** onRefused gets the close code of a connection that shouldn't be tried again. */
-    constructor({ onConnected, onLost, onMessage, onRefused }) {
-        Object.assign(this, { onConnected, onLost, onMessage, onRefused });
+    resting = false; // closed on purpose for as long as nobody looks at the app
+
+    /** onRefused gets the close code of a connection that shouldn't be tried again, onReplaced is told when another tab took over. */
+    constructor({ onConnected, onLost, onMessage, onRefused, onReplaced }) {
+        Object.assign(this, { onConnected, onLost, onMessage, onRefused, onReplaced });
         this.running = false;
         this.socket = null;
         this.wait = FIRST_WAIT;
@@ -25,18 +27,28 @@ export class EventStream {
     start() {
         if (this.running) return;
         this.running = true;
+        this.resting = false;
         this.wait = FIRST_WAIT;
         this.connect();
     }
 
     stop() {
         this.running = false;
+        this.resting = false;
+        this.disconnect();
+    }
+
+    /** Closes the connection until the app is used again, so the server knows it has to wake this device. */
+    rest() {
+        if (!this.running || this.resting) return;
+        this.resting = true;
         this.disconnect();
     }
 
     /** The person is back, or the network is: don't wait any longer. */
     wake() {
         if (!this.running) return;
+        this.resting = false;
         if (this.socket && Date.now() - this.lastHeard < DOUBTFUL) return;
         this.wait = FIRST_WAIT;
         this.connect();
@@ -64,7 +76,7 @@ export class EventStream {
         socket.onclose = (e) => {
             if (socket !== this.socket) return;
             this.disconnect();
-            if (e.code === CLOSED_REPLACED) return; // another tab has it until this one is used again
+            if (e.code === CLOSED_REPLACED) return this.onReplaced(); // it has it until this one is used again
             if (e.code === CLOSED_REVOKED || e.code === CLOSED_SIGNED_OUT || e.code === CLOSED_TOO_OLD) {
                 this.running = false;
                 this.onRefused(e.code);

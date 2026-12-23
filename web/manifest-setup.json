@@ -1,7 +1,7 @@
 {
   "name": "Plop",
   "short_name": "Plop",
-  "description": "Send messages, photos and files to your own PC, encrypted on the way.",
+  "description": "Send messages, photos and files between your own devices, encrypted on the way.",
   "id": "/app",
   "scope": "/",
   "display": "standalone",

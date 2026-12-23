@@ -8,14 +8,16 @@ import { local } from './storage.js';
 import { names, problem, when } from './words.js';
 
 const INSTALL_DISMISSED = 'plop-install-dismissed';
+/** Whether to offer notifications: 'yes' from joining or the first arrival on, 'no' once that was answered. */
+const OFFER = 'plop-offer-notifications';
 /** A device that scanned a QR code only waits for a moment, which is nothing to tell. */
 const MOMENT = 3_000;
 
-export function createNotices({ account, introductions, compare, removeDevice }) {
+export function createNotices({ account, introductions, inbox, push, compare, removeDevice }) {
     let installPrompt = null;
     let dismissed = false;
     let told = null; // something to say once
-    const firstSeen = new Map(); // when each waiting device showed up
+    const waited = new Map(); // by waiting device, whether it has been there for a moment
 
     window.addEventListener('beforeinstallprompt', (event) => {
         event.preventDefault();
@@ -28,11 +30,14 @@ export function createNotices({ account, introductions, compare, removeDevice })
 
     function isWaiting(device) {
         if (device.state !== 'pending') return false;
-        if (!firstSeen.has(device.id)) {
-            firstSeen.set(device.id, Date.now());
-            setTimeout(render, MOMENT);
+        if (!waited.has(device.id)) {
+            waited.set(device.id, false);
+            setTimeout(() => {
+                waited.set(device.id, true);
+                render();
+            }, MOMENT);
         }
-        return Date.now() - firstSeen.get(device.id) >= MOMENT;
+        return waited.get(device.id);
     }
 
     const card = (key, title, text, ...buttons) => ({ key, title, text, buttons });
@@ -85,6 +90,29 @@ export function createNotices({ account, introductions, compare, removeDevice })
         }, ''), later);
     }
 
+    const offerSoon = () => {
+        if (local.get(OFFER) !== 'no') local.set(OFFER, 'yes');
+        render();
+    };
+    inbox.addEventListener('arrived', offerSoon);
+
+    function offerNotifications() {
+        if (push.state !== 'off' || local.get(OFFER) !== 'yes' || !inbox.canReceive) return null;
+        const done = () => {
+            local.set(OFFER, 'no');
+            render();
+        };
+        return card('notifications', 'Hear about it when something arrives', "Plop can show a notification while it isn't open. You can turn that off in Settings.",
+            button('Turn on', ({ currentTarget }) => busy(currentTarget, async () => {
+                try {
+                    await push.turnOn();
+                    done();
+                } catch (err) {
+                    tell(problem(err));
+                }
+            }), ''), button('Not now', done));
+    }
+
     function tell(text) {
         told = text;
         render();
@@ -102,6 +130,7 @@ export function createNotices({ account, introductions, compare, removeDevice })
             ...account.devices.filter(isWaiting).map(joining),
             ...account.notices.map(fromNotice),
             install(),
+            offerNotifications(),
         ].filter(Boolean);
         updateList($('notices'), cards, (c) => c.key,
             (c) => el('div', { className: 'card' },
@@ -110,5 +139,5 @@ export function createNotices({ account, introductions, compare, removeDevice })
             () => {});
     }
 
-    return { render, tell };
+    return { render, tell, offerSoon };
 }

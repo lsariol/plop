@@ -1,15 +1,20 @@
 // Starts the app and shows the screen that fits.
 
 import { Account } from '../engine/account.js';
+import { Inbox } from '../engine/inbox.js';
 import { Introductions } from '../engine/introductions.js';
 import { Outbox } from '../engine/outbox.js';
-import { isInstalled, platform } from '../engine/platform.js';
+import { isInstalled, isPhone, platform } from '../engine/platform.js';
+import { Push } from '../engine/push.js';
+import { createActivity } from './activity.js';
+import { createAttention } from './attention.js';
 import { createCompare } from './compare.js';
 import { createComposer } from './composer.js';
 import { $, setText, show } from './dom.js';
+import { createInbox } from './inbox.js';
 import { createInvite } from './invite.js';
 import { createNotices } from './notices.js';
-import { createRecent } from './recent.js';
+import { createPanes } from './panes.js';
 import { createSettings } from './settings.js';
 import * as setup from './setup.js';
 import { createSignIn } from './signin.js';
@@ -20,18 +25,23 @@ import { problem } from './words.js';
 const account = new Account();
 const introductions = new Introductions(account);
 const outbox = new Outbox(account);
+const inbox = new Inbox(account);
+const push = new Push(account);
 
 const removeDevice = (id) => settings.removeDevice(id);
 const signIn = createSignIn({ account });
 const waiting = createWaiting({ account, introductions });
 const compare = createCompare({ account, introductions });
 const invite = createInvite({ account, introductions, compare, removeDevice });
-const notices = createNotices({ account, introductions, compare, removeDevice });
-const composer = createComposer({ account, outbox, onSent: () => $('recentTitle').scrollIntoView({ block: 'nearest' }) });
-const recent = createRecent({ account, outbox, composer });
-const settings = createSettings({ account, introductions, outbox, composer, compare, invite, tell: notices.tell });
+const notices = createNotices({ account, introductions, inbox, push, compare, removeDevice });
+const panes = createPanes({ onShow: () => renderSoon() });
+const composer = createComposer({ account, outbox, isInFront: () => panes.isInFront('send') });
+const inboxPane = createInbox({ account, inbox, panes });
+const activity = createActivity({ account, outbox, inbox, composer, panes });
+const attention = createAttention({ inbox, panes, showInbox });
+const settings = createSettings({ account, introductions, outbox, inbox, push, composer, compare, invite, tell: notices.tell });
 
-const VIEWS = ['signInView', 'waitingView', 'sendView', 'settingsView'];
+const VIEWS = ['signInView', 'waitingView', 'panes', 'settingsView'];
 let shown = null;
 
 /** Connecting takes a moment, which is nothing to tell. */
@@ -40,7 +50,7 @@ let apart = null; // a timer, while there's no connection
 let lost = false;
 
 function renderConnection() {
-    const ready = account.phase === 'ready';
+    const ready = account.phase === 'ready' && !account.events.resting;
     if (!ready || account.connected) {
         clearTimeout(apart);
         apart = null;
@@ -62,27 +72,31 @@ function currentView() {
     switch (account.phase) {
         case 'signed-out': return 'signInView';
         case 'waiting': return 'waitingView';
-        case 'ready': return history.state?.settings ? 'settingsView' : 'sendView';
+        case 'ready': return history.state?.settings ? 'settingsView' : 'panes';
         default: return null;
     }
 }
 
 function render() {
+    if (account.phase !== 'ready' && history.state?.settings) history.replaceState(null, ''); // the next sign-in starts at Send
     const view = currentView();
     VIEWS.forEach((id) => show($(id), id === view));
-    show($('settingsButton'), view === 'sendView');
+    show($('tabs'), view === 'panes');
+    show($('settingsButton'), view === 'panes');
     show($('backButton'), view === 'settingsView');
     show($('outdated'), account.outdated);
     renderConnection();
     show($('notices'), account.phase === 'ready');
-    [signIn, waiting, compare, invite, notices, composer, recent, settings].forEach((part) => part.render());
+    [signIn, waiting, compare, invite, notices, composer, inboxPane, activity, settings, attention].forEach((part) => part.render());
     if (view !== shown) {
         const before = shown;
         shown = view;
         document.title = view === 'settingsView' ? 'Settings - Plop' : 'Plop';
         window.scrollTo(0, 0);
-        if (before) $(view)?.querySelector('h1')?.focus();
+        if (before === 'waitingView' || before === 'signInView') notices.offerSoon();
+        if (before) (view === 'panes' ? $(`${panes.current}Title`) : $(view)?.querySelector('h1'))?.focus();
     }
+    rest();
     updater.reload();
 }
 
@@ -98,10 +112,10 @@ function renderSoon() {
 
 const updater = createUpdater({
     canReload: () => !outbox.busy && !outbox.holdsFiles && !composer.holdsFiles && !signIn.inUse && account.phase !== 'starting'
-        && !introductions.busy && !document.querySelector('dialog[open], input:focus, textarea:focus'),
+        && !introductions.busy && !inbox.busy && !document.querySelector('dialog[open], input:focus, textarea:focus'),
 });
 
-[account, introductions, outbox].forEach((part) => part.addEventListener('change', renderSoon));
+[account, introductions, outbox, inbox, push].forEach((part) => part.addEventListener('change', renderSoon));
 $('settingsButton').addEventListener('click', () => {
     history.pushState({ settings: true }, '');
     render();
@@ -110,6 +124,20 @@ $('settingsButton').addEventListener('click', () => {
 $('backButton').addEventListener('click', () => history.back());
 window.addEventListener('popstate', render);
 $('outdatedButton').addEventListener('click', () => location.reload());
+
+function showInbox() {
+    if (history.state?.settings) history.back();
+    panes.go('inbox');
+}
+
+/**
+ * Closes the connection while nobody looks and nothing is going on, so the server knows to send a
+ * notification. A computer goes on receiving in the background, unless it's told by notifications.
+ */
+function rest() {
+    if (document.visibilityState === 'visible' || account.phase !== 'ready' || !(isPhone() || push.state === 'on')) return;
+    if (!outbox.busy && !inbox.busy && !introductions.busy) account.events.rest();
+}
 
 /** Another tab gave this device other keys, or took them away. */
 let replaced = false;
@@ -120,12 +148,15 @@ account.addEventListener('replaced', () => {
 
 async function wake() {
     await account.checkTabs().catch(() => {}); // the browser's storage may be asleep still
-    if (replaced) return;
+    if (replaced || account.phase === 'starting' || (account.events.resting && document.visibilityState !== 'visible')) return;
     account.events.wake();
     outbox.wake();
+    inbox.wake();
+    renderSoon(); // what's in front counts as seen now
 }
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') wake();
+    else rest();
 });
 window.addEventListener('online', wake);
 window.addEventListener('pageshow', wake);
@@ -137,9 +168,11 @@ window.addEventListener('beforeunload', (event) => {
 async function start() {
     // The phone page put its code in this address for the icon, so loading that page again comes here.
     if (location.hash && !isInstalled() && ['ios', 'ipados'].includes(platform())) return location.replace(`/phone${location.hash}`);
+    updater.start();
     setup.takeFromAddress();
     await account.start();
-    await outbox.start();
+    attention.start();
+    await Promise.all([outbox.start(), inbox.start(), push.start()]);
     if (!setup.kept()) return;
     if (account.phase === 'signed-out') return signIn.joinWithSetupCode();
     setup.forget();

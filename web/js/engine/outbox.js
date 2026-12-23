@@ -7,6 +7,8 @@ import {
     CHUNK_SIZE, Sealer, encodePiece, fileDigest, isCompressed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
     worthCompressing,
 } from './content.js';
+import { Slots } from './slots.js';
+import { titleOf } from './summary.js';
 
 /** Chunks on their way at once, over all sends. Each takes about 12 MB of memory. */
 const CHUNKS_AT_ONCE = 4;
@@ -27,27 +29,6 @@ const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const passes = (err) => err.temporary || err.name === 'AbortError' || ['signed_out', 'client_too_old'].includes(err.code);
 
 const lockName = (key) => `plop-send-${key}`;
-
-/** Lets a limited number of tasks run at once. */
-class Slots {
-    #free;
-    #queue = [];
-
-    constructor(count) {
-        this.#free = count;
-    }
-
-    async take() {
-        if (this.#free > 0) this.#free--;
-        else await new Promise((resolve) => { this.#queue.push(resolve); });
-    }
-
-    give() {
-        const next = this.#queue.shift();
-        if (next) next();
-        else this.#free++;
-    }
-}
 
 const slots = new Slots(CHUNKS_AT_ONCE);
 
@@ -199,12 +180,6 @@ async function read(file, { offset, length }) {
     return data;
 }
 
-/** What to call a send in the list: its first file, or the start of its message. */
-function titleOf({ text, files }) {
-    if (files.length === 0) return text.trim().slice(0, 80);
-    return files.length === 1 ? files[0].name : `${files[0].name} and ${files.length - 1} more`;
-}
-
 /** Dispatches "change" when a send was added, removed or changed state, and "progress" while one uploads. */
 export class Outbox extends EventTarget {
     sends = []; // newest first
@@ -289,7 +264,7 @@ export class Outbox extends EventTarget {
 
     // ─── Sending ──────────────────────────────────────────────────────────
 
-    /** Sends a message and files to a device. The draft is kept with it, in case it fails. Without room for that it isn't sent. */
+    /** Sends a message and files to a device. The draft is kept with it, in case it fails. Without room for that it isn't sent. Returns its key. */
     async send(destination, content) {
         const record = {
             key: b64(randomBytes(9)), at: Date.now(), state: 'sending', reason: null, destination: destination.id,
@@ -307,6 +282,7 @@ export class Outbox extends EventTarget {
             throw err;
         }
         this.#start(send);
+        return record.key;
     }
 
     /** Sends a failed one again, as a new transfer. */

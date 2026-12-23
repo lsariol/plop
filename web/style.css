@@ -160,7 +160,7 @@ header {
 }
 
 .header-inner {
-  max-width: 1000px;
+  max-width: 1320px;
   margin: 0 auto;
   min-height: 44px;
   display: flex;
@@ -210,7 +210,7 @@ main {
   padding: 16px 20px 40px;
 }
 
-.view, .stack, .card, #composer, .view > section, .recent {
+.view, .stack, .card, #composer, .view > section, .pane-content {
   display: flex;
   flex-direction: column;
   gap: var(--gap);
@@ -225,25 +225,12 @@ main {
   padding-top: 8px;
 }
 
-.view > section, .recent, .stack {
+.view > section, .stack {
   gap: 12px;
 }
 
-.view > section + section, .recent {
+.view > section + section {
   margin-top: 12px;
-}
-
-@media (min-width: 860px) {
-  .columns {
-    display: grid;
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-    column-gap: 40px;
-    align-items: start;
-  }
-
-  .recent {
-    margin-top: 0;
-  }
 }
 
 .card {
@@ -258,9 +245,160 @@ main {
   border-color: var(--warning);
 }
 
+/* ─── Panes ──────────────────────────────────────────────────────────────── */
+
+/* Each pane scrolls by itself, so the page has to fit the screen exactly. */
+body:has(#panes:not([hidden])) {
+  height: 100dvh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+main:has(#panes:not([hidden])) {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+main:has(#panes:not([hidden])) > :is(.notices, #outdated) {
+  flex: none;
+  width: min(640px, 100% - 40px);
+  max-height: 45%;
+  margin: 12px auto 0;
+  overflow-y: auto;
+}
+
+.panes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.panes::-webkit-scrollbar {
+  display: none;
+}
+
+.pane {
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.pane-content {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 20px 20px 32px;
+}
+
+.pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.pane h1 {
+  line-height: 44px;
+}
+
+.tabs {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 210px;
+  min-height: 46px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 8px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: min(1rem, 5.2vw);
+  font-weight: 600;
+}
+
+.tabs button[aria-selected="true"] {
+  background: var(--selected);
+  color: var(--text);
+}
+
+.count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 1100px) {
+  .panes {
+    width: 100%;
+    max-width: 1360px;
+    margin: 0 auto;
+    overflow: hidden;
+  }
+
+  .pane {
+    flex: 1 1 0;
+  }
+
+  .pane + .pane {
+    border-left: 1px solid var(--border);
+  }
+
+  #sendView {
+    flex-grow: 1.15;
+  }
+
+  .pane-content {
+    padding-inline: 28px;
+  }
+
+  .tabs {
+    display: none;
+  }
+}
+
 /* ─── Buttons ────────────────────────────────────────────────────────────── */
 
-button, input, textarea {
+button, input, textarea, select {
   font: inherit;
   color: inherit;
 }
@@ -393,13 +531,16 @@ legend {
   font-weight: 400;
 }
 
-input:not([type="radio"]), textarea {
+input:not([type="radio"], [type="checkbox"]), textarea, select {
   width: 100%;
   min-height: 48px;
   padding: 11px 14px;
   border: 1px solid var(--muted);
   border-radius: var(--radius-button);
   background: var(--surface);
+}
+
+input:not([type="radio"], [type="checkbox"]), textarea {
   appearance: none;
 }
 
@@ -409,8 +550,31 @@ textarea {
   display: block;
 }
 
-input:not([type="radio"]):focus, textarea:focus {
+input:not([type="radio"], [type="checkbox"]):focus, textarea:focus, select:focus {
   border-color: var(--accent);
+}
+
+select {
+  text-overflow: ellipsis;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  color: var(--text);
+}
+
+.check .optional {
+  display: block;
+  color: var(--muted);
+}
+
+[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  accent-color: var(--primary);
 }
 
 ::placeholder {
@@ -430,6 +594,10 @@ input:not([type="radio"]):focus, textarea:focus {
 .error {
   color: var(--error);
   font-weight: 600;
+}
+
+.error {
+  overflow-wrap: anywhere;
 }
 
 .error::before {
@@ -645,6 +813,13 @@ input:not([type="radio"]):focus, textarea:focus {
   background: currentColor;
 }
 
+#activityList .row-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
 /* ─── Tags ───────────────────────────────────────────────────────────────── */
 
 .tags {
@@ -678,6 +853,15 @@ input:not([type="radio"]):focus, textarea:focus {
 }
 
 /* ─── Sends ──────────────────────────────────────────────────────────────── */
+
+.last-sent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 16px;
+  overflow-wrap: anywhere;
+}
 
 .delivered .state {
   color: var(--success);
@@ -713,6 +897,170 @@ progress::-webkit-progress-value {
 progress::-moz-progress-bar {
   background: var(--primary);
   border-radius: 999px;
+}
+
+/* ─── Inbox ──────────────────────────────────────────────────────────────── */
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.items:empty {
+  display: none;
+}
+
+.item {
+  gap: 12px;
+}
+
+.item.picked {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+
+.item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.item-from {
+  flex: 1;
+  font-weight: 600;
+}
+
+.pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -10px 0 -10px -11px;
+}
+
+.new {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--selected);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.item-text {
+  white-space: pre-wrap;
+}
+
+.item-text a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.item > .link {
+  margin-block: -8px;
+}
+
+.pictures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pictures > :only-child {
+  grid-column: 1 / -1;
+}
+
+.picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1;
+  border: none;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.pictures > :only-child .picture {
+  aspect-ratio: 16 / 10;
+}
+
+.picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 0;
+  border: none;
+  background: none;
+  text-align: start;
+}
+
+.file .icon {
+  color: var(--muted);
+}
+
+.file-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.files li + li {
+  border-top: 1px solid var(--border);
+}
+
+.item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.item-tags li {
+  max-width: 100%;
+  padding: 3px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.selection {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.preview {
+  display: flex;
+  justify-content: center;
+}
+
+.preview > * {
+  max-width: 100%;
+  max-height: 55dvh;
+  border-radius: 10px;
+}
+
+.file-dialog {
+  width: min(720px, calc(100vw - 32px));
 }
 
 /* ─── Settings ───────────────────────────────────────────────────────────── */

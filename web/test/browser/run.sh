@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Runs the browser tests in containers, against the real server and a database that's thrown away:
+#   web/test/browser/run.sh [chromium|webkit] [receiving panes …]
+# JOBS files run at once with CPUS each, ONLY picks tests by name. What it makes is in .dev/browser.
+set -euo pipefail
+export MSYS_NO_PATHCONV=1
+cd "$(dirname "$0")/../../.."
+here=$(pwd -W 2>/dev/null || pwd)
+tests=web/test/browser
+out=.dev/browser
+browser=${1:-chromium}
+shift || true
+[ $# -gt 0 ] || set -- $(cd $tests && ls *.test.mjs | sed 's/\.test\.mjs$//')
+
+GO=golang:1.27.5-alpine
+POSTGRES=postgres:16-alpine
+PLAYWRIGHT=mcr.microsoft.com/playwright:v1.66.1-noble
+# The servers an installed app is updated from.
+V040=${V040:-v0.4.0}
+V050=${V050:-1ce86d9}
+
+run=plop-browser-$$
+mkdir -p $out/bin $out/logs $out/shots
+trap 'docker ps -aq --filter "name=^$run" | xargs -r docker rm -f >/dev/null; docker network rm $run >/dev/null 2>&1 || true' EXIT
+
+go_build() { # <source folder> <program> <package>
+  docker run --rm --name $run-go --cpus=4 -e GOMAXPROCS=4 -e CGO_ENABLED=0 -v "$1:/src:ro" -v "$here/$out/bin:/out" \
+    -v plop-go-test-cache:/root/.cache -v plop-go-test-mod:/go/pkg/mod -w /src $GO go build -buildvcs=false -o "/out/$2" "$3"
+}
+go_build "$here" plop ./cmd/server
+go_build "$here" pc ./$tests/pc
+for version in "v0.4.0 $V040" "v0.5.0 $V050"; do
+  read -r name commit <<<"$version"
+  built=$(git rev-parse "$commit^{commit}")
+  [ "$(cat $out/bin/$name.commit 2>/dev/null)" = "$built" ] && continue
+  rm -rf $out/source && mkdir -p $out/source
+  git archive "$built" | tar -x -C $out/source
+  go_build "$here/$out/source" "plop-$name" ./cmd/server
+  rm -rf $out/source
+  echo "$built" > $out/bin/$name.commit
+done
+
+if ! cmp -s $tests/package-lock.json $out/package-lock.json || [ ! -d $out/node_modules ]; then
+  cp $tests/package.json $tests/package-lock.json $out/
+  docker run --rm --name $run-npm -v "$here/$out:/w" -w /w -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 $PLAYWRIGHT npm ci --no-audit --no-fund --silent
+fi
+
+docker network create $run >/dev/null
+docker run -d --rm --name $run-db --network $run -e POSTGRES_PASSWORD=test --tmpfs /var/lib/postgresql/data $POSTGRES -c fsync=off >/dev/null
+until docker exec $run-db pg_isready -qh 127.0.0.1 -U postgres; do sleep 0.3; done
+for role in plop_app plop_reader; do docker exec $run-db psql -qU postgres -c "CREATE ROLE $role"; done
+
+# Each file has a container and a database of its own.
+one() {
+  local file=$1 log=$out/logs/$browser-$1.txt
+  docker exec $run-db createdb -U postgres "$file"
+  docker run --rm --init --name "$run-$file" --network $run --cpus="${CPUS:-2}" --shm-size=1g --add-host fcm.googleapis.com:127.0.0.1 \
+    -v "$here/$tests:/tests:ro" -v "$here/$out/node_modules:/node_modules:ro" -v "$here/$out/bin:/bin-under-test:ro" -v "$here/$out/shots:/shots" \
+    -e BROWSER="$browser" -e DATABASE_URL="postgres://postgres:test@$run-db:5432/$file?sslmode=disable" -w /tests \
+    $PLAYWRIGHT timeout "${LIMIT:-900}" node --test --test-name-pattern="${ONLY:-.}" "$file.test.mjs" >"$log" 2>&1 && local failed= || local failed=yes
+  grep -qa '^ℹ pass' "$log" || failed=yes
+  echo "$browser $file:$(grep -aE '^ℹ (pass|fail) ' "$log" | sed 's/^ℹ//' | tr '\n' ',')${failed:+ FAILED, see $log}"
+  [ -z "$failed" ] || sed -n '/failing tests/,$p' "$log" | head -"${LINES_SHOWN:-40}"
+  [ -z "$failed" ]
+}
+export -f one
+export run browser out here tests PLAYWRIGHT
+printf '%s\n' "$@" | xargs -P "${JOBS:-3}" -I{} bash -c 'one {}'

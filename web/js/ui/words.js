@@ -1,5 +1,7 @@
 // How things are said on screen.
 
+import { isPhone, platform } from '../engine/platform.js';
+
 const SIZES = [[1e9, 'GB'], [1e6, 'MB'], [1e3, 'KB']];
 
 /** A size such as "3.1 MB". */
@@ -21,11 +23,24 @@ export function duration(seconds) {
 
 export const when = (time) => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
+/** A time in a list: only the hour for today, and else the day too. */
+export function moment(time) {
+    const then = new Date(time);
+    const hour = then.toLocaleTimeString([], { timeStyle: 'short' });
+    return then.toDateString() === new Date().toDateString() ? hour : when(time);
+}
+
 /** How long ago something was, such as "5 minutes ago". */
 export function ago(time) {
     const seconds = (Date.now() - new Date(time)) / 1000;
     return seconds < 60 ? 'just now' : `${duration(seconds)} ago`;
 }
+
+/** Whether a device can be reached now. One with notifications can, though Plop isn't open there. */
+export const presence = (device) => (device.online ? 'Online' : device.push ? 'Reachable' : 'Offline');
+
+/** What to call the device this runs on. */
+export const thisDevice = () => (platform() === 'ipados' ? 'This iPad' : isPhone() ? 'This phone' : 'This computer');
 
 export const names = (list) => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
 
@@ -48,5 +63,6 @@ const PROBLEMS = {
 
 /** What to tell the person about an error. A screen's own words come first. */
 export function problem(err, own = {}) {
-    return own[err.code] ?? PROBLEMS[err.code] ?? (err.code && err.message) ?? 'Something went wrong. Try again.';
+    const said = typeof err.code === 'string' ? err.message : null; // the browser's own errors have numbers
+    return own[err.code] ?? PROBLEMS[err.code] ?? said ?? 'Something went wrong. Try again.';
 }

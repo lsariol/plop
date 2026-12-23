@@ -1,10 +1,11 @@
 // Writing a message and choosing files, and where they go.
 
-import { MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT } from '../engine/content.js';
+import { MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT, bytesToSend } from '../engine/content.js';
 import { utf8, wellFormed } from '../engine/bytes.js';
-import { $, el, icon, setError, setText, show, updateList } from './dom.js';
+import { defaultDestination } from '../engine/destinations.js';
+import { $, announce, el, icon, setError, setText, show, updateList } from './dom.js';
 import { local } from './storage.js';
-import { count, duration, problem, size } from './words.js';
+import { count, duration, presence, problem, size } from './words.js';
 
 const DRAFT = 'plop-draft';
 /** Bigger pictures would take too much memory just for a thumbnail. */
@@ -12,10 +13,12 @@ const MAX_THUMBNAIL = 25e6;
 
 const fileIcon = (file) => (/^(image|video)\//.test(file.type) ? 'picture' : 'file');
 
-export function createComposer({ account, outbox, onSent }) {
+export function createComposer({ account, outbox, isInFront }) {
     let files = []; // {key, file, thumbnail}
     let tags = [];
-    let destination = null;
+    let picked = null; // the device the person chose, or null for the default
+    let usual = null; // the default the last time
+    let lastSent = null;
     let chosenBefore = []; // names of files that have to be chosen again
     let nextKey = 0;
 
@@ -24,7 +27,7 @@ export function createComposer({ account, outbox, onSent }) {
     /** Keeps what was typed for when Plop is closed. Files can't be kept, only their names. */
     function saveDraft() {
         const names = [...files.map((f) => f.file.name), ...chosenBefore];
-        const draft = { text: $('message').value, tags, destination, files: names };
+        const draft = { text: $('message').value, tags, destination: picked, files: names };
         local.set(DRAFT, JSON.stringify(draft));
     }
 
@@ -33,12 +36,14 @@ export function createComposer({ account, outbox, onSent }) {
             const draft = JSON.parse(local.get(DRAFT));
             if (!draft) return;
             $('message').value = draft.text;
-            ({ tags, destination } = draft);
+            ({ tags, destination: picked } = draft);
             chosenBefore = draft.files;
         } catch {
             local.remove(DRAFT);
         }
     }
+
+    const isEmpty = () => !$('message').value.trim() && files.length === 0;
 
     function clear() {
         files.forEach((f) => f.thumbnail && URL.revokeObjectURL(f.thumbnail));
@@ -91,28 +96,40 @@ export function createComposer({ account, outbox, onSent }) {
 
     // ─── Sending ──────────────────────────────────────────────────────────
 
+    /** The device this goes to, or null while the person has to choose. */
+    function destination() {
+        if (picked && (account.canSendTo(picked) || account.devices.length === 0)) return picked;
+        return defaultDestination(account);
+    }
+
     const total = () => files.reduce((sum, f) => sum + f.file.size, 0);
 
     /** The most this account and the chosen device take at once. */
     function limits() {
         const policy = account.info?.policy;
         const most = policy ? Math.min(policy.max_transfer_bytes, policy.policy === 'relay' ? Infinity : policy.pending_bytes) : Infinity;
-        return { most, mostPerFile: account.device(destination)?.capabilities?.max_file_bytes ?? Infinity };
+        return { most, mostPerFile: account.device(destination())?.capabilities?.max_file_bytes ?? Infinity };
     }
 
     /** What's wrong with sending this now, if anything. */
     function objection(text) {
-        const device = account.device(destination);
-        if (!account.canSendTo(destination)) return 'Choose where to send this.';
+        const device = account.device(destination());
+        if (!account.canSendTo(device?.id)) return 'Choose where to send this.';
         if (!text.trim() && files.length === 0) return 'Type a message or add a file first.';
         if (utf8(text).length > MAX_TEXT) return 'This message is too long. Save it as a file and send that.';
         const { most, mostPerFile } = limits();
-        if (total() > most) return `Together these files are ${size(total())}. Up to ${size(most)} can be sent at once.`;
+        if (bytesToSend(files.map((f) => f.file)) > most) {
+            const these = files.length === 1 ? `“${files[0].file.name}” is` : 'Together these files are';
+            return `${these} ${size(total())}. ${total() > most ? 'Up to' : 'A little less than'} ${size(most)} can be sent at once.`;
+        }
         const tooBig = files.find((f) => f.file.size > mostPerFile);
         if (tooBig) return `“${device.name}” takes files up to ${size(mostPerFile)}, and “${tooBig.file.name}” is ${size(tooBig.file.size)}.`;
-        if (account.info?.policy.policy === 'relay' && !device.online) return `“${device.name}” is offline. Open Plop there first.`;
+        if (isUnreachable(device)) return `“${device.name}” is offline. Open Plop there first.`;
         return null;
     }
+
+    /** Under Relay nothing waits on the server, so both devices have to be there. */
+    const isUnreachable = (device) => account.info?.policy.policy === 'relay' && !device.online;
 
     async function send() {
         addTag();
@@ -121,15 +138,20 @@ export function createComposer({ account, outbox, onSent }) {
         setError($('composerError'), wrong);
         if (wrong) return;
         const content = { text: text.trim() ? text : '', tags, files: files.map((f) => f.file) };
+        const to = destination();
+        // The next one goes to the default again. Without one, the choice stands.
+        picked = defaultDestination(account) ? null : to;
         clear();
         render();
         try {
-            await outbox.send(account.device(destination), content);
+            lastSent = await outbox.send(account.device(to), content);
         } catch (err) {
+            picked = to;
             fill(content);
             return setError($('composerError'), problem(err));
         }
-        onSent();
+        announce(`Sending to ${account.nameOf(to)}`);
+        render();
     }
 
     function fill(content) {
@@ -143,7 +165,7 @@ export function createComposer({ account, outbox, onSent }) {
     async function edit(send) {
         const { record, content } = send;
         const { readable, lost } = await send.sortFiles();
-        if (account.canSendTo(record.destination)) destination = record.destination;
+        if (account.canSendTo(record.destination)) picked = record.destination;
         fill({ text: record.text, tags: record.tags, files: readable });
         chosenBefore = content || record.files === 0 ? lost.map((f) => f.name) : [record.title];
         saveDraft();
@@ -155,34 +177,41 @@ export function createComposer({ account, outbox, onSent }) {
 
     function renderDestinations() {
         const devices = account.destinations.sort((a, b) => a.name.localeCompare(b.name));
-        // While the list hasn't loaded, the draft's choice stands.
-        if (devices.length > 0 && !account.canSendTo(destination)) destination = (devices.find((d) => d.online) ?? devices[0]).id;
+        // Someone who just chose another default means it for what they're about to write, too.
+        if (usual !== defaultDestination(account)) {
+            usual = defaultDestination(account);
+            if (isEmpty()) picked = null;
+        }
+        const chosen = destination();
         show($('destinations'), devices.length > 0);
         updateList($('destinationList'), devices, (d) => d.id,
             (d) => el('label', { className: 'row destination' },
                 el('input', { type: 'radio', name: 'destination', value: d.id, onchange: () => {
-                    destination = d.id;
+                    picked = d.id;
                     saveDraft();
                     render();
                 } }),
                 el('span', { className: 'row-main row-title' }), el('span')),
             (row, d) => {
                 const [radio, name, online] = row.children;
-                radio.checked = d.id === destination;
+                radio.checked = d.id === chosen;
                 setText(name, d.name);
-                setText(online, d.online ? 'Online' : 'Offline');
+                setText(online, presence(d));
                 online.className = d.online ? 'online' : 'offline';
             });
         return devices.length > 0;
     }
 
     function hint(canSend) {
-        if (!canSend) return "There's no PC here yet. Install Plop on yours, then add it in Settings.";
-        const device = account.device(destination);
-        if (!device || device.online || !account.connected) return '';
-        const hold = account.info?.policy.hold_seconds;
+        if (!canSend) return "There's no other device here yet that can receive. Add one in Settings.";
+        const device = account.device(destination());
+        if (!device) return 'Choose where to send this.';
+        if (device.online || !account.connected) return '';
         const { name } = device;
-        return hold ? `“${name}” is offline. It gets this when it's back, within ${duration(hold)}.` : `“${name}” is offline. It gets this when it's back.`;
+        if (isUnreachable(device)) return `“${name}” is offline, so this can't be sent yet. Open Plop there first.`;
+        const hold = account.info?.policy.hold_seconds;
+        const within = hold ? `, within ${duration(hold)}` : '';
+        return device.push ? `“${name}” gets a notification, and this once Plop is opened there${within}.` : `“${name}” is offline. This waits, and arrives when it's back${within}.`;
     }
 
     function render() {
@@ -228,7 +257,7 @@ export function createComposer({ account, outbox, onSent }) {
         $('fileInput').value = '';
     });
 
-    const shown = () => !$('sendView').hidden && !document.querySelector('dialog[open]');
+    const shown = () => isInFront() && !document.querySelector('dialog[open]');
     document.addEventListener('paste', (event) => {
         if (!shown() || event.clipboardData.files.length === 0) return;
         event.preventDefault();
@@ -252,7 +281,8 @@ export function createComposer({ account, outbox, onSent }) {
     loadDraft();
     function erase() {
         clear();
-        destination = null;
+        picked = null;
+        lastSent = null;
         saveDraft();
     }
     account.addEventListener('forgotten', erase);
@@ -261,7 +291,9 @@ export function createComposer({ account, outbox, onSent }) {
         render,
         edit,
         erase,
-        get isEmpty() { return !$('message').value.trim() && files.length === 0; },
+        get isEmpty() { return isEmpty(); },
+        /** The key of what was sent last since Plop was opened. */
+        get lastSent() { return lastSent; },
         get holdsFiles() { return files.length > 0; },
     };
 }

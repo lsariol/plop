@@ -19,28 +19,37 @@ async function newest() {
 
 export function createUpdater({ canReload }) {
     let waiting = null; // a newer version
+    let registration = null;
+
+    /** Whether a reload would bring it. Tried once for each version, in case the server and what's kept here don't agree. */
+    const isDue = () => waiting !== null && session.get(TRIED) !== waiting;
 
     function reload() {
-        if (!waiting || !canReload()) return;
-        // Once for each version, in case the server and what's kept here don't agree.
-        if (session.get(TRIED) === waiting || !session.set(TRIED, waiting)) return;
-        location.reload();
+        if (isDue() && canReload() && session.set(TRIED, waiting)) location.reload();
     }
 
     async function look() {
         if (document.visibilityState !== 'visible') return;
         const version = await newest();
         waiting = version === own ? null : version;
-        reload();
+        if (isDue()) reload();
+        else registration?.update().catch(() => {});
     }
 
-    document.addEventListener('visibilitychange', look);
-    window.addEventListener('pageshow', look);
-    navigator.serviceWorker?.register('/sw.js').then((registration) => {
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') registration.update().catch(() => {});
-        });
-    }).catch((err) => console.warn("Plop won't open without a connection", err));
+    /**
+     * Only for a page that stays, and a page about to reload leaves the new service worker to the next one:
+     * Safari never finishes installing a worker if its page goes away meanwhile.
+     */
+    async function start() {
+        document.addEventListener('visibilitychange', look);
+        window.addEventListener('pageshow', ({ persisted }) => { if (persisted) look(); });
+        try {
+            registration = await navigator.serviceWorker?.register('/sw.js', { type: 'module' });
+        } catch (err) {
+            console.warn("Plop won't open without a connection", err);
+        }
+        look();
+    }
 
-    return { reload };
+    return { start, reload };
 }

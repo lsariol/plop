@@ -25,6 +25,7 @@ func TestSecurityHeaders(t *testing.T) {
 		"connect-src 'self' wss://plop.example.com",
 		"manifest-src 'self'",
 		"worker-src 'self'",
+		"media-src blob:",
 		"base-uri 'none'",
 		"form-action 'self'",
 		"frame-ancestors 'none'",
