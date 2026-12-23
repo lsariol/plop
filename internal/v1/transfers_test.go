@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/lsariol/plop/internal/protocol"
+	v1 "github.com/lsariol/plop/internal/v1"
 	"github.com/lsariol/plop/internal/v1/storage"
 )
 
@@ -867,7 +868,6 @@ func TestTransferLimitPerDevice(t *testing.T) {
 	b.seal(a, content{text: "x"}).open()
 }
 
-// What a crash can leave behind is found, and nothing else is touched.
 func TestUploadsAtOnce(t *testing.T) {
 	s := newServer(t)
 	a, b := s.pair()
@@ -946,6 +946,7 @@ func TestLostChunks(t *testing.T) {
 	b.do("GET", o.path("chunks", "0"), nil).refused(409, "wrong_state")
 }
 
+// What a crash can leave behind is found, and nothing else is touched.
 func TestSweep(t *testing.T) {
 	s := newServer(t)
 	a, b := s.pair()
@@ -982,4 +983,41 @@ func TestSweep(t *testing.T) {
 		t.Errorf("an hour later: %s", got)
 	}
 	o.put(2).ok(204, nil)
+}
+
+func TestEndedTransfersAreTimed(t *testing.T) {
+	var logged strings.Builder
+	log, mu := newTextLog(&logged)
+	s := newServer(t, func(c *v1.Config) { c.Log = log })
+	a, b := s.pair()
+	ended := func(o *outgoing) string {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		for line := range strings.Lines(logged.String()) {
+			if strings.Contains(line, `msg="transfer ended"`) && strings.Contains(line, o.id().String()) {
+				return line
+			}
+		}
+		t.Fatal("the end isn't logged")
+		return ""
+	}
+	took := func(o *outgoing, from, to int) {
+		t.Helper()
+		line := ended(o)
+		_, rest, _ := strings.Cut(line, "duration_ms=")
+		ms, err := strconv.Atoi(strings.TrimSpace(rest))
+		if err != nil || ms < from || ms > to {
+			t.Errorf("%q, want %d to %d ms", line, from, to)
+		}
+	}
+	o := a.seal(b, content{text: "x"}).send()
+	s.advance(90 * time.Second)
+	b.receiveAll(o.id())
+	took(o, 90_000, 120_000)
+
+	o = a.seal(b, content{text: "x"}).open()
+	s.advance(time.Hour)
+	s.v1.Cleanup(context.Background())
+	took(o, 3_600_000, 3_630_000)
 }

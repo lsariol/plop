@@ -88,7 +88,8 @@ func (s *Server) transfersChanged(transfers ...storage.Transfer) {
 // transfersEnded tells both ends, and deletes the content even if the client that caused it has left.
 func (s *Server) transfersEnded(ctx context.Context, ended ...storage.Transfer) {
 	for _, t := range ended {
-		s.log.InfoContext(ctx, "transfer ended", "transfer_id", t.ID.String(), "state", t.State, "reason", t.Reason)
+		s.log.InfoContext(ctx, "transfer ended", "transfer_id", t.ID.String(), "state", t.State, "reason", t.Reason,
+			"duration_ms", t.FinishedAt.Sub(t.CreatedAt).Milliseconds())
 	}
 	s.transfersChanged(ended...)
 	s.storage.RemoveContent(context.WithoutCancel(ctx), ended...)
