@@ -756,12 +756,13 @@ export class Inbox extends EventTarget {
     async markSeen() {
         if (this.#marking) return;
         this.#marking = true;
+        const ids = this.saved.filter((item) => !item.seen).map(({ id }) => id);
         try {
-            await this.#set(this.saved.filter((item) => !item.seen).map(({ id }) => id), { seen: true });
+            await this.#set(ids, { seen: true });
         } finally {
             this.#marking = false;
         }
-        if (this.unread > 0) this.changed(); // something came in meanwhile
+        if (this.saved.some((item) => !item.seen && !ids.includes(item.id))) this.changed(); // something came in meanwhile
     }
 
     /** Leaves nothing to read here, but remembers what this device had. What isn't here yet comes again later. */
