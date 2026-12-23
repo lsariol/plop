@@ -81,7 +81,7 @@ test('what was chosen goes to the PC whole, and is deleted here once it has it',
     await item(page, 'another').waitFor();
     assert.equal((await here(page)).length, 2);
     await page.click('#movingClose');
-    assert.equal(await page.locator('#moving').isVisible(), false);
+    await page.locator('#moving').waitFor({ state: 'hidden' });
 });
 
 test('all of it goes a few at a time, and each only once', async () => {
@@ -149,6 +149,14 @@ test("closed before it knew that all was sent: the PC's receipt settles it, and 
     await until('the server has it', async () => closed);
     assert.equal(closed, 200);
     await until('the PC has it', async () => (await received(home)).length === 1);
+    // Looking up the files may take so long that the server's answer about the first transfer comes in between.
+    await context.addInitScript(() => {
+        const { getDirectoryHandle } = FileSystemDirectoryHandle.prototype;
+        FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function slowly(...args) {
+            await new Promise((ok) => { setTimeout(ok, 800); });
+            return getDirectoryHandle.apply(this, args);
+        };
+    });
     const next = await open(context);
     await isEmpty(next);
     await h.sleep(1500);

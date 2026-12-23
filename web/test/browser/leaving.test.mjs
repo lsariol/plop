@@ -35,6 +35,7 @@ test('removing this device says what is erased first', async () => {
     await receivedOne(home, page);
     await page.click('#settingsButton');
     await page.click('#leave');
+    await page.click('#moveWithout');
     await page.locator('#askText', { hasText: "What's still in Plop's Inbox on this device is erased." }).waitFor();
     await page.click('#askYes');
     await page.locator('#signInView').waitFor();

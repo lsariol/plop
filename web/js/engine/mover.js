@@ -216,7 +216,10 @@ export class Mover extends EventTarget {
     }
 
     async #send(item, device) {
+        const before = this.sendOf(item)?.state;
         const content = await this.inbox.contentOf(item);
+        // Meanwhile it may have been stopped, or its earlier transfer turned out to have arrived.
+        if (!this.moving.some((i) => i.id === item.id && i.move.id === item.move.id) || this.sendOf(item)?.state !== before) return false;
         if (!content) {
             await this.#fail(item, 'unreadable');
             return false;

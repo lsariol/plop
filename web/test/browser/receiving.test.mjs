@@ -313,6 +313,7 @@ test('files no record knows are swept, and signing out or leaving takes everythi
     await until('the sweep', async () => (await folders()).length === 1);
     await page.click('#settingsButton');
     await page.click('#signOut');
+    await page.click('#moveWithout');
     await page.locator('#askText', { hasText: 'everything received here' }).waitFor();
     await page.click('#askYes');
     await page.locator('#signInView').waitFor();
@@ -326,6 +327,7 @@ test('files no record knows are swept, and signing out or leaving takes everythi
     await page.waitForFunction(() => document.querySelectorAll('#inboxList .item').length === 1);
     await page.click('#settingsButton');
     await page.click('#leave');
+    await page.click('#moveWithout');
     await page.click('#askYes');
     await page.locator('#signInView').waitFor();
     await until('nothing left', async () => (await folders()).length === 0);
