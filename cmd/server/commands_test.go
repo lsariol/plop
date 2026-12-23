@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestCommandArguments(t *testing.T) {
@@ -49,11 +50,40 @@ func TestResetIsConfirmed(t *testing.T) {
 	}
 	defer out.Close()
 	for answer, want := range map[string]bool{"y\n": true, "YES\r\n": true, "y": true, "\n": false, "n\n": false, "yep\n": false, "": false} {
-		if got := confirmReset("alice", strings.NewReader(answer), out) == nil; got != want {
+		if got := confirmReset("alice", strings.NewReader(answer), true, out) == nil; got != want {
 			t.Errorf("answering %q confirms: %v, want %v", answer, got, want)
 		}
 	}
-	if err := confirmReset("alice", strings.NewReader(""), out); !strings.Contains(err.Error(), "--yes") {
-		t.Errorf("without an answer the error is %q, which doesn't mention --yes", err)
+	for name, err := range map[string]error{
+		"without an answer":  confirmReset("alice", strings.NewReader(""), true, out),
+		"without a terminal": confirmReset("alice", strings.NewReader("y\n"), false, out),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "--yes") {
+			t.Errorf("%s the error is %v, which doesn't mention --yes", name, err)
+		}
+	}
+}
+
+func TestHelpFitsTheTerminal(t *testing.T) {
+	out, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	stdout := os.Stdout
+	os.Stdout = out
+	defer func() { os.Stdout = stdout }()
+	runHelp(nil)
+	for _, c := range commands {
+		runHelp([]string{c.name})
+	}
+	help, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(help)) {
+		if n := utf8.RuneCountInString(strings.TrimRight(line, "\n")); n > 80 {
+			t.Errorf("%d characters: %s", n, line)
+		}
 	}
 }

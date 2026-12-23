@@ -76,10 +76,10 @@ func main() {
 	h := api.New(pool, hub, sseHub, s, v1Storage.SignOutEverywhere, cfg, log)
 
 	requireSession := func(next http.Handler) http.Handler {
-		return auth.RequireSession(s, next)
+		return auth.RequireSession(s, log, next)
 	}
 	requireClient := func(next http.Handler) http.Handler {
-		return auth.RequireDesktopToken(s, next)
+		return auth.RequireDesktopToken(s, log, next)
 	}
 
 	v1Server := v1.New(v1.Config{

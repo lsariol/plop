@@ -165,8 +165,12 @@ func (s *Store) sweepTransfer(ctx context.Context, account, id protocol.ID) erro
 		}
 		dir := s.transferDir(account, id)
 		files, err := os.ReadDir(dir)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil // gone since it was listed
+		}
+		if err != nil {
+			s.log.Warn("transfer's folder not swept, will retry", "transfer_id", id.String(), "err", fmt.Errorf("disk: %w", err))
+			return nil
 		}
 		for _, f := range files {
 			info, err := f.Info()

@@ -74,8 +74,7 @@ var template struct {
 	users int
 }
 
-// NewDatabase returns a migrated database of the test's own, beside TEST_DATABASE_URL's, so tests can
-// run in parallel. It skips when the variable is unset.
+// NewDatabase returns a migrated database for one test, or skips it when TEST_DATABASE_URL is unset.
 func NewDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := testDSN(t)

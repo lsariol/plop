@@ -81,8 +81,7 @@ func (s *Store) DeleteSession(ctx context.Context, token string) error {
 	return nil
 }
 
-// EndSignIns ends what a user's old password alone could have started: browser sessions, and in v1 sign-ins
-// and devices still waiting for approval.
+// EndSignIns ends what the old password alone could have started: browser sessions, v1 sign-ins and waiting devices.
 func EndSignIns(ctx context.Context, tx pgx.Tx, username string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE username = $1`, username); err != nil {
 		return fmt.Errorf("database: end the user's sessions: %w", err)

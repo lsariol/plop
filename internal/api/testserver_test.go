@@ -62,8 +62,8 @@ func newTestServerWith(t *testing.T, srvMutate func(*http.Server), mutate ...fun
 
 	mux := http.NewServeMux()
 	RegisterRoutes(mux, h, ctx,
-		func(next http.Handler) http.Handler { return auth.RequireSession(s, next) },
-		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(s, next) },
+		func(next http.Handler) http.Handler { return auth.RequireSession(s, slog.Default(), next) },
+		func(next http.Handler) http.Handler { return auth.RequireDesktopToken(s, slog.Default(), next) },
 	)
 
 	srv := httptest.NewUnstartedServer(Middleware(cfg.PublicOrigin, slog.Default(), mux))
