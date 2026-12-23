@@ -49,20 +49,33 @@ export function createMoving({ account, inbox, outbox, mover }) {
         setError($('moveError'), null);
         place = null;
         renderPlaces();
+        const others = $('moveForm').querySelectorAll('button:not(#moveYes)');
         return new Promise((resolve) => {
+            let starting = null;
+            const start = async () => {
+                try {
+                    await mover.start(items, account.device(place));
+                    return true;
+                } catch (err) {
+                    setError($('moveError'), problem(err));
+                    return false;
+                }
+            };
             $('moveForm').onsubmit = async (event) => {
                 if (event.submitter?.value !== 'yes') return;
                 event.preventDefault();
+                if (starting) return;
                 await busy($('moveYes'), async () => {
-                    try {
-                        await mover.start(items, account.device(place));
-                        $('moveDialog').close('yes');
-                    } catch (err) {
-                        setError($('moveError'), problem(err));
-                    }
+                    others.forEach((button) => { button.disabled = true; });
+                    starting = start();
+                    if (await starting) $('moveDialog').close('yes');
+                    starting = null;
+                    others.forEach((button) => { button.disabled = false; });
                 });
             };
-            openDialog($('moveDialog'), resolve);
+            $('moveDialog').oncancel = (event) => { if (starting) event.preventDefault(); };
+            // A browser may close it all the same. Then what counts is that things are being moved.
+            openDialog($('moveDialog'), async (answer) => resolve(await starting ? 'yes' : answer));
             $('moveTitle').focus();
         });
     }

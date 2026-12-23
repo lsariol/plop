@@ -397,6 +397,42 @@ test('signing out offers to move first, waits for it, and then goes on', async (
     assert.deepEqual(await texts(home), ['mine', 'two']);
 });
 
+for (const [what, begin, signedIn] of [
+    ['a move', async (page) => {
+        await page.click('#inboxSelect');
+        await page.click('#selectionAll');
+        await page.click('#selectionMove');
+    }],
+    ['the move before signing out', async (page) => {
+        await page.click('#settingsButton');
+        await page.click('#signOut');
+    }, true],
+]) {
+    test(`${what} that has just begun: Escape and the other buttons don't call off half of it`, async () => {
+        const { home, page } = await phoneWith([{ text: 'mine' }]);
+        await home.pc.do('mode', { mode: 'hold' });
+        await begin(page);
+        await page.locator('#moveDialog').waitFor();
+        // Noting the move takes a while.
+        await page.evaluate(() => {
+            const complete = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+            Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...complete, set(act) {
+                complete.set.call(this, this.mode === 'readwrite' && this.objectStoreNames.contains('received') ? () => setTimeout(act, 1500) : act);
+            } });
+        });
+        await page.click('#moveYes');
+        for (const id of ['[value=no]', '#moveWithout']) assert.equal(await page.locator(`#moveDialog ${id}`).isDisabled(), true);
+        for (let i = 0; i < 3; i++) await page.keyboard.press('Escape');
+        if (signedIn) {
+            await page.locator('#waitDialog').waitFor();
+            await page.locator('#waitWhy', { hasText: 'Waiting for Desk PC to confirm' }).waitFor();
+            await page.locator('#waitDialog [value=no]').click();
+            await page.locator('#settingsView').waitFor();
+        } else await state(page, 'Waiting for Desk PC to confirm');
+        assert.equal((await here(page)).length, 1);
+    });
+}
+
 test('removing this device: one can go on without moving, stay, or stop waiting', async () => {
     const { home, page } = await phoneWith([{ text: 'mine', files: [FILE()] }]);
     await home.pc.do('mode', { mode: 'hold' });
