@@ -49,8 +49,7 @@ func read(path string) (drawing, error) {
 	return d, nil
 }
 
-// raster draws an icon px pixels wide. A full one has no rounded corners, for devices that round it
-// themselves, and its splash is scaled by the given factor around the middle.
+// raster draws an icon px pixels wide; a full one is square, for devices that round it, with its splash scaled.
 func (d drawing) raster(px int, full bool, splash float64) image.Image {
 	unit := float64(px*fine) / d.Square.Side
 	middle := d.Square.Side / 2

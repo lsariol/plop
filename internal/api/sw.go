@@ -14,8 +14,7 @@ import (
 	"github.com/lsariol/plop/web"
 )
 
-// computeWebVersion returns the first 8 hex characters of a hash of the embedded web assets and the
-// release, which is written into the pages.
+// computeWebVersion returns 8 hex characters that change with the web assets or the release.
 func computeWebVersion(release string) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%q", release)

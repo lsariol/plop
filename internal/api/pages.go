@@ -12,15 +12,13 @@ import (
 )
 
 var (
-	// staticRef matches a page's reference to a static file. The manifest and its icons keep their
-	// address, since an installed app is known by it.
+	// staticRef leaves out the manifest and its icons: an installed app is known by their addresses.
 	staticRef    = regexp.MustCompile(`((?:href|src|srcset)=")/static/([^"]+\.(?:js|css|svg|ico|png|woff2))"`)
 	releaseMeta  = []byte(`<meta name="plop-version" content="0.0.0">`)
 	releaseShape = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
 )
 
-// clientRelease is the version the web app names itself by: the server's own release. A build that
-// isn't a release counts as newer than any, so it's never taken for one that's too old.
+// clientRelease is the web app's version: the server's release, or for other builds one that's never too old.
 func clientRelease(release string) string {
 	if m := releaseShape.FindStringSubmatch(release); m != nil {
 		return m[1]
@@ -28,8 +26,7 @@ func clientRelease(release string) string {
 	return "99.0.0-dev"
 }
 
-// renderPages returns every embedded page with its static files' addresses tied to the build, so a
-// page never runs another build's scripts.
+// renderPages ties each page's static files to the build, so a page never runs another build's scripts.
 func renderPages(build, release string) map[string][]byte {
 	names, err := fs.Glob(web.Files, "*.html")
 	if err != nil {
@@ -55,8 +52,7 @@ func (h *Handler) page(name string) http.Handler {
 	})
 }
 
-// staticFiles serves the embedded assets. Under this build's own address they never change; without
-// one they're checked each time.
+// staticFiles serves the embedded assets, cached for good only under this build's own address.
 func (h *Handler) staticFiles() http.Handler {
 	files := http.FileServerFS(web.Files)
 	versioned := http.StripPrefix(h.webVersion+"/", files)
