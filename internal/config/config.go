@@ -6,22 +6,16 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type Config struct {
-	ServerPort         string
-	PayloadDir         string
-	MaxUploadBytes     int64
-	MaxPendingBytes    int64 // per-user cap on undelivered file bytes; 0 disables
-	MaxPendingPayloads int   // per-user cap on undelivered payloads; 0 disables
-	PayloadTTL         time.Duration
-	DatabaseURL        string
-	MigratorURL        string // runs migrations; DATABASE_MIGRATOR_URL, else DatabaseURL
-	AllowRegistration  bool
-	TrustedProxy       bool
-	PublicOrigin       string // e.g. https://plop.example.com; used for the CSP and WebSocket origin check
-	Version            string // the deployed release, shown to clients
+	ServerPort   string
+	PayloadDir   string
+	DatabaseURL  string
+	MigratorURL  string // runs migrations; DATABASE_MIGRATOR_URL, else DatabaseURL
+	TrustedProxy bool
+	PublicOrigin string // e.g. https://plop.example.com; used for the CSP and WebSocket origin check
+	Version      string // the deployed release, shown to clients
 }
 
 // Load reads the settings from the environment; a malformed value is an error, so a typo fails at startup.
@@ -42,12 +36,6 @@ func Load() (Config, error) {
 
 	payloadDir := getEnv("PAYLOAD_DIR", "/var/plop/payloads")
 
-	ttlHours := intEnv("PAYLOAD_TTL_HOURS", 1, 1, 24*365, fail)
-	maxUploadMB := intEnv("MAX_UPLOAD_MB", 50, 1, 10240, fail)
-	pendingMB := intEnv("MAX_PENDING_MB", 500, 0, 1<<20, fail)
-	pendingCount := intEnv("MAX_PENDING_PAYLOADS", 50, 0, 1<<20, fail)
-
-	allowRegistration := boolEnv("ALLOW_REGISTRATION", false, fail)
 	trustedProxy := boolEnv("TRUSTED_PROXY", false, fail)
 
 	publicOrigin := strings.TrimRight(getEnv("PUBLIC_ORIGIN", ""), "/")
@@ -60,18 +48,13 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		ServerPort:         port,
-		PayloadDir:         payloadDir,
-		MaxUploadBytes:     int64(maxUploadMB) * 1024 * 1024,
-		MaxPendingBytes:    int64(pendingMB) * 1024 * 1024,
-		MaxPendingPayloads: pendingCount,
-		PayloadTTL:         time.Duration(ttlHours) * time.Hour,
-		DatabaseURL:        dbURL,
-		MigratorURL:        migratorURL,
-		AllowRegistration:  allowRegistration,
-		TrustedProxy:       trustedProxy,
-		PublicOrigin:       publicOrigin,
-		Version:            getEnv("PLOP_VERSION", "dev"),
+		ServerPort:   port,
+		PayloadDir:   payloadDir,
+		DatabaseURL:  dbURL,
+		MigratorURL:  migratorURL,
+		TrustedProxy: trustedProxy,
+		PublicOrigin: publicOrigin,
+		Version:      getEnv("PLOP_VERSION", "dev"),
 	}, nil
 }
 
@@ -80,21 +63,6 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-// intEnv parses an integer variable within [min, max], reporting problems via fail.
-func intEnv(key string, fallback, min, max int, fail func(error)) int {
-	raw := getEnv(key, strconv.Itoa(fallback))
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		fail(fmt.Errorf("invalid %s %q: must be a whole number", key, raw))
-		return fallback
-	}
-	if n < min || n > max {
-		fail(fmt.Errorf("invalid %s %d: must be between %d and %d", key, n, min, max))
-		return fallback
-	}
-	return n
 }
 
 // boolEnv parses a boolean variable (true/false/1/0/...), reporting problems via fail.

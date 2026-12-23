@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// cookieName differs from the older API's cookie, and cookiePath keeps it to v1.
+	// cookiePath keeps the session out of requests for pages and files.
 	cookieName = "plop_session"
 	cookiePath = basePath
 	// cookieMaxAge is the longest browsers allow; the server decides when a session ends.
@@ -249,7 +249,6 @@ func (s *Server) changePassword(c *call) error {
 		return err
 	}
 	s.log.InfoContext(c.r.Context(), "password changed", "user", c.caller.Username, "device_id", c.caller.Device.ID.String())
-	s.cfg.UserSignedOut(c.caller.Username)
 	s.devicesChanged(c.caller.Account)
 	s.accountChanged(c.caller.Account)
 	return c.noContent()
@@ -279,7 +278,6 @@ func (s *Server) deleteAccount(c *call) error {
 		return err
 	}
 	s.log.InfoContext(c.r.Context(), "account deleted", "user", c.caller.Username)
-	s.cfg.UserRemoved(c.caller.Username)
 	s.hub.recheck(c.caller.Account)
 	if err := s.storage.SweepFolders(c.r.Context()); err != nil {
 		s.log.WarnContext(c.r.Context(), "deleted account's chunks not removed, cleanup will retry", "err", err)

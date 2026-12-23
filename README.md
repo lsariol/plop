@@ -11,15 +11,14 @@ Send a message, photo or file from your phone or browser to your own PC, encrypt
 - Tag a send, and the PC keeps the tags with it.
 - A forgotten password can be replaced from any device you've added.
 
-The Windows client in this repository still uses the older API, which stays available for one more
-release. It doesn't receive what the new web app sends.
+This repository is the server and the web app. The Windows app that receives is
+[plop-desktop](https://github.com/lsariol/plop-desktop).
 
 ## Requirements
 
 - Go 1.27.5
 - PostgreSQL 16
 - Docker, to run the test stage or the container
-- Windows 10 or 11 for the desktop client
 
 ## Getting started
 
@@ -49,16 +48,6 @@ choose **Add a phone or computer** in Settings and point the phone's camera at t
 phone needs HTTPS, so this works once the server has a public address. The web app needs a
 current version of Safari, Chrome or Edge.
 
-To build the Windows client for the older API:
-
-```bash
-GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui" -o plop.exe ./cmd/desktop
-```
-
-A client that's already paired keeps working. It keeps `config.toml`, its token
-(`.desktop_token`), its log and a record of delivered sends beside `plop.exe`. Folder rules
-can be changed from the tray menu's Settings and apply at once.
-
 ## Configuration
 
 The server reads everything from the environment, or from a `.env` file in the working directory.
@@ -69,11 +58,6 @@ The server reads everything from the environment, or from a `.env` file in the w
 | `DATABASE_MIGRATOR_URL` | `DATABASE_URL` | Connection string that runs migrations (`plop_migrator`) |
 | `SERVER_PORT` | `8080` | Port to listen on |
 | `PAYLOAD_DIR` | `/var/plop/payloads` | Where files wait until they're delivered |
-| `PAYLOAD_TTL_HOURS` | `1` | How long an undelivered send is kept |
-| `MAX_UPLOAD_MB` | `50` | Largest single send, files and message together |
-| `MAX_PENDING_MB` | `500` | Most undelivered data per user; `0` for no limit |
-| `MAX_PENDING_PAYLOADS` | `50` | Most undelivered sends per user; `0` for no limit |
-| `ALLOW_REGISTRATION` | `false` | Whether anyone can create an account through the older API, without a code |
 | `PUBLIC_ORIGIN` | | The site's public address, such as `https://plop.example.com` |
 | `TRUSTED_PROXY` | `false` | `true` behind Cloudflare: the client address comes from `CF-Connecting-IP` |
 | `APP_ENV` | | `dev` for readable logs |
@@ -81,13 +65,10 @@ The server reads everything from the environment, or from a `.env` file in the w
 | `LOG_FORMAT` | `json` | `json` or `text` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
-The `PAYLOAD_TTL_HOURS` and `MAX_` settings limit sends through the older API. The web app uses
-version 1, under `/api/v1`, whose limits belong to each account: 1000 MB and 50 transfers waiting,
-10 GB for one transfer, held for 24 hours. `plop limits` changes them.
+What may wait on the server is a limit of each account, not a setting: 1000 MB and 50 transfers
+waiting, 10 GB for one transfer, held for 24 hours. `plop limits` changes them.
 
 A setting that can't be parsed stops the server at startup with a message naming it.
-Behind a proxy that limits request size, keep `MAX_UPLOAD_MB` below that limit: Cloudflare's
-Free and Pro plans refuse bodies over 100 MB.
 
 ## Commands
 
@@ -119,9 +100,6 @@ pieces until the chosen computer has them or they expire, then deletes them.
 - Logs hold user names, addresses and send IDs, never contents or passwords. Passwords, session
   tokens and codes are stored only as hashes.
 
-Sends through the older API aren't encrypted end to end: whoever runs the server can read those
-while they wait, and their tags are logged.
-
 ## Development
 
 ```bash
@@ -131,8 +109,8 @@ docker build --target test .   # gofmt, vet and all tests, as before a deploy
 ```
 
 Database tests run when `TEST_DATABASE_URL` points at a throwaway Postgres database; they
-empty Plop's tables, so never point it at real data. Its user must be allowed to create
-databases and roles, since some tests make a database of their own. Run them one package at a
+erase Plop's data there, so never point it at real data. Its user must be allowed to create
+databases and roles, since most tests make a database of their own. Run them one package at a
 time:
 
 ```bash

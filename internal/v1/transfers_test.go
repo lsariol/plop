@@ -964,10 +964,9 @@ func TestSweep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(dirs[0], "2"))                              // renamed, but never recorded
-	write(filepath.Join(dirs[0], "3-123.tmp"))                      // may still be arriving
-	write(filepath.Join(s.dir, "v1", "unrelated"))                  // not ours
-	write(filepath.Join(s.dir, "b1946ac9-2cc1-4f4b-9f8a-1", "old")) // the older API's
+	write(filepath.Join(dirs[0], "2"))             // renamed, but never recorded
+	write(filepath.Join(dirs[0], "3-123.tmp"))     // may still be arriving
+	write(filepath.Join(s.dir, "v1", "unrelated")) // not ours
 	orphan := strings.Repeat("ab", 16) + "-" + strings.Repeat("cd", 16)
 	write(filepath.Join(s.dir, "v1", orphan, "0"))
 

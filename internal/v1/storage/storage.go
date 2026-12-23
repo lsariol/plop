@@ -21,7 +21,7 @@ import (
 // Store decides what requests could race for in transactions, locking the user's row, the account's, then a transfer's.
 type Store struct {
 	pool *pgxpool.Pool
-	dir  string // chunks live here, apart from the older API's payloads
+	dir  string // chunks live here
 	now  func() time.Time
 	log  *slog.Logger
 }

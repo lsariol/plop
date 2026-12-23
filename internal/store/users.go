@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -15,7 +13,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// ErrUserExists is returned by CreateUser when the username is already taken.
+// ErrUserExists is returned by InsertUser when the username is already taken.
 var ErrUserExists = errors.New("username already taken")
 
 // dummyHash makes a login for an unknown user, or one without a password, cost as much as for others.
@@ -56,14 +54,6 @@ func HashPassword(password string) (string, error) {
 	return string(hash), nil
 }
 
-func (s *Store) CreateUser(ctx context.Context, username, password string) error {
-	hash, err := HashPassword(password)
-	if err != nil {
-		return err
-	}
-	return InsertUser(ctx, s.pool, username, hash)
-}
-
 // InsertUser adds a user, or returns ErrUserExists.
 func InsertUser(ctx context.Context, db DB, username, passwordHash string) error {
 	// Refuse names that differ from an existing one only by case.
@@ -92,18 +82,7 @@ func InsertUser(ctx context.Context, db DB, username, passwordHash string) error
 	return nil
 }
 
-// UpdatePassword replaces the password whose hash is oldHash; if it changed meanwhile, changed is false.
-func (s *Store) UpdatePassword(ctx context.Context, username, oldHash, newHash string) (changed bool, err error) {
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if changed, err = lockPassword(ctx, tx, username, oldHash, "FOR NO KEY UPDATE"); err != nil || !changed {
-			return err
-		}
-		return SetPassword(ctx, tx, username, newHash, nil, time.Now())
-	})
-	return changed, err
-}
-
-// SetPassword saves a password and notes for v1's clients when it changed, and which of their devices did it.
+// SetPassword saves a password and notes when it changed, and which of their devices did it.
 func SetPassword(ctx context.Context, tx pgx.Tx, username, passwordHash string, device []byte, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $1 WHERE username = $2`, passwordHash, username); err != nil {
 		return fmt.Errorf("database: update password: %w", err)
@@ -118,12 +97,8 @@ func SetPassword(ctx context.Context, tx pgx.Tx, username, passwordHash string, 
 
 // HoldPassword reports whether passwordHash is still the user's after the slow check, and keeps it so until tx ends.
 func HoldPassword(ctx context.Context, tx pgx.Tx, username, passwordHash string) (bool, error) {
-	return lockPassword(ctx, tx, username, passwordHash, "FOR SHARE")
-}
-
-func lockPassword(ctx context.Context, tx pgx.Tx, username, passwordHash, lock string) (bool, error) {
 	err := tx.QueryRow(ctx,
-		`SELECT 1 FROM users WHERE username = $1 AND password_hash = $2 `+lock, username, passwordHash).Scan(new(int))
+		`SELECT 1 FROM users WHERE username = $1 AND password_hash = $2 FOR SHARE`, username, passwordHash).Scan(new(int))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -133,50 +108,31 @@ func lockPassword(ctx context.Context, tx pgx.Tx, username, passwordHash, lock s
 	return true, nil
 }
 
-// DeleteUser deletes a user and everything theirs, then their files, leaving failures to the orphan sweep.
-func (s *Store) DeleteUser(ctx context.Context, username string) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("database: delete user: %w", err)
+// EndSignIns ends what the old password alone could have started: sign-ins and waiting devices.
+func EndSignIns(ctx context.Context, tx pgx.Tx, username string) error {
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM device_sessions s USING accounts a
+         WHERE a.id = s.account_id AND a.username = $1 AND s.signin`,
+		username,
+	); err != nil {
+		return fmt.Errorf("database: end the user's sign-ins: %w", err)
 	}
-	defer tx.Rollback(ctx)
-
-	rows, err := tx.Query(ctx, `DELETE FROM payloads WHERE user_id = $1 RETURNING id`, username)
-	if err != nil {
-		return fmt.Errorf("database: delete user's payloads: %w", err)
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return fmt.Errorf("database: delete user's payloads: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("database: delete user's payloads: %w", err)
-	}
-	// Payloads uploaded meanwhile go with the user: the foreign key cascades.
-	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE username = $1`, username); err != nil {
-		return fmt.Errorf("database: delete user: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("database: delete user: %w", err)
-	}
-
-	for _, id := range ids {
-		if err := os.RemoveAll(filepath.Join(s.payloadDir, id)); err != nil {
-			s.log.Warn("deleted user's payload files not removed, sweep will retry", "id", id, "err", fmt.Errorf("disk: %w", err))
-		}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM devices d USING accounts a
+         WHERE a.id = d.account_id AND a.username = $1 AND d.state = 'pending'`,
+		username,
+	); err != nil {
+		return fmt.Errorf("database: remove the user's waiting devices: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) Authenticate(ctx context.Context, username, password string) (bool, error) {
-	hash, err := s.CheckPassword(ctx, username, password)
-	return hash != "", err
+// DeleteUser deletes a user and everything theirs in the database; their files are left to the sweep.
+func (s *Store) DeleteUser(ctx context.Context, username string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM users WHERE username = $1`, username); err != nil {
+		return fmt.Errorf("database: delete user: %w", err)
+	}
+	return nil
 }
 
 // CheckPassword returns the hash the password matches, or "" if it's wrong or was removed by a reset.

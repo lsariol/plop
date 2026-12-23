@@ -1,4 +1,4 @@
-// Package v1 serves protocol v1 under /api/v1, beside the older API.
+// Package v1 serves protocol v1 under /api/v1.
 package v1
 
 import (
@@ -20,7 +20,7 @@ const (
 
 // Config is what the server needs from the rest of the program.
 type Config struct {
-	Users        *store.Store // users and passwords, shared with the older API
+	Users        *store.Store
 	Storage      *storage.Store
 	Version      string
 	PublicOrigin string
@@ -30,10 +30,6 @@ type Config struct {
 	// Oldest is the oldest accepted version of each kind of client.
 	Oldest map[string]Version
 	Log    *slog.Logger
-
-	// Both end a user's open connections to the older API: their browsers', and with UserRemoved their desktops' too.
-	UserSignedOut func(username string)
-	UserRemoved   func(username string)
 }
 
 // Server answers protocol v1's requests and keeps its event connections.
@@ -48,7 +44,7 @@ type Server struct {
 	signIns, registrations, joins, newTransfers, signals *limiter
 	uploads                                              *inFlight
 
-	noticed time.Time // when noticeChanges last looked; only cleanup uses it
+	noticed time.Time // when noticeResets last looked; only cleanup uses it
 }
 
 func New(cfg Config) *Server {
@@ -146,7 +142,7 @@ func (s *Server) cleanup(parent context.Context, strays bool) {
 		name string
 		run  func(context.Context) error
 	}{
-		{"notice account changes", s.noticeChanges},
+		{"notice reset accounts", s.noticeResets},
 		{"expire transfers", s.expireTransfers},
 		{"remove finished chunks", s.storage.RemoveFinishedContent},
 		{"remove waiting devices", s.removeWaitingDevices},
@@ -186,22 +182,18 @@ func (s *Server) removeWaitingDevices(ctx context.Context) error {
 	return err
 }
 
-// noticeChanges acts on resets and new passwords that came from the operator's command or the older API.
-func (s *Server) noticeChanges(ctx context.Context) error {
-	// Looking back a little further finds changes that were committed late.
+// noticeResets ends the open connections of accounts that the operator's command, another process, has reset.
+func (s *Server) noticeResets(ctx context.Context) error {
+	// Looking back a little further finds resets that were committed late.
 	const overlap = 10 * time.Second
 	now := s.cfg.Now()
-	changed, err := s.storage.ChangedElsewhere(ctx, s.noticed.Add(-overlap))
+	reset, err := s.storage.ResetSince(ctx, s.noticed.Add(-overlap))
 	if err != nil {
 		return err
 	}
 	s.noticed = now
-	for _, a := range changed {
-		if a.Reset {
-			s.cfg.UserRemoved(a.Username)
-		}
-		s.devicesChanged(a.ID)
-		s.accountChanged(a.ID)
+	for _, account := range reset {
+		s.hub.recheck(account)
 	}
 	return nil
 }

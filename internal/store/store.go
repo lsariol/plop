@@ -1,16 +1,13 @@
+// Package store keeps users and their passwords.
 package store
 
 import (
 	"context"
-	"errors"
-	"log/slog"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-var ErrNotFound = errors.New("not found")
 
 // DB is a pool or a transaction.
 type DB interface {
@@ -20,16 +17,10 @@ type DB interface {
 }
 
 type Store struct {
-	pool       *pgxpool.Pool
-	payloadDir string
-	log        *slog.Logger
+	pool *pgxpool.Pool
 }
 
-func New(pool *pgxpool.Pool, payloadDir string, log *slog.Logger) *Store {
+func New(pool *pgxpool.Pool) *Store {
 	go dummyHash() // warm the lazily built hash so the first unknown-user login isn't slower
-	return &Store{
-		pool:       pool,
-		payloadDir: payloadDir,
-		log:        log,
-	}
+	return &Store{pool: pool}
 }
