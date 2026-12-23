@@ -1,12 +1,15 @@
 // Handing what was received to other apps: sharing, saving and copying.
 
 import { fileOf } from '../engine/files.js';
-import { isApple } from '../engine/platform.js';
+import { isApple, isInstalled } from '../engine/platform.js';
 import { isPicture, safeType } from '../engine/summary.js';
+import { ask } from './dom.js';
 import { toPNG } from './pictures.js';
 
 /** Safari reads everything it shares into memory. Chrome refuses more than this. */
 const MOST_SHARED = isApple() || !('userAgentData' in navigator) ? { bytes: 500e6, files: 100 } : { bytes: 50 * 1024 * 1024, files: 10 };
+/** On an iPhone's home screen a download can open a page that only closing the app gets rid of (WebKit bugs 290847 and 236943). */
+const DOWNLOADS_TRAP = isApple() && isInstalled();
 /** A browser may still be reading a file long after the tap that saved it. */
 const RELEASE_AFTER = 10 * 60_000;
 /** Browsers drop downloads that start at the same moment. */
@@ -49,11 +52,12 @@ export function createHanding({ onReady }) {
         try {
             await navigator.share(data);
         } catch (err) {
-            if (err.name !== 'AbortError') throw new Error("That couldn't be shared. Try Save.", { cause: err });
+            if (err.name !== 'AbortError') throw new Error(`That couldn't be shared. ${DOWNLOADS_TRAP ? 'Try again.' : 'Try Save.'}`, { cause: err });
         }
     }
 
     async function save(files) {
+        if (DOWNLOADS_TRAP && !await ask('Save this file?', "Your iPhone can't share it, only save it. It may show a page without a way back: then close Plop and open it again. Your Inbox stays as it is.", 'Save')) return;
         for (const [i, file] of files.entries()) {
             if (i > 0) await new Promise((resolve) => { setTimeout(resolve, BETWEEN_SAVES); });
             const link = document.createElement('a');
@@ -68,8 +72,9 @@ export function createHanding({ onReady }) {
         filesOf,
         canShare,
         canShareText: () => Boolean(navigator.share),
-        /** An iPhone's app saves one file at a time; several go through its share sheet. */
-        canSave: (files) => usable(files) && (files.length === 1 || !isApple()),
+        /** An iPhone saves one file at a time; several go through its share sheet, as does everything from its home screen that can. */
+        canSave: (files) => usable(files) && (files.length === 1 || !isApple()) && !(DOWNLOADS_TRAP && canShare(files)),
+        sharesInstead: DOWNLOADS_TRAP,
         canCopyPicture: (file) => isPicture(file) && 'ClipboardItem' in window,
         isGone: (item) => Boolean(held.get(item.id)?.includes('gone')),
         share,

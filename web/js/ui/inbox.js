@@ -271,7 +271,8 @@ export function createInbox({ inbox, panes, account }) {
         show($('selection'), selecting);
         if (!selecting) return;
         const items = picked();
-        setText($('selectionText'), items.length === 0 ? 'Choose what to share, save or delete.' : `${items.length} selected`);
+        setText($('selectionText'), items.length === 0 ? `Choose what to share${handing.sharesInstead ? '' : ', save'} or delete.` : `${items.length} selected`);
+        show($('selectionSave'), !handing.sharesInstead);
         $('selectionShare').disabled = !whatToShare(items);
         $('selectionSave').disabled = !whatToSave(items);
         $('selectionDelete').disabled = items.length === 0;
