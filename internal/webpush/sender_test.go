@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -189,6 +191,72 @@ func TestUnclearOutcomes(t *testing.T) {
 	if f := failure(t, sender.Send(context.Background(), sub, nil, time.Hour)); !f.Retry {
 		t.Error("a push that never left won't be tried again")
 	}
+}
+
+// mortalConn swallows everything once it's dead, like a connection whose other end is gone without a word.
+type mortalConn struct {
+	net.Conn
+	dead atomic.Bool
+}
+
+func (c *mortalConn) Write(p []byte) (int, error) {
+	if c.dead.Load() {
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
+}
+
+func TestDeadConnectionsAreNotUsedAgain(t *testing.T) {
+	sender, service := newSender(t)
+	var mu sync.Mutex
+	var conns []*mortalConn
+	transport := sender.Client.Transport.(*http.Transport)
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		c := &mortalConn{Conn: conn}
+		mu.Lock()
+		defer mu.Unlock()
+		conns = append(conns, c)
+		return c, nil
+	}
+	die := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			c.dead.Store(true)
+		}
+	}
+	sub := webpushtest.NewBrowser(t).Subscription(endpoint)
+	send := func(when string) {
+		t.Helper()
+		if err := sender.Send(context.Background(), sub, nil, time.Hour); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+	}
+	send("at first")
+	die()
+	send("after the connection died")
+
+	// It may also die with a push under way, which the next one mustn't join.
+	started, finish := make(chan struct{}), make(chan struct{})
+	service.Answer(func(http.ResponseWriter, *http.Request) {
+		close(started)
+		<-finish
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	var first sync.WaitGroup
+	first.Go(func() { sender.Send(ctx, sub, nil, time.Hour) })
+	<-started
+	service.Answer(nil)
+	die()
+	send("beside one that hangs")
+	cancel()
+	close(finish)
+	first.Wait()
 }
 
 // The real client checks the push service's certificate, and gives up on one that doesn't answer.

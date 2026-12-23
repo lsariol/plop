@@ -101,13 +101,12 @@ func (s *Service) Pushes() []Push {
 // Catch makes the sender reach this service whatever host it calls, and changes nothing else about it.
 func (s *Service) Catch(sender *webpush.Sender) {
 	client := *sender.Client
-	client.Transport = &http.Transport{
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, network, s.server.Listener.Addr().String())
-		},
-		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
-		ForceAttemptHTTP2: true,
+	transport := client.Transport.(*http.Transport).Clone()
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, s.server.Listener.Addr().String())
 	}
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	client.Transport = transport
 	s.t.Cleanup(client.CloseIdleConnections)
 	sender.Client = &client
 }

@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -23,7 +22,6 @@ const (
 	MaxTTL = 28 * 24 * time.Hour
 	// timeout also fits in the time a stopping server has.
 	timeout      = 5 * time.Second
-	maxAnswer    = 4 << 10
 	maxHeader    = 16 << 10
 	maxEndpoint  = 2048
 	maxPauseHint = MaxTTL
@@ -70,12 +68,12 @@ func newClient() *http.Client {
 		// Only the checked address is called, wherever it points.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
-			DialContext:            dialer.DialContext,
-			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
-			TLSHandshakeTimeout:    timeout,
-			ForceAttemptHTTP2:      true,
-			MaxIdleConnsPerHost:    2,
-			IdleConnTimeout:        time.Minute,
+			DialContext:         dialer.DialContext,
+			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout: timeout,
+			ForceAttemptHTTP2:   true,
+			// A kept connection that died unnoticed would swallow every push sent over it.
+			DisableKeepAlives:      true,
 			MaxResponseHeaderBytes: maxHeader,
 		},
 	}
@@ -132,7 +130,6 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, message []byte, ttl
 		return &Failure{Retry: !unclear, Unclear: unclear, err: withoutAddress(service, err)}
 	}
 	defer resp.Body.Close()
-	io.CopyN(io.Discard, resp.Body, maxAnswer) // so the connection can be used again
 
 	switch code := resp.StatusCode; {
 	case code >= 200 && code < 300:
