@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -154,6 +155,20 @@ func TestPushWakesAnOfflineDevice(t *testing.T) {
 	a.seal(b, content{text: "x"}).send()
 	if got := s.wantPushes(1, "from a vault")[0].Header.Get("TTL"); got != "2419200" {
 		t.Errorf("TTL = %s, want 4 weeks", got)
+	}
+}
+
+func TestOnlyTheDestinationIsWoken(t *testing.T) {
+	s := newPushServer(t)
+	a, b := s.pair()
+	b.subscribe()
+	c := s.addByQR(a)
+	c.subscribe()
+	b.seal(a, content{text: "x"}).send()
+	s.wantPushes(0, "for an offline device without a subscription, beside two with one")
+	b.seal(c, content{text: "x"}).send()
+	if p := s.wantPushes(1, "for one of them")[0]; p.Path != "/secret-part-"+c.id.String() {
+		t.Errorf("pushed to %s", p.Path)
 	}
 }
 
@@ -436,6 +451,181 @@ func TestPushedOnceUnderConcurrency(t *testing.T) {
 	if n := len(s.service.Pushes()); n != 12 {
 		t.Errorf("%d pushes for 12 transfers", n)
 	}
+}
+
+// A push service that doesn't answer holds up its own devices only.
+func TestSilentPushService(t *testing.T) {
+	s := newPushServer(t)
+	a, b := s.pair()
+	c := s.addByQR(a)
+	s.policy(a, `pending_transfers = 1000`)
+	const silent = "fcm.googleapis.com"
+	b.do("PUT", "/devices/self/push", subscriptionOf(webpushtest.NewBrowser(t), "https://"+silent+"/x")).ok(200, nil)
+	c.subscribe()
+	var hanging, started atomic.Int64
+	answers, answered := make(chan struct{}), make(chan struct{}, 10)
+	s.service.Answer(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != silent {
+			answered <- struct{}{}
+			w.WriteHeader(201)
+			return
+		}
+		started.Add(1)
+		if n := hanging.Add(1); n > 4 {
+			t.Errorf("%d pushes at once to one push service", n)
+		}
+		defer hanging.Add(-1)
+		select {
+		case <-answers:
+			w.WriteHeader(201)
+		case <-r.Context().Done():
+		}
+	})
+	for range 40 {
+		a.seal(b, content{text: "x"}).send()
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.v1.Run(ctx)
+	}()
+	for start := time.Now(); hanging.Load() < 4; time.Sleep(5 * time.Millisecond) {
+		if time.Since(start) > patience {
+			t.Fatal("the silent push service isn't called")
+		}
+	}
+	for range 3 {
+		b.seal(c, content{text: "x"}).send()
+		select {
+		case <-answered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("the push to the other push service is held up")
+		}
+	}
+
+	// Stopping waits for what's under way and starts nothing of what's left.
+	stop()
+	before := started.Load()
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-done:
+		t.Error("it stopped with pushes under way")
+	default:
+	}
+	close(answers)
+	select {
+	case <-done:
+	case <-time.After(patience):
+		t.Fatal("it doesn't stop")
+	}
+	if n := started.Load(); n != before || n >= 40 {
+		t.Errorf("%d pushes were started before stopping and %d in all", before, n)
+	}
+}
+
+func TestStoppingBeforeTheFirstPush(t *testing.T) {
+	var onNow atomic.Pointer[context.CancelFunc]
+	s := newPushServer(t, func(c *v1.Config) {
+		now := c.Now
+		c.Now = func() time.Time {
+			if stop := onNow.Load(); stop != nil {
+				(*stop)()
+			}
+			return now()
+		}
+	})
+	a, b := s.pair()
+	b.subscribe()
+	for range 20 {
+		a.seal(b, content{text: "x"}).send()
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	onNow.Store(&stop) // so it stops with the list read and every slot free
+	s.v1.Push(ctx)
+	onNow.Store(nil)
+	if n := len(s.service.Pushes()); n != 0 {
+		t.Errorf("%d pushes were started after stopping", n)
+	}
+	s.wantPushes(20, "the next time")
+}
+
+// A database that doesn't answer stops neither the other pushes nor the shutdown.
+func TestStuckDatabase(t *testing.T) {
+	var logged strings.Builder
+	log, mu := newTextLog(&logged)
+	s := newPushServer(t, func(c *v1.Config) { c.Log = log })
+	wantLogged := func(what string) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if !strings.Contains(logged.String(), what) {
+			t.Errorf("%q isn't logged", what)
+		}
+	}
+	lock := func(sql string, args ...any) (release func()) {
+		tx, err := s.pool.Begin(context.Background())
+		if err == nil {
+			_, err = tx.Exec(context.Background(), sql, args...)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		return func() { tx.Rollback(context.Background()) }
+	}
+	const lockTransfer = `SELECT FROM transfers WHERE id = $1 FOR UPDATE`
+	a, b := s.pair()
+	b.subscribe()
+	id := a.seal(b, content{text: "x"}).send().id()
+	a.seal(b, content{text: "x"}).send()
+
+	release := lock(lockTransfer, id[:])
+	start := time.Now()
+	s.wantPushes(1, "with the other transfer stuck")
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("a stuck claim held it for %v", took)
+	}
+	wantLogged("push not claimed, will retry")
+	release()
+	s.wantPushes(1, "once it isn't stuck")
+
+	release = lock(`LOCK TABLE push_subscriptions`)
+	start = time.Now()
+	s.wantPushes(0, "with the list stuck")
+	if took := time.Since(start); took > 7*time.Second {
+		t.Errorf("a stuck list held it for %v", took)
+	}
+	wantLogged("waiting pushes not read, will retry")
+	release()
+
+	// The slowest shutdown: a late answer, and then a database that's stuck.
+	id = a.seal(b, content{text: "x"}).send().id()
+	started := make(chan struct{})
+	s.service.Answer(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		time.Sleep(4 * time.Second)
+		release = lock(lockTransfer, id[:])
+		w.WriteHeader(503)
+	})
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.v1.Run(ctx)
+	}()
+	<-started
+	stop()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Error("it takes longer to stop than a stopping server has")
+	}
+	release()
+	<-done
+	wantLogged("push not put off")
 }
 
 func TestRefusedSubscriptions(t *testing.T) {

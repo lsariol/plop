@@ -45,6 +45,7 @@ type Server struct {
 	hub     *hub
 	push    *webpush.Sender
 	pushNow chan struct{}
+	pushing *pushing
 	started time.Time
 
 	signIns, registrations, joins, newTransfers, signals *limiter
@@ -56,7 +57,7 @@ type Server struct {
 func New(cfg Config) *Server {
 	s := &Server{
 		cfg: cfg, users: cfg.Users, storage: cfg.Storage, log: cfg.Log, mux: http.NewServeMux(),
-		push: cfg.Push, pushNow: make(chan struct{}, 1), started: cfg.Now(), noticed: cfg.Now(),
+		push: cfg.Push, pushNow: make(chan struct{}, 1), pushing: newPushing(), started: cfg.Now(), noticed: cfg.Now(),
 	}
 	s.hub = newHub(s.checkConnection, cfg.Heartbeat, cfg.Now, cfg.Log)
 

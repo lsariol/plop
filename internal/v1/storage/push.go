@@ -52,6 +52,7 @@ func (s *Store) DropSubscription(ctx context.Context, w WaitingPush, endpoint st
 type WaitingPush struct {
 	Account, Transfer, Destination protocol.ID
 	ReadyAt                        time.Time
+	Host                           string // the push service's
 }
 
 // waitingToPush holds what a push needs: $1 is the server's key, $2 the time.
@@ -62,14 +63,14 @@ const waitingToPush = `(p.account_id, p.device_id) = (t.account_id, t.destinatio
 // WaitingPushes lists the transfers to push once their destination needs waking, the oldest first.
 func (s *Store) WaitingPushes(ctx context.Context, serverKey []byte) ([]WaitingPush, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT t.account_id, t.id, t.destination_id, t.ready_at
+		`SELECT t.account_id, t.id, t.destination_id, t.ready_at, split_part(p.endpoint, '/', 3)
            FROM push_subscriptions p JOIN transfers t ON `+waitingToPush+`
           ORDER BY t.ready_at LIMIT $3`, serverKey, s.now(), cleanupBatch)
 	if err != nil {
 		return nil, dbError("list the waiting pushes", err)
 	}
 	waiting, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (w WaitingPush, err error) {
-		return w, row.Scan(idColumn{&w.Account}, idColumn{&w.Transfer}, idColumn{&w.Destination}, &w.ReadyAt)
+		return w, row.Scan(idColumn{&w.Account}, idColumn{&w.Transfer}, idColumn{&w.Destination}, &w.ReadyAt, &w.Host)
 	})
 	return waiting, dbError("list the waiting pushes", err)
 }
@@ -84,12 +85,15 @@ type ClaimedPush struct {
 // ClaimPush counts a transfer as pushed before it is, so nothing can push it twice; nil if there's nothing to push any more.
 func (s *Store) ClaimPush(ctx context.Context, w WaitingPush, serverKey []byte) (*ClaimedPush, error) {
 	var c ClaimedPush
-	err := s.pool.QueryRow(ctx,
-		`UPDATE transfers t SET pushed = true, push_tries = push_tries + 1
-           FROM push_subscriptions p
-          WHERE `+waitingToPush+` AND t.account_id = $3 AND t.id = $4
-         RETURNING p.endpoint, p.p256dh, p.auth, t.push_tries, t.expires_at`, serverKey, s.now(), w.Account[:], w.Transfer[:],
-	).Scan(&c.To.Endpoint, &c.To.P256DH, &c.To.Auth, &c.Tries, &c.ExpiresAt)
+	// In a transaction, so an update that times out here can't take effect later.
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`UPDATE transfers t SET pushed = true, push_tries = push_tries + 1
+               FROM push_subscriptions p
+              WHERE `+waitingToPush+` AND t.account_id = $3 AND t.id = $4
+             RETURNING p.endpoint, p.p256dh, p.auth, t.push_tries, t.expires_at`, serverKey, s.now(), w.Account[:], w.Transfer[:],
+		).Scan(&c.To.Endpoint, &c.To.P256DH, &c.To.Auth, &c.Tries, &c.ExpiresAt)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

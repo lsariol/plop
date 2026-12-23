@@ -43,21 +43,21 @@ func (s *Sender) Check(sub Subscription) error {
 func (s *Sender) parseEndpoint(endpoint string) (*url.URL, error) {
 	u, err := url.Parse(endpoint)
 	// Not wrapped: the parser's error holds the address.
-	if err != nil || len(endpoint) > maxEndpoint || u.Scheme != "https" || u.User != nil || u.Fragment != "" || !s.knows(u.Host) {
+	if err != nil || len(endpoint) > maxEndpoint || u.Scheme != "https" || u.User != nil || u.Fragment != "" || s.Service(u.Host) == "" {
 		return nil, errEndpoint
 	}
 	return u, nil
 }
 
-// knows compares the host with its port, so only the default port, left out, is accepted.
-func (s *Sender) knows(host string) bool {
+// Service returns the entry of Hosts a host belongs to, or "". One with a port belongs to none: only the default is accepted.
+func (s *Sender) Service(host string) string {
 	if !hostPattern.MatchString(host) {
-		return false
+		return ""
 	}
 	for _, known := range s.Hosts {
 		if host == known || (strings.HasPrefix(known, ".") && strings.HasSuffix(host, known)) {
-			return true
+			return known
 		}
 	}
-	return false
+	return ""
 }
