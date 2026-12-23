@@ -1,17 +1,20 @@
 # Plop
 
-Send a message, photo or file from your phone or browser to your own PC, encrypted before it leaves the phone.
+Send messages, photos and files between your phone, your browser and your PC, encrypted before they leave the device.
 
 ## Features
 
-- Send text, files, or both from a web app you can install on your phone, and choose which of your computers gets it.
-- Everything is encrypted on the sending device, and only the chosen computer can open it. The server never sees messages, tags, file names or files.
-- Add a phone by scanning a QR code, or any device by comparing six digits on both. Remove one in Settings, and nothing is sent to it any more.
-- Send large files. After a lost connection a send goes on where it stopped, and "Delivered" shows only once the computer has confirmed it with its signature.
-- Tag a send, and the PC keeps the tags with it.
+- Send text, files, or both from a web app you can install on your phone, and choose which of your devices gets it, or set one as the default.
+- Receive in the same web app. What arrives is kept in its Inbox on that phone or browser, where you can view, copy, share or save it.
+- Get a notification when something arrives while the web app is closed.
+- Move what a phone received to a PC. Each item is deleted from the phone only once the PC has confirmed that it has it.
+- Everything is encrypted on the sending device, and only the chosen one can open it. The server never sees messages, tags, file names or files.
+- Add a phone by scanning a QR code, or any device by comparing six digits on both. Remove one in Settings, and nothing is sent to it any more. When you remove a phone or browser, you choose whether what it received is erased or stays there.
+- Send large files. After a lost connection a send goes on where it stopped, and "Delivered" shows only once the receiving device has confirmed it with its signature.
+- Tag a send, and the tags stay with it.
 - A forgotten password can be replaced from any device you've added.
 
-This repository is the server and the web app. The Windows app that receives is
+This repository is the server and the web app. The Windows app is
 [plop-desktop](https://github.com/lsariol/plop-desktop).
 
 ## Requirements
@@ -88,12 +91,14 @@ Codes are shown once; the server keeps only their hash.
 
 ## Privacy and retention
 
-The web app encrypts everything on the device that sends it. The server holds the encrypted
-pieces until the chosen computer has them or they expire, then deletes them.
+Everything is encrypted on the device that sends it. The server holds the encrypted pieces until
+the chosen device has them or they expire, then deletes them.
 
 - What the server can see: user names, device names, which device sends to which, when, and
   about how much. It can't see messages, tags, file names or contents.
 - A record of each send, without its contents, is kept for 7 days.
+- What a phone or browser receives is stored on it, in the browser's storage for the site, until you
+  delete it there. Clearing the site's data deletes it too.
 - Devices check each other's keys themselves, so the server can't quietly add one of its own to
   what your phone trusts.
 - With push notifications on, the server asks Apple's, Google's, Mozilla's or Microsoft's push
