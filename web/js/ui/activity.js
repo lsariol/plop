@@ -7,6 +7,8 @@ import { problem, size } from './words.js';
 /** Problems that sending the same again wouldn't solve. */
 const LASTING = ['changed', 'unreadable', 'destination_revoked', 'destination_gone'];
 
+const OFFLINE = 'No connection. It goes on by itself.';
+const HELD_UP = 'Something is holding it up. Plop keeps trying.';
 const OUTDATED = 'Plop on that device is too old. Update it there, then send it again.';
 
 const FAILED = {
@@ -48,7 +50,7 @@ export function describeSent(send, account, outbox) {
     switch (state) {
         case 'sending':
             if (send.trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'sending doubtful'];
-            if (send.trouble) return ['Waiting', 'No connection. It goes on by itself.', 'sending doubtful'];
+            if (send.trouble) return ['Waiting', send.trouble === 'unreachable' ? OFFLINE : HELD_UP, 'sending doubtful'];
             return [percent(send.progress), route, 'sending'];
         case 'ready': {
             const device = account.device(destination);
@@ -81,7 +83,9 @@ function describeReceived(item, inbox) {
             if (trouble === 'storage_failed') return ['Waiting', "This device's storage doesn't answer. Close Plop and open it again.", 'failed'];
             if (trouble === 'untrusted') return ['Waiting', `This device doesn't trust ${name} any more. Approve it again in Settings, or decline this.`, 'doubtful'];
             if (trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'doubtful'];
-            if (trouble) return ['Waiting', 'No connection. It goes on by itself.', 'doubtful'];
+            if (trouble === 'idle') return ['Waiting', route];
+            if (trouble === 'displaced') return ['Waiting', 'Plop is open in another tab, which receives it.'];
+            if (trouble) return ['Waiting', trouble === 'unreachable' ? OFFLINE : HELD_UP, 'doubtful'];
             if (waiting) return ['Waiting', `${name} is still sending it.`];
             return [percent(part), route];
         }

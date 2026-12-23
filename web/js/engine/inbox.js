@@ -41,9 +41,9 @@ const ENDED = ['delivered', 'canceled', 'expired', 'failed'];
 
 /** Something in the way that may pass by itself, or once the person did something about it. */
 class Waiting extends Error {
-    constructor(trouble, details = {}) {
+    constructor(trouble, details = {}, retryAfter = 0) {
         super(`Receiving waits: ${trouble}.`);
-        Object.assign(this, { trouble, details });
+        Object.assign(this, { trouble, details, retryAfter });
     }
 }
 
@@ -85,6 +85,7 @@ class Run {
     checked = false; // whether what an earlier run left was looked at
     progress = 0; // bytes that are here
     underway = new Map(); // bytes of the chunks on their way
+    damaged = new Map(); // by chunk that came in damaged, how long it rests and until when
     moved = 0; // when some last came in
     over = false; // it was stopped, not finished
     attempt = new AbortController();
@@ -93,6 +94,12 @@ class Run {
 
     get bytes() {
         return this.progress + [...this.underway.values()].reduce((sum, bytes) => sum + bytes, 0);
+    }
+
+    /** Leaves a chunk that keeps coming in damaged alone, for longer each time. */
+    rest(chunk) {
+        const pause = Math.min((this.damaged.get(chunk)?.pause ?? FIRST_WAIT / 2) * 2, LONGEST_WAIT);
+        this.damaged.set(chunk, { pause, until: Date.now() + pause });
     }
 
     /** Something happened that this run should look at. */
@@ -140,6 +147,7 @@ export class Inbox extends EventTarget {
     #release = null; // gives up the lock
     #asking = null; // for the lock
     #receiving = false;
+    #displaced = false; // another tab has the server's attention
     #trusted; // the set of trusted devices the last time it changed
     #others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(CHANNEL) : null;
 
@@ -147,7 +155,10 @@ export class Inbox extends EventTarget {
         super();
         this.account = account;
         account.addEventListener('connected', () => this.#connected());
-        account.addEventListener('displaced', () => this.#stop());
+        account.addEventListener('displaced', () => {
+            this.#displaced = true;
+            this.#stop();
+        });
         account.addEventListener('transfer', ({ detail }) => this.#onEvent(detail));
         account.addEventListener('change', () => this.#onAccount());
         account.addEventListener('forgotten', () => {
@@ -193,7 +204,7 @@ export class Inbox extends EventTarget {
         const run = this.#runs.get(id);
         return {
             part: run && size > 0 ? Math.min(1, run.bytes / size) : 0,
-            trouble: run ? run.trouble : 'unreachable', details: run?.details ?? {}, waiting: run?.waiting ?? false,
+            trouble: run ? run.trouble : this.#displaced ? 'displaced' : this.account.connected ? 'idle' : 'unreachable', details: run?.details ?? {}, waiting: run?.waiting ?? false,
         };
     }
 
@@ -217,6 +228,7 @@ export class Inbox extends EventTarget {
     }
 
     #connected() {
+        this.#displaced = false;
         if (this.canReceive === false) return this.#lookAgain();
         if (this.account.phase !== 'ready' || !this.canReceive) return;
         if (this.#receiving) this.#catchUp();
@@ -546,7 +558,11 @@ export class Inbox extends EventTarget {
             const unreported = [...here.keys()].filter((chunk) => onServer.has(chunk) && !reported.has(chunk));
             if (unreported.length > 0) await this.#report(id, unreported);
             if (missing.length === 0) break;
-            const ready = missing.filter((p) => onServer.has(p.chunk));
+            const there = missing.filter((p) => onServer.has(p.chunk));
+            const ready = there.filter((p) => !(run.damaged.get(p.chunk)?.until > Date.now()));
+            if (ready.length === 0 && there.length > 0) {
+                throw new Waiting('digest_mismatch', {}, Math.min(...there.map((p) => run.damaged.get(p.chunk).until)) - Date.now());
+            }
             if (ready.length === 0) {
                 await this.#forNews(run);
                 continue;
@@ -588,8 +604,9 @@ export class Inbox extends EventTarget {
                     batch.bytes += piece.length;
                     run.progress += piece.length;
                 } catch (err) {
+                    if (err.code === 'digest_mismatch') run.rest(piece.chunk);
                     // The server has it no more, or not yet: the next look at its list tells.
-                    if (err.code !== 'not_found') problem ??= err;
+                    else if (err.code !== 'not_found') problem ??= err;
                     else await new Promise((resolve) => { setTimeout(resolve, err.retryAfter); });
                 } finally {
                     run.underway.delete(piece?.chunk);
