@@ -4,7 +4,7 @@ import { ApiError, clientName } from './api.js';
 import { Unfit } from './opening.js';
 
 const FOLDER = 'received';
-/** How long a browser may take to show that it can keep files. */
+/** How long to wait for a browser to show that it can keep files. */
 const PATIENCE = 5_000;
 
 export const available = () => Boolean(navigator.storage?.getDirectory && navigator.locks && window.Worker);
@@ -53,14 +53,19 @@ export class FileWorker extends EventTarget {
     }
 }
 
-/** Whether this browser can keep received files. Private windows and older browsers can't. */
+/**
+ * Whether this browser can keep received files. Private windows and older browsers can't. One that's full or
+ * slow right now can: that shows, and passes, when something is received.
+ */
 export async function canKeepFiles() {
     if (!available()) return false;
     const worker = new FileWorker();
-    const timer = setTimeout(() => worker.stop(), PATIENCE);
+    let timer;
+    const patience = new Promise((resolve) => { timer = setTimeout(resolve, PATIENCE, true); });
     try {
-        return await worker.call('probe');
+        return await Promise.race([worker.call('probe'), patience]);
     } catch (err) {
+        if (err.code === 'storage_full') return true;
         console.info("This browser can't keep received files", err);
         return false;
     } finally {

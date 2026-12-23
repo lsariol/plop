@@ -217,9 +217,18 @@ export class Inbox extends EventTarget {
     }
 
     #connected() {
+        if (this.canReceive === false) return this.#lookAgain();
         if (this.account.phase !== 'ready' || !this.canReceive) return;
         if (this.#receiving) this.#catchUp();
         else if (!this.#asking) this.#askForLock();
+    }
+
+    /** Whatever kept this browser from receiving may be over. */
+    async #lookAgain() {
+        this.canReceive = (await capabilities()).receive;
+        if (!this.canReceive) return;
+        this.changed();
+        if (this.account.connected) this.#connected();
     }
 
     /** Receives for as long as this tab has the server's attention and holds the lock. */

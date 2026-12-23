@@ -19,7 +19,12 @@ async function look() {
 }
 
 let looked;
-export const capabilities = () => looked ??= look();
+/** What this app can do here. A browser that can't receive is tried again the next time, since that may pass. */
+export async function capabilities() {
+    const found = await (looked ??= look());
+    if (!found.receive) looked = undefined;
+    return found;
+}
 
 /** Whether two lists of capabilities say the same, in whatever order. */
 export function sameCapabilities(a, b) {
