@@ -3,14 +3,12 @@
 import * as database from './database.js';
 import { ApiError, request } from './api.js';
 import { b64, randomBytes, unb64 } from './bytes.js';
+import { capabilities, sameCapabilities } from './capabilities.js';
 import { CLOSED_REVOKED, CLOSED_TOO_OLD, EventStream } from './events.js';
 import { keysAreValid, makeKeys, openKeys } from './keys.js';
 import { joinToken } from './pairing.js';
 import { platform } from './platform.js';
 import { lostWithout, makeStatement, statementIsValid, statementKey, trustedBy } from './trust.js';
-
-/** What this app can do, for the devices that send to it. */
-const CAPABILITIES = { protocol: 1, codecs: ['stored', 'gzip'], direct: false, receive: false, max_file_bytes: null };
 
 const KEYS_LOCK = 'plop-keys';
 
@@ -27,8 +25,9 @@ export function shortId(id) {
 
 /**
  * Dispatches "change" whenever something shown may have changed, "connected" each time it's in touch
- * with the server again, "forgotten" when its data was erased, "replaced" when another tab changed its
- * keys, and "transfer" and "pairing" for those events.
+ * with the server again, "displaced" when another tab took over the connection, "forgotten" when its
+ * data was erased, "replaced" when another tab changed its keys, and "transfer" and "pairing" for those
+ * events.
  */
 export class Account extends EventTarget {
     phase = 'starting'; // then 'signed-out', 'waiting' or 'ready'
@@ -64,6 +63,7 @@ export class Account extends EventTarget {
                 this.connected = false;
                 this.changed();
             },
+            onReplaced: () => this.dispatchEvent(new Event('displaced')),
             onMessage: (message) => this.#receive(message),
             onRefused: (code) => this.#refused(
                 code === CLOSED_REVOKED ? 'device_revoked' : code === CLOSED_TOO_OLD ? 'client_too_old' : 'signed_out'),
@@ -121,12 +121,13 @@ export class Account extends EventTarget {
 
     async #open(saved) {
         Object.assign(this, { id: saved.id, username: saved.username });
-        const [statements, seenKeys, known, notices, devices] = await Promise.all(
-            ['statements', 'seenKeys', 'known', 'notices', 'devices'].map((key) => database.get(key)));
+        const [statements, seenKeys, known, notices, devices, info] = await Promise.all(
+            ['statements', 'seenKeys', 'known', 'notices', 'devices', 'info'].map((key) => database.get(key)));
         this.statements = new Map((statements ?? []).map((s) => [statementKey(s), s]));
         this.#seenKeys = seenKeys ?? {};
         this.#known = known;
         this.notices = notices ?? [];
+        this.info = info ?? null;
         this.devices = (devices ?? []).map((d) => ({ ...d, online: false }));
         this.trusted = trustedBy(this.me, [...this.statements.values()]);
         this.#enter(saved.trusted ? 'ready' : 'waiting');
@@ -222,7 +223,7 @@ export class Account extends EventTarget {
                 this.identity ??= await this.#newIdentity();
                 this.id = account;
                 const { device } = await request('POST', '/devices', {
-                    kind: 'web', platform: platform(), name, capabilities: CAPABILITIES,
+                    kind: 'web', platform: platform(), name, capabilities: await capabilities(),
                     ...await this.identity.statement(account), challenge, proof: await this.identity.proof(account, challenge),
                 });
                 return device;
@@ -382,8 +383,22 @@ export class Account extends EventTarget {
         this.info = info;
         await this.#noticeDevices();
         await this.#noticePassword(info);
-        await this.#keep({ devices: this.devices });
+        await this.#keep({ devices: this.devices, info });
         this.changed();
+        this.#tellCapabilities().catch((err) => {
+            if (!(err instanceof ApiError)) throw err; // else the next look tries again
+        });
+    }
+
+    /** A new version of this app, or of the browser, can do other things than the one that registered. */
+    async #tellCapabilities() {
+        const now = await capabilities();
+        if (this.own && !sameCapabilities(this.own.capabilities, now)) await this.call('PUT', '/devices/self/capabilities', now);
+    }
+
+    /** Takes over the newest statements, or fails without a connection. */
+    async renewTrust() {
+        await this.addStatements((await this.call('GET', '/devices')).statements);
     }
 
     /** Keeps values for the next start. Without room for them, this device goes on with what it knows. */
@@ -501,6 +516,18 @@ export class Account extends EventTarget {
 
     async rename(id, name) {
         await this.call('PATCH', `/devices/${id}`, { name });
+        await this.refresh();
+    }
+
+    /** Chooses where a device's new sends go unless something else is picked. Null means the account's default. */
+    async setDefaultDestination(id, destination) {
+        await this.call('PATCH', `/devices/${id}`, { default_destination: destination });
+        await this.refresh();
+    }
+
+    /** Chooses where every device without a default of its own sends to, or null for nowhere. */
+    async setCommonDestination(destination) {
+        await this.call('PATCH', '/account', { default_destination: destination });
         await this.refresh();
     }
 
