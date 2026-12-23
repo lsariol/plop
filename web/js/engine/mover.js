@@ -28,6 +28,7 @@ export class Mover extends EventTarget {
     constructor({ account, inbox, outbox }) {
         super();
         Object.assign(this, { account, inbox, outbox });
+        account.addEventListener('forgotten', () => { this.finished = null; });
         [account, inbox, outbox].forEach((part) => part.addEventListener('change', () => this.#look()));
         setInterval(() => {
             this.#held = null;
@@ -71,13 +72,14 @@ export class Mover extends EventTarget {
         this.finished = null;
         this.#held = null;
         await this.#cancel(items);
-        for (const { id } of items) await this.inbox.setMove(id, move);
+        await this.inbox.setMove(items.map(({ id }) => id), move);
     }
 
     /** Leaves everything where it is. What the server has already still goes to the PC if `letGo`. */
     async stop({ letGo = false } = {}) {
+        this.finished = null;
         const items = [...this.moving, ...this.stuck];
-        for (const { id } of items) await this.inbox.setMove(id, undefined);
+        await this.inbox.setMove(items.map(({ id }) => id), undefined);
         await this.#cancel(items, letGo ? ['sending'] : undefined);
     }
 
@@ -188,7 +190,7 @@ export class Mover extends EventTarget {
     async #fail(item, reason) {
         const send = this.sendOf(item);
         if (send) send.content = null; // its files are here, not in the send
-        await this.inbox.setMove(item.id, { ...item.move, failed: reason });
+        await this.inbox.setMove([item.id], { ...item.move, failed: reason });
     }
 
     async #sendMore(queued, underway) {

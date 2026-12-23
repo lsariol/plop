@@ -133,6 +133,23 @@ export async function changeReceived(id, change) {
     return now;
 }
 
+/** Sets the same values for several things in the Inbox in a single step. Returns their records. */
+export async function setReceived(ids, values) {
+    const changed = [];
+    await run(RECEIVED, 'readwrite', (t) => {
+        changed.length = 0; // it may run twice
+        const records = t.objectStore(RECEIVED);
+        for (const id of ids) {
+            records.get(id).onsuccess = ({ target: { result: record } }) => {
+                if (record?.state !== 'saved' || record.gone) return;
+                changed.push({ ...record, ...values });
+                records.put(changed.at(-1));
+            };
+        }
+    }, SAFELY);
+    return changed;
+}
+
 export const oneReceived = (id) => run(RECEIVED, 'readonly', (t) => t.objectStore(RECEIVED).get(id));
 
 /** The [chunk, hash] pairs of a transfer's pieces that are safely in its files. */

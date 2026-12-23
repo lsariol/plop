@@ -240,7 +240,7 @@ export class Outbox extends EventTarget {
         for (const record of await database.cancels()) this.#cancels.set(record.transfer, record);
         for (const record of await database.allSends()) {
             const mine = this.sends.find((s) => s.key === record.key);
-            if (mine?.state === 'sending') continue;
+            if (mine && (mine.state === 'sending' || (record.saves ?? 0) <= (mine.record.saves ?? 0))) continue; // this tab knows better
             if (ENDED.includes(record.state) && Date.now() - record.at > KEEP_FINISHED) {
                 await database.removeSend(record.key);
                 continue;
@@ -593,6 +593,7 @@ export class Outbox extends EventTarget {
 
     async #save(send) {
         this.changed();
+        send.record.saves = (send.record.saves ?? 0) + 1; // tells which of two tabs' copies is newer
         if (this.sends.includes(send)) await database.saveSend({ ...send.record });
     }
 
