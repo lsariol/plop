@@ -2,6 +2,7 @@ package v1_test
 
 import (
 	"bytes"
+	"context"
 	"sync"
 	"testing"
 
@@ -179,6 +180,26 @@ func TestRemovedDevicesAreNobodysDefault(t *testing.T) {
 	again.login(a.username)
 	again.register(nil)
 	again.wantDefaults("null", "null")
+}
+
+// v0.5.0 revokes a device without looking at the defaults, so a rollback can leave some that name it.
+func TestDefaultsLeftByARollback(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	c := s.addByQR(a)
+	a.setDefault(a.id, b.id).ok(200, nil)
+	a.setDefault(c.id, a.id).ok(200, nil)
+	a.setDefault(nil, b.id).ok(200, nil)
+	other, own := s.pair()
+	other.setDefault(other.id, own.id).ok(200, nil)
+	other.setDefault(nil, own.id).ok(200, nil)
+
+	s.exec(`UPDATE devices SET state = 'revoked' WHERE id = $1`, b.id[:])
+	a.wantDefaults(b.id.String(), b.id.String())
+	s.v1.Cleanup(context.Background())
+	a.wantDefaults("null", "null")
+	c.wantDefaults(a.id.String(), "null")
+	other.wantDefaults(own.id.String(), own.id.String())
 }
 
 // A waiting device sees the one it's pairing with, but not where that one sends.

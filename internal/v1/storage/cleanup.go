@@ -71,7 +71,7 @@ func (s *Store) RemoveWaitingDevices(ctx context.Context) ([]protocol.ID, error)
 	return accounts, dbError("remove waiting devices", err)
 }
 
-// DeleteExpired deletes the records whose time is over.
+// DeleteExpired deletes the records whose time is over, and defaults whose device was removed.
 func (s *Store) DeleteExpired(ctx context.Context) error {
 	now := s.now()
 	for _, pass := range []struct {
@@ -91,6 +91,17 @@ func (s *Store) DeleteExpired(ctx context.Context) error {
 	} {
 		if _, err := s.pool.Exec(ctx, pass.sql, pass.before); err != nil {
 			return dbError("delete "+pass.what, err)
+		}
+	}
+	// v0.5.0 revokes devices without clearing the defaults that name them, so a rollback can leave some.
+	for _, sql := range []string{
+		`UPDATE devices d SET default_destination = NULL FROM devices r
+          WHERE r.account_id = d.account_id AND r.id = d.default_destination AND r.state = 'revoked'`,
+		`UPDATE accounts a SET default_destination = NULL FROM devices r
+          WHERE r.account_id = a.id AND r.id = a.default_destination AND r.state = 'revoked'`,
+	} {
+		if _, err := s.pool.Exec(ctx, sql); err != nil {
+			return dbError("clear the defaults that name a removed device", err)
 		}
 	}
 	return nil
