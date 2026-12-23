@@ -17,8 +17,7 @@ import (
 // pairingTTL is how long a QR code or short code works, and how long an introduction may take.
 const pairingTTL = 10 * time.Minute
 
-// CreatePairing registers a trusted device's QR code and returns the short code beside it.
-// Repeating it gives a new short code, since the server doesn't keep the first one.
+// CreatePairing registers a trusted device's QR code and returns its short code, a new one each time it's repeated.
 func (s *Store) CreatePairing(ctx context.Context, c Caller, id protocol.ID, joinTokenHash []byte) (code string, expires time.Time, err error) {
 	if len(joinTokenHash) != 32 {
 		return "", expires, Refuse(InvalidRequest, "join_token_hash must be a SHA-256.")

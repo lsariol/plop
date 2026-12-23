@@ -153,13 +153,12 @@ func (c *call) pathID() (protocol.ID, error) {
 	return id, nil
 }
 
-// sessionToken finds the request's token. Browsers can't set headers on a WebSocket, so there it may
-// also come as a subprotocol.
+// sessionToken finds the request's token: in a header, in the cookie or, for a stream, in a subprotocol.
 func sessionToken(r *http.Request, stream bool) (token string, fromCookie bool) {
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		return strings.TrimSpace(token), false
 	}
-	if stream {
+	if stream { // browsers can't set headers on a WebSocket
 		for _, p := range websocket.Subprotocols(r) {
 			if token, ok := strings.CutPrefix(p, "bearer."); ok {
 				return token, false

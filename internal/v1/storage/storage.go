@@ -18,8 +18,7 @@ import (
 	"github.com/lsariol/plop/internal/protocol"
 )
 
-// Store makes every decision that two requests could race for inside a transaction. Locks are always
-// taken in the same order: the user's row, the account's, then a transfer's.
+// Store decides what requests could race for in transactions, locking the user's row, the account's, then a transfer's.
 type Store struct {
 	pool *pgxpool.Pool
 	dir  string // chunks live here, apart from the older API's payloads
@@ -76,9 +75,9 @@ func Refuse(code Code, message string) error { return &Refusal{Code: code, Messa
 // txTimeout is far longer than any transaction takes.
 const txTimeout = 30 * time.Second
 
-// inTx runs f in a transaction; what names the work in an error that isn't a Refusal. A client that leaves
-// can stop f, but not the commit: it might go through all the same, and then nobody would be told.
+// inTx runs f in a transaction; what names the work in an error that isn't a Refusal.
 func (s *Store) inTx(ctx context.Context, what string, f func(pgx.Tx) error) error {
+	// A client that leaves mustn't cancel the commit: it might go through all the same, and nobody would be told.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txTimeout)
 	defer cancel()
 	return dbError(what, pgx.BeginFunc(ctx, s.pool, f))

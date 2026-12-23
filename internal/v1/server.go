@@ -31,8 +31,7 @@ type Config struct {
 	Oldest map[string]Version
 	Log    *slog.Logger
 
-	// UserSignedOut ends the older API's open connections of a user's browsers, UserRemoved those of
-	// their desktops too.
+	// Both end a user's open connections to the older API: their browsers', and with UserRemoved their desktops' too.
 	UserSignedOut func(username string)
 	UserRemoved   func(username string)
 }
@@ -187,8 +186,7 @@ func (s *Server) removeWaitingDevices(ctx context.Context) error {
 	return err
 }
 
-// noticeChanges acts on what the operator's command and the older API did to accounts: a reset ends their
-// connections, and a new password is announced.
+// noticeChanges acts on resets and new passwords that came from the operator's command or the older API.
 func (s *Server) noticeChanges(ctx context.Context) error {
 	// Looking back a little further finds changes that were committed late.
 	const overlap = 10 * time.Second

@@ -112,8 +112,7 @@ func accountOf(ctx context.Context, db store.DB, username string) (protocol.ID, 
 	return id, err
 }
 
-// Limits returns what a user's account may keep on the server and how much it does. With change, it first
-// applies that.
+// Limits applies change, if there is one, and returns what a user's account may keep and how much it does.
 func (s *Store) Limits(ctx context.Context, username string, change func(*Policy)) (p Policy, used Usage, err error) {
 	err = s.inTx(ctx, "read the limits", func(tx pgx.Tx) error {
 		var exists bool
@@ -171,8 +170,7 @@ func (s *Store) CreateUser(ctx context.Context, invite, username, passwordHash s
 	})
 }
 
-// ResetAccount removes a user's password, sessions and devices, the older API's too, and returns the code
-// that sets a new password. The account and its records stay.
+// ResetAccount removes a user's password and devices in both APIs, and returns a code that sets a new password.
 func (s *Store) ResetAccount(ctx context.Context, username string) (code string, expires time.Time, err error) {
 	code, expires = newCode(operatorCodeGroups), s.now().Add(resetCodeTTL)
 	err = s.inTx(ctx, "reset the account", func(tx pgx.Tx) error {
@@ -222,8 +220,7 @@ func (s *Store) removeAllDevices(ctx context.Context, tx pgx.Tx, account protoco
 	return nil
 }
 
-// SignOutEverywhere follows a password change in the older API. The old password alone could have added
-// the account's first device here, which that API doesn't show, so every device has to join again.
+// SignOutEverywhere makes every device join again, after a password change in the older API.
 func (s *Store) SignOutEverywhere(ctx context.Context, username string) error {
 	return s.inTx(ctx, "sign the user out everywhere", func(tx pgx.Tx) error {
 		id, err := accountOf(ctx, tx, username)
@@ -233,6 +230,7 @@ func (s *Store) SignOutEverywhere(ctx context.Context, username string) error {
 		if _, err := lockAccount(ctx, tx, id); err != nil {
 			return err
 		}
+		// The old password alone could have added the first device, which the older API doesn't show.
 		if err := s.removeAllDevices(ctx, tx, id); err != nil {
 			return err
 		}
@@ -240,8 +238,7 @@ func (s *Store) SignOutEverywhere(ctx context.Context, username string) error {
 	})
 }
 
-// ResetPassword spends an operator's code on a new password. A wrong code, an expired one and an unknown
-// name take the same steps to the same answer.
+// ResetPassword spends an operator's code on a new password; every wrong name or code gets the same answer.
 func (s *Store) ResetPassword(ctx context.Context, username, code, passwordHash string) error {
 	refused := Refuse(InvalidCode, "The username or the code is wrong, or the code has expired.")
 	if strings.ContainsRune(username, 0) { // Postgres can't take one
@@ -297,8 +294,7 @@ type ChangedAccount struct {
 	Reset    bool
 }
 
-// ChangedElsewhere returns the accounts changed since then without this API, so that open connections can
-// be told or ended.
+// ChangedElsewhere returns the accounts the operator's command or the older API changed since then.
 func (s *Store) ChangedElsewhere(ctx context.Context, since time.Time) ([]ChangedAccount, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, username, reset_at IS NOT NULL AND reset_at > $1 FROM accounts

@@ -275,7 +275,6 @@ func TestEndings(t *testing.T) {
 	gone(o, in)
 }
 
-// A valid receipt counts even once the transfer has ended another way: the files are saved.
 // The sender hears of a delivery even if the receiver's connection breaks while it's being saved.
 func TestReceiverLeavesDuringTheCommit(t *testing.T) {
 	s := newServer(t)

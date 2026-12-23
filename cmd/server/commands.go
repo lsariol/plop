@@ -49,7 +49,7 @@ var commands = []command{
 	},
 	{
 		name:    "reset-account",
-		summary: "Remove an account's password and devices, for someone locked out",
+		summary: "Remove the password and devices of someone locked out",
 		usage:   "plop reset-account <username> [--yes]",
 		details: "The old password stops working and every device is signed out and removed,\n" +
 			"computers paired with the older client included. What's waiting for them is\n" +
@@ -224,7 +224,7 @@ func runInvite() error {
 
 func runReset(username string, yes bool) error {
 	if !yes {
-		if err := confirmReset(username, os.Stdin, os.Stderr); err != nil {
+		if err := confirmReset(username, os.Stdin, isTerminal(os.Stdin), os.Stderr); err != nil {
 			return err
 		}
 	}
@@ -243,20 +243,29 @@ func runReset(username string, yes bool) error {
 	})
 }
 
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 // confirmReset asks before locking an account's devices out; no answer means no.
-func confirmReset(username string, in io.Reader, out *os.File) error {
+func confirmReset(username string, in io.Reader, terminal bool, out *os.File) error {
+	noAnswer := errors.New("Reset cancelled: no answer to the confirmation. Use --yes to reset without asking.")
+	if !terminal {
+		return noAnswer
+	}
 	env := os.Getenv("APP_ENV")
 	if env == "" {
 		env = "prod"
 	}
-	if info, err := out.Stat(); env == "prod" && err == nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == "" {
+	if env == "prod" && isTerminal(out) && os.Getenv("NO_COLOR") == "" {
 		env = "\x1b[31m" + env + "\x1b[0m"
 	}
 	fmt.Fprintf(out, "? Remove the password and every device of \"%s\" in %s? What's waiting for them is lost. (y/N) ", username, env)
 	answer, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && answer == "" {
 		fmt.Fprintln(out)
-		return errors.New("Reset cancelled: no answer to the confirmation. Use --yes to reset without asking.")
+		return noAnswer
 	}
 	switch strings.ToLower(strings.TrimSpace(answer)) {
 	case "y", "yes":

@@ -4,6 +4,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -24,7 +25,7 @@ const DesktopUserKey ctxKey = "desktop_user"
 const DesktopIDKey ctxKey = "desktop_id"
 
 // RequireSession puts the session's username under UsernameKey, or denies the request.
-func RequireSession(s *store.Store, next http.Handler) http.Handler {
+func RequireSession(s *store.Store, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("session")
 		if err != nil {
@@ -41,12 +42,20 @@ func RequireSession(s *store.Store, next http.Handler) http.Handler {
 			return
 		}
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			refuseUnchecked(w, r, log, "session not checked", err)
 			return
 		}
 
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UsernameKey, username)))
 	})
+}
+
+// refuseUnchecked answers for a lookup that broke, and logs it unless the client just left.
+func refuseUnchecked(w http.ResponseWriter, r *http.Request, log *slog.Logger, msg string, err error) {
+	if r.Context().Err() == nil {
+		log.ErrorContext(r.Context(), msg, "err", err)
+	}
+	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 
 // denySession redirects page navigations to /login and gives the rest a 401, not a login page as a 200.
@@ -72,7 +81,7 @@ func isPageRequest(r *http.Request) bool {
 }
 
 // RequireDesktopToken puts the Bearer token's desktop and user in the request context.
-func RequireDesktopToken(s *store.Store, next http.Handler) http.Handler {
+func RequireDesktopToken(s *store.Store, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || token == "" || strings.ContainsAny(token, " \t") {
@@ -89,7 +98,7 @@ func RequireDesktopToken(s *store.Store, next http.Handler) http.Handler {
 			return
 		}
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			refuseUnchecked(w, r, log, "desktop token not checked", err)
 			return
 		}
 

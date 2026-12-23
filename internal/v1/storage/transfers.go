@@ -344,8 +344,7 @@ func wrongState(t Transfer) error {
 	return Refuse(WrongState, fmt.Sprintf("The transfer is %s.", t.State))
 }
 
-// finish ends the unfinished transfers matching where, whose arguments start at $4: their content is
-// dropped here, and their files by RemoveContent once this is committed.
+// finish ends the unfinished transfers matching where (its arguments start at $4); RemoveContent deletes their files.
 func (s *Store) finish(ctx context.Context, tx pgx.Tx, state, reason, where string, args ...any) ([]Transfer, error) {
 	ended, err := collectTransfers(tx.Query(ctx,
 		`UPDATE transfers SET state = $1, reason = nullif($2, ''), finished_at = $3,
@@ -543,8 +542,7 @@ type Receipt struct {
 	Sig    protocol.Bytes `json:"receipt"`
 }
 
-// AddReceipt ends a transfer as its destination says. One saying it was delivered counts even after
-// the transfer ended another way, since the files are saved.
+// AddReceipt ends a transfer as its destination says; "delivered" counts even after it ended another way.
 func (s *Store) AddReceipt(ctx context.Context, c Caller, id protocol.ID, r Receipt) (t Transfer, changed bool, err error) {
 	state, ok := map[string]string{ResultDelivered: Delivered, ResultDeclined: Canceled, ResultFailed: Failed}[r.Result]
 	if !ok {

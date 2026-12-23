@@ -116,8 +116,7 @@ func SetPassword(ctx context.Context, tx pgx.Tx, username, passwordHash string, 
 	return nil
 }
 
-// HoldPassword reports whether passwordHash is still the user's, and keeps it so until tx ends. Checking a
-// password takes a while, and what it allows mustn't happen once it was changed or reset.
+// HoldPassword reports whether passwordHash is still the user's after the slow check, and keeps it so until tx ends.
 func HoldPassword(ctx context.Context, tx pgx.Tx, username, passwordHash string) (bool, error) {
 	return lockPassword(ctx, tx, username, passwordHash, "FOR SHARE")
 }
@@ -180,8 +179,7 @@ func (s *Store) Authenticate(ctx context.Context, username, password string) (bo
 	return hash != "", err
 }
 
-// CheckPassword returns the hash the password matches, or "" if it's wrong. A user without a password
-// after a reset has an empty hash, which nothing matches.
+// CheckPassword returns the hash the password matches, or "" if it's wrong or was removed by a reset.
 func (s *Store) CheckPassword(ctx context.Context, username, password string) (hash string, err error) {
 	err = s.pool.QueryRow(ctx,
 		`SELECT password_hash FROM users WHERE username = $1`,
