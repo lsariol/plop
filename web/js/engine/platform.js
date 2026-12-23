@@ -12,6 +12,11 @@ export function platform() {
     return /Linux/.test(agent) ? 'linux' : 'other';
 }
 
+export const isApple = () => ['ios', 'ipados'].includes(platform());
+
+/** Whether the system stops this app when it's not on the screen. */
+export const isPhone = () => isApple() || platform() === 'android';
+
 const PLATFORM_NAMES = { ios: 'iPhone', ipados: 'iPad', android: 'Android phone', windows: 'Windows', macos: 'Mac', chromeos: 'ChromeOS', linux: 'Linux' };
 
 /** What to call a platform, such as "Windows", or "" for one this app doesn't know. */
@@ -20,7 +25,7 @@ export const platformName = (name) => PLATFORM_NAMES[name] ?? '';
 /** A name to suggest for this device, such as "iPhone" or "Firefox on Windows". */
 export function suggestedName() {
     const here = platform();
-    if (['ios', 'ipados', 'android'].includes(here)) return PLATFORM_NAMES[here];
+    if (isPhone()) return PLATFORM_NAMES[here];
     const agent = navigator.userAgent;
     const [, browser] = [[/Edg\//, 'Edge'], [/OPR\//, 'Opera'], [/Firefox\//, 'Firefox'], [/Chrome\//, 'Chrome'], [/Safari\//, 'Safari']]
         .find(([pattern]) => pattern.test(agent)) ?? [null, 'Browser'];

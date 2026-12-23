@@ -1,28 +1,40 @@
-// What this device keeps in the browser: named values, and a record of each send.
+// What this device keeps in the browser: named values, and a record of each send and of everything it received.
 
 import { ApiError } from './api.js';
 
 const NAME = 'plop';
+const VERSION = 2;
 const VALUES = 'values';
 const SENDS = 'sends';
+const RECEIVED = 'received';
+const PIECES = 'pieces'; // the hash of each piece that's safely in a file, by [transfer, chunk]
 const CANCEL = 'cancel ';
 /** Opening takes a moment, but sometimes a browser never answers. */
 const PATIENCE = 3_000;
 
 let connection;
 
-function connect() {
-    connection ??= new Promise((resolve, reject) => {
-        const request = indexedDB.open(NAME, 1);
+/** Adds what a version brought. Nothing an earlier one uses may ever be changed or removed here. */
+function upgrade(db, from) {
+    if (from < 1) {
+        db.createObjectStore(VALUES);
+        db.createObjectStore(SENDS, { keyPath: 'key' });
+    }
+    if (from < 2) {
+        db.createObjectStore(RECEIVED, { keyPath: 'id' });
+        db.createObjectStore(PIECES);
+    }
+}
+
+function open(version) {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open(NAME, version);
         let late = false;
         const patience = setTimeout(() => {
             late = true;
             reject(new Error('storage: the browser did not answer'));
         }, PATIENCE);
-        request.onupgradeneeded = () => {
-            request.result.createObjectStore(VALUES);
-            request.result.createObjectStore(SENDS, { keyPath: 'key' });
-        };
+        request.onupgradeneeded = ({ oldVersion }) => upgrade(request.result, oldVersion);
         request.onerror = () => {
             clearTimeout(patience);
             reject(request.error);
@@ -35,6 +47,14 @@ function connect() {
             db.onversionchange = () => { db.close(); connection = undefined; };
             resolve(db);
         };
+    });
+}
+
+function connect() {
+    connection ??= open(VERSION).catch((err) => {
+        // A later Plop was here before the server went back to this one. It only added to what's there.
+        if (err?.name === 'VersionError') return open();
+        throw err;
     }).catch((err) => {
         connection = undefined;
         throw err;
@@ -86,7 +106,50 @@ export const removeCancel = (transfer) => remove(CANCEL + transfer);
 
 export const clearSends = () => run(SENDS, 'readwrite', (t) => { t.objectStore(SENDS).clear(); });
 
-export const clear = () => run([VALUES, SENDS], 'readwrite', (t) => {
-    t.objectStore(VALUES).clear();
-    t.objectStore(SENDS).clear();
+/** A record of everything ever received, also of what was deleted since. */
+export const allReceived = () => run(RECEIVED, 'readonly', (t) => t.objectStore(RECEIVED).getAll());
+
+const piecesOf = (id) => IDBKeyRange.bound([id], [id, []]);
+
+/**
+ * Changes one received record in a single step, so two tabs can't undo each other's changes. `change` gets
+ * the record as it is now, or undefined, and returns the new one, null to remove it, or undefined to
+ * leave it. Returns what's there afterwards. A record that isn't being received any more needs no pieces.
+ */
+export async function changeReceived(id, change) {
+    let now;
+    await run([RECEIVED, PIECES], 'readwrite', (t) => {
+        const records = t.objectStore(RECEIVED);
+        records.get(id).onsuccess = ({ target }) => {
+            const next = change(target.result);
+            now = next === undefined ? target.result : next ?? undefined;
+            if (next) records.put(next);
+            else if (next === null) records.delete(id);
+            if (next !== undefined && next?.state !== 'receiving') t.objectStore(PIECES).delete(piecesOf(id));
+        };
+    });
+    return now;
+}
+
+export const oneReceived = (id) => run(RECEIVED, 'readonly', (t) => t.objectStore(RECEIVED).get(id));
+
+/** The [chunk, hash] pairs of a transfer's pieces that are safely in its files. */
+export async function piecesHere(id) {
+    const [keys, hashes] = await Promise.all([
+        run(PIECES, 'readonly', (t) => t.objectStore(PIECES).getAllKeys(piecesOf(id))),
+        run(PIECES, 'readonly', (t) => t.objectStore(PIECES).getAll(piecesOf(id))),
+    ]);
+    return keys.map(([, chunk], i) => [chunk, hashes[i]]);
+}
+
+export const savePieces = (id, pieces) => run(PIECES, 'readwrite', (t) => {
+    for (const [chunk, hash] of pieces) t.objectStore(PIECES).put(hash, [id, chunk]);
+});
+
+export const removePieces = (id, chunks) => run(PIECES, 'readwrite', (t) => {
+    for (const chunk of chunks) t.objectStore(PIECES).delete([id, chunk]);
+});
+
+export const clear = () => run([VALUES, SENDS, RECEIVED, PIECES], 'readwrite', (t) => {
+    [VALUES, SENDS, RECEIVED, PIECES].forEach((store) => t.objectStore(store).clear());
 });

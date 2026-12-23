@@ -1,0 +1,104 @@
+// The files this device received, in the browser's private storage. The worker beside this writes them.
+
+import { ApiError, clientName } from './api.js';
+import { Unfit } from './opening.js';
+
+const FOLDER = 'received';
+/** How long a browser may take to show that it can keep files. */
+const PATIENCE = 5_000;
+
+export const available = () => Boolean(navigator.storage?.getDirectory && navigator.locks && window.Worker);
+
+/** Runs the worker. "progress" is dispatched as a chunk comes in. */
+export class FileWorker extends EventTarget {
+    #worker = null;
+    #calls = new Map();
+    #next = 0;
+
+    #start() {
+        this.#worker = new Worker(new URL('./files-worker.js', import.meta.url), { type: 'module' });
+        this.#worker.onmessage = ({ data }) => {
+            if (data.progress) return this.dispatchEvent(new CustomEvent('progress', { detail: data.progress }));
+            const { resolve, reject } = this.#calls.get(data.call) ?? {};
+            this.#calls.delete(data.call);
+            if (!data.error) return resolve?.(data.result);
+            const { reason, code, message, ...more } = data.error;
+            reject?.(reason ? new Unfit(reason) : new ApiError(code, message, more));
+        };
+        this.#worker.onerror = (event) => {
+            console.warn('The worker for received files stopped', event.message);
+            this.stop();
+        };
+    }
+
+    call(operation, values = {}) {
+        if (!this.#worker) this.#start();
+        const call = this.#next++;
+        return new Promise((resolve, reject) => {
+            this.#calls.set(call, { resolve, reject });
+            this.#worker.postMessage({ call, operation, values });
+        });
+    }
+
+    open(id, manifest, contentKey) {
+        return this.call('open', { id, manifest, contentKey, client: clientName() });
+    }
+
+    /** Ends it at once. The browser closes the files it had open. */
+    stop() {
+        this.#worker?.terminate();
+        this.#worker = null;
+        for (const { reject } of this.#calls.values()) reject(new ApiError('stopped', 'Receiving stopped.'));
+        this.#calls.clear();
+    }
+}
+
+/** Whether this browser can keep received files. Private windows and older browsers can't. */
+export async function canKeepFiles() {
+    if (!available()) return false;
+    const worker = new FileWorker();
+    const timer = setTimeout(() => worker.stop(), PATIENCE);
+    try {
+        return await worker.call('probe');
+    } catch (err) {
+        console.info("This browser can't keep received files", err);
+        return false;
+    } finally {
+        clearTimeout(timer);
+        worker.stop();
+    }
+}
+
+async function folderOf(id) {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle(FOLDER);
+    return root.getDirectoryHandle(id);
+}
+
+/** A received file, or a small one kept beside it. It's read only when something uses it. */
+export async function fileOf(id, name) {
+    return (await (await folderOf(id)).getFileHandle(String(name))).getFile();
+}
+
+async function removeQuietly(folder, name) {
+    try {
+        await folder.removeEntry(name, { recursive: true });
+    } catch (err) {
+        if (err.name !== 'NotFoundError') console.warn(`storage: ${name} is left for the next cleanup`, err);
+    }
+}
+
+export async function removeFiles(id) {
+    const storage = await navigator.storage.getDirectory();
+    const root = await storage.getDirectoryHandle(FOLDER, { create: true });
+    await removeQuietly(root, id);
+}
+
+export async function removeAllFiles() {
+    if (available()) await removeQuietly(await navigator.storage.getDirectory(), FOLDER);
+}
+
+/** How much the browser says Plop may still keep here, or infinity where it doesn't say. */
+export async function freeSpace() {
+    const { quota, usage } = await navigator.storage.estimate?.() ?? {};
+    return quota === undefined ? Infinity : Math.max(0, quota - usage);
+}
