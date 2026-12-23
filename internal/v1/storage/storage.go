@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -104,6 +105,25 @@ func (c idColumn) ScanBytes(b []byte) error {
 	}
 	copy(c.id[:], b)
 	return nil
+}
+
+// idOrNull is how an ID that may be missing is written: null instead of zeros.
+func idOrNull(id protocol.ID) *protocol.ID {
+	if id == (protocol.ID{}) {
+		return nil
+	}
+	return &id
+}
+
+// Optional is a field of a request that may be left out, which isn't the same as null.
+type Optional[T any] struct {
+	Given bool
+	Value *T // nil for null
+}
+
+func (o *Optional[T]) UnmarshalJSON(b []byte) error {
+	o.Given = true
+	return json.Unmarshal(b, &o.Value)
 }
 
 func collectIDs(rows pgx.Rows, err error) ([]protocol.ID, error) {

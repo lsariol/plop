@@ -18,7 +18,7 @@ const (
 	cookieMaxAge = 400 * 24 * 60 * 60
 
 	// protocolRevision goes up with every addition to the protocol.
-	protocolRevision = 1
+	protocolRevision = 2
 )
 
 // features are the optional parts of the protocol this server has.
@@ -263,6 +263,24 @@ func (s *Server) getAccount(c *call) error {
 	if err != nil {
 		return err
 	}
+	return c.json(http.StatusOK, account)
+}
+
+func (s *Server) changeAccount(c *call) error {
+	var body struct {
+		DefaultDestination storage.Optional[protocol.ID] `json:"default_destination"`
+	}
+	if err := c.decode(&body); err != nil {
+		return err
+	}
+	if !body.DefaultDestination.Given {
+		return storage.Refuse(storage.InvalidRequest, "default_destination is required: a device's ID, or null for none.")
+	}
+	account, err := s.storage.SetAccountDefault(c.r.Context(), c.caller, body.DefaultDestination.Value)
+	if err != nil {
+		return err
+	}
+	s.accountChanged(c.caller.Account)
 	return c.json(http.StatusOK, account)
 }
 

@@ -228,26 +228,38 @@ func (s *Store) checkEnds(ctx context.Context, tx pgx.Tx, c Caller, n NewTransfe
 	if sender.State != Trusted {
 		return Refuse(NotTrusted, "This device can't send.")
 	}
-	destination, err := getDevice(ctx, tx, c.Account, n.Destination)
-	if errors.Is(err, pgx.ErrNoRows) {
-		if revoked, err := isRevoked(ctx, tx, c.Account, n.Destination); err != nil {
-			return err
-		} else if !revoked {
-			return Refuse(NotFound, "There's no such destination.")
-		}
-		destination.State = Revoked
-	} else if err != nil {
+	destination, err := destinationDevice(ctx, tx, c.Account, n.Destination)
+	if err != nil {
 		return err
 	}
-	switch {
-	case destination.State == Revoked:
-		return Refuse(DestinationRevoked, "The other device was removed from the account.")
-	case destination.State == Pending:
-		return Refuse(WrongState, "The other device is still waiting for approval.")
-	case destination.KeyNo != uint64(n.KeyNo):
+	if destination.KeyNo != uint64(n.KeyNo) {
 		return Refuse(StaleKey, "The other device has a new encryption key.")
 	}
 	return nil
+}
+
+// destinationDevice returns a trusted device of the account, or refuses one that can't be sent to.
+func destinationDevice(ctx context.Context, tx pgx.Tx, account, id protocol.ID) (Device, error) {
+	d, err := getDevice(ctx, tx, account, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		revoked, err := isRevoked(ctx, tx, account, id)
+		if err != nil {
+			return d, err
+		}
+		if !revoked {
+			return d, Refuse(NotFound, "There's no such destination.")
+		}
+		d.State = Revoked
+	} else if err != nil {
+		return d, err
+	}
+	switch d.State {
+	case Revoked:
+		return d, Refuse(DestinationRevoked, "The other device was removed from the account.")
+	case Pending:
+		return d, Refuse(WrongState, "The other device is still waiting for approval.")
+	}
+	return d, nil
 }
 
 // reserve checks a new transfer against the policy and returns the bytes to set aside for it.

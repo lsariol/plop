@@ -90,7 +90,7 @@ func (s *Server) routes() []route {
 
 		{"POST", "/devices", session, s.registerDevice, nil},
 		{"GET", "/devices", anyDevice, s.listDevices, nil},
-		{"PATCH", "/devices/{id}", trustedDevice, s.renameDevice, nil},
+		{"PATCH", "/devices/{id}", trustedDevice, s.changeDevice, nil},
 		{"PUT", "/devices/self/capabilities", trustedDevice, s.setCapabilities, nil},
 		{"PUT", "/devices/self/keys", trustedDevice, s.setKey, nil},
 		{"POST", "/devices/statements", anyDevice, s.addStatements, nil},
@@ -114,6 +114,7 @@ func (s *Server) routes() []route {
 		{"POST", "/transfers/{id}/receipt", destination, s.receipt, nil},
 
 		{"GET", "/account", trustedDevice, s.getAccount, nil},
+		{"PATCH", "/account", trustedDevice, s.changeAccount, nil},
 		{"DELETE", "/account", trustedDevice, s.deleteAccount, s.signIns},
 
 		{"GET", "/events", eventStream, s.streamEvents, nil},

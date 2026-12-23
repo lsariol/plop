@@ -55,16 +55,16 @@ func (s *Server) deviceSaved(c *call, d storage.Device, err error) error {
 	return c.json(http.StatusOK, s.withOnline(c.caller.Account, d))
 }
 
-func (s *Server) renameDevice(c *call) error {
+func (s *Server) changeDevice(c *call) error {
 	id, err := c.pathID()
 	if err != nil {
 		return err
 	}
-	var body struct{ Name string }
+	var body storage.DeviceChange
 	if err := c.decode(&body); err != nil {
 		return err
 	}
-	d, err := s.storage.Rename(c.r.Context(), c.caller.Account, id, body.Name)
+	d, err := s.storage.ChangeDevice(c.r.Context(), c.caller, id, body)
 	return s.deviceSaved(c, d, err)
 }
 
@@ -91,7 +91,7 @@ func (s *Server) addStatements(c *call) error {
 	if err := c.decode(&body); err != nil {
 		return err
 	}
-	ended, err := s.storage.AddStatements(c.r.Context(), c.caller, body.Statements)
+	out, err := s.storage.AddStatements(c.r.Context(), c.caller, body.Statements)
 	if err != nil {
 		return err
 	}
@@ -99,19 +99,26 @@ func (s *Server) addStatements(c *call) error {
 		s.log.InfoContext(c.r.Context(), "statement added", "user", c.caller.Username, "kind", string(st.Kind),
 			"device_id", c.caller.Device.ID.String(), "subject_id", st.Subject.String())
 	}
-	s.transfersEnded(c.r.Context(), ended...)
-	s.devicesChanged(c.caller.Account)
+	s.devicesRemoved(c, out)
 	return c.noContent()
 }
 
+// devicesRemoved deals with what a removed device leaves behind.
+func (s *Server) devicesRemoved(c *call, out storage.Removal) {
+	s.transfersEnded(c.r.Context(), out.Ended...)
+	s.devicesChanged(c.caller.Account)
+	if out.AccountDefault {
+		s.accountChanged(c.caller.Account)
+	}
+}
+
 func (s *Server) leave(c *call) error {
-	ended, err := s.storage.Leave(c.r.Context(), c.caller)
+	out, err := s.storage.Leave(c.r.Context(), c.caller)
 	if err != nil {
 		return err
 	}
 	s.log.InfoContext(c.r.Context(), "device left", "user", c.caller.Username, "device_id", c.caller.Device.ID.String())
-	s.transfersEnded(c.r.Context(), ended...)
-	s.devicesChanged(c.caller.Account)
+	s.devicesRemoved(c, out)
 	s.clearCookie(c)
 	return c.noContent()
 }

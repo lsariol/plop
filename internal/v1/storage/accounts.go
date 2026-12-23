@@ -76,28 +76,50 @@ type Account struct {
 	Used              Usage        `json:"used"`
 	PasswordChangedAt *time.Time   `json:"password_changed_at"`
 	PasswordChangedBy *protocol.ID `json:"password_changed_by"` // nil: not by a device
+	// DefaultDestination is where a device without a default of its own sends.
+	DefaultDestination *protocol.ID `json:"default_destination"`
 }
 
 func (s *Store) Account(ctx context.Context, id protocol.ID) (a Account, err error) {
-	var by protocol.ID
+	var by, to protocol.ID
 	a.ID = id
 	if a.Policy, err = accountPolicy(ctx, s.pool, id, ""); err != nil {
 		return a, dbError("read the account", err)
 	}
 	if err = s.pool.QueryRow(ctx,
-		`SELECT username, password_changed_at, password_changed_by FROM accounts WHERE id = $1`, id[:],
-	).Scan(&a.Username, &a.PasswordChangedAt, idColumn{&by}); err != nil {
+		`SELECT username, password_changed_at, password_changed_by, default_destination FROM accounts WHERE id = $1`, id[:],
+	).Scan(&a.Username, &a.PasswordChangedAt, idColumn{&by}, idColumn{&to}); err != nil {
 		return a, dbError("read the account", err)
 	}
-	if by != (protocol.ID{}) {
-		a.PasswordChangedBy = &by
-	}
+	a.PasswordChangedBy, a.DefaultDestination = idOrNull(by), idOrNull(to)
 	if a.PasswordChangedAt != nil {
 		at := a.PasswordChangedAt.UTC().Truncate(time.Second)
 		a.PasswordChangedAt = &at
 	}
 	a.Used, err = s.usage(ctx, s.pool, id)
 	return a, dbError("read the account", err)
+}
+
+// SetAccountDefault chooses where devices without a default of their own send; nil for nowhere.
+func (s *Store) SetAccountDefault(ctx context.Context, c Caller, to *protocol.ID) (a Account, err error) {
+	err = s.inTx(ctx, "save the default destination", func(tx pgx.Tx) error {
+		if err := lockAsTrusted(ctx, tx, c); err != nil {
+			return err
+		}
+		var column []byte
+		if to != nil {
+			if _, err := destinationDevice(ctx, tx, c.Account, *to); err != nil {
+				return err
+			}
+			column = to[:]
+		}
+		_, err := tx.Exec(ctx, `UPDATE accounts SET default_destination = $2 WHERE id = $1`, c.Account[:], column)
+		return err
+	})
+	if err != nil {
+		return a, err
+	}
+	return s.Account(ctx, c.Account)
 }
 
 // accountOf returns a user's account, making it the first time.
@@ -249,18 +271,8 @@ func (s *Store) ChangePassword(ctx context.Context, c Caller, passwordHash strin
 		if err := store.SetPassword(ctx, tx, c.Username, passwordHash, c.Device.ID[:], s.now()); err != nil {
 			return err
 		}
-		if _, err := lockAccount(ctx, tx, c.Account); err != nil {
+		if err := lockAsTrusted(ctx, tx, c); err != nil {
 			return err
-		}
-		// It may have been removed while the password was being hashed.
-		d, err := getDevice(ctx, tx, c.Account, c.Device.ID)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			return Refuse(SignedOut, "You're signed out.")
-		case err != nil:
-			return err
-		case d.State != Trusted:
-			return Refuse(DeviceRevoked, "This device was removed from the account.")
 		}
 		return store.EndSignIns(ctx, tx, c.Username)
 	})

@@ -105,9 +105,7 @@ func (s *Store) Authenticate(ctx context.Context, tokenHash []byte) (Caller, err
           WHERE s.token_hash = $1 AND s.expires_at > $2`, tokenHash, now,
 	).Scan(idColumn{&c.Account}, &c.Username, &c.Cookie, &c.SignIn, &usedAt)
 	if err == nil && !c.SignIn {
-		c.Device, err = scanDevice(s.pool.QueryRow(ctx,
-			`SELECT `+deviceColumns+` FROM devices
-              WHERE (account_id, id) = (SELECT account_id, device_id FROM device_sessions WHERE token_hash = $1)`, tokenHash))
+		c.Device, err = signedInDevice(ctx, s.pool, tokenHash)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Caller{}, Refuse(SignedOut, "You're signed out.")
@@ -139,6 +137,30 @@ func (s *Store) Authenticate(ctx context.Context, tokenHash []byte) (Caller, err
 		return Caller{}, dbError("record the device's visit", err)
 	}
 	return c, nil
+}
+
+// signedInDevice returns the device a session belongs to, or pgx.ErrNoRows.
+func signedInDevice(ctx context.Context, db store.DB, tokenHash []byte) (Device, error) {
+	return scanDevice(db.QueryRow(ctx,
+		`SELECT `+deviceColumns+` FROM devices
+          WHERE (account_id, id) = (SELECT account_id, device_id FROM device_sessions WHERE token_hash = $1)`, tokenHash))
+}
+
+// lockAsTrusted locks the account, once sure the caller wasn't removed or signed out since its request began.
+func lockAsTrusted(ctx context.Context, tx pgx.Tx, c Caller) error {
+	if _, err := lockAccount(ctx, tx, c.Account); err != nil {
+		return err
+	}
+	d, err := signedInDevice(ctx, tx, c.TokenHash)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Refuse(SignedOut, "You're signed out.")
+	case err != nil:
+		return err
+	case d.State != Trusted:
+		return Refuse(DeviceRevoked, "This device was removed from the account.")
+	}
+	return nil
 }
 
 // NewChallenge gives the session something for its device to sign, replacing an earlier one.
