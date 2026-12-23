@@ -8,8 +8,8 @@
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FFFFFF">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1A1B20">
   <meta name="apple-mobile-web-app-title" content="Plop">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Plop</title>
-  <link rel="manifest" href="/static/manifest.json">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/static/favicon.ico">
@@ -33,15 +33,6 @@
     <section id="iphoneSteps" class="view narrow" hidden>
       <h1>Put Plop on your home screen</h1>
       <ol class="steps">
-        <li id="copyStep">
-          <h2>Copy your setup code</h2>
-          <button type="button" id="copyButton" class="button">Copy setup code</button>
-          <p id="copyStatus" class="hint" role="status">It works once, for 10 minutes.</p>
-          <div id="copyField" class="field" hidden>
-            <label for="copyValue">Copy this yourself</label>
-            <input id="copyValue" type="text" readonly>
-          </div>
-        </li>
         <li>
           <h2>Add Plop to your home screen</h2>
           <p>Tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</p>
@@ -51,6 +42,7 @@
         <li>
           <h2>Open Plop from your home screen</h2>
           <p id="lastStep"></p>
+          <p id="iphoneTime" class="hint" hidden>Do this within 10 minutes, or the QR code runs out.</p>
         </li>
       </ol>
       <a id="iphoneHere" class="link" href="/app">Use Plop in this browser instead</a>

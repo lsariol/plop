@@ -1,6 +1,6 @@
 // The first screen: every way for a device to get into an account.
 
-import { platform, suggestedName } from '../engine/platform.js';
+import { suggestedName } from '../engine/platform.js';
 import { $, busy, setError, setText, show } from './dom.js';
 import * as setup from './setup.js';
 import { problem } from './words.js';
@@ -37,8 +37,11 @@ const CODE_PROBLEMS = {
     conflict: 'That code was already used. Get a new one on your PC.',
 };
 
+const RAN_OUT = 'The QR code ran out or was already used. Get a new one on your PC, then type the code shown with it here.';
+
 export function createSignIn({ account }) {
     let mode = 'password';
+    let joining = false;
 
     const name = () => $('deviceName').value.trim() || suggestedName();
 
@@ -64,8 +67,7 @@ export function createSignIn({ account }) {
     function markMainButton() {
         const usesPassword = mode !== 'password' || account.signedOutWhy === 'expired';
         $('passwordButton').classList.toggle('quiet', !usesPassword);
-        $('pasteButton').classList.toggle('quiet', usesPassword);
-        $('codeButton').classList.toggle('quiet', usesPassword || canPaste);
+        $('codeButton').classList.toggle('quiet', usesPassword);
     }
 
     async function submitPassword() {
@@ -104,48 +106,36 @@ export function createSignIn({ account }) {
     }
 
     function clear() {
-        ['password', 'invite', 'resetCode', 'shortCode', 'setupCode'].forEach((id) => { $(id).value = ''; });
-        show($('pasteField'), false);
+        ['password', 'invite', 'resetCode', 'shortCode'].forEach((id) => { $(id).value = ''; });
+        setText($('codeButton'), 'Continue');
+        setup.forget();
         setMode('password');
     }
 
-    /** Joins with a setup code that was scanned or pasted. */
-    async function joinWithSetupCode(text) {
-        setup.forget();
-        const pairing = setup.readSetupCode(text);
-        if (!pairing) {
-            setError($('codeError'), "That isn't a Plop setup code. Scan the QR code on your PC again, then tap “Copy setup code”.");
-            return;
-        }
-        await busy($('codeButton'), async () => {
-            setText($('codeButton'), 'Setting up this device');
-            $('pasteButton').disabled = true;
-            await join('link', pairing);
-            $('pasteButton').disabled = false;
-            setText($('codeButton'), 'Continue');
-        });
-    }
-
-    async function paste() {
+    /** Joins with the scanned setup code. It stays for another try if the server couldn't be asked. */
+    async function joinWithSetupCode() {
+        const code = setup.kept();
         setError($('codeError'), null);
-        let text;
+        joining = true;
+        render();
         try {
-            text = await navigator.clipboard.readText();
-        } catch {
-            show($('pasteField'), true);
-            return $('setupCode').focus();
+            await account.signIn('link', setup.readSetupCode(code), name());
+            setup.spend(code);
+            clear();
+        } catch (err) {
+            if (['invalid_code', 'conflict'].includes(err.code)) setup.spend(code);
+            setError($('codeError'), problem(err, { invalid_code: RAN_OUT, conflict: RAN_OUT }));
+            setText($('codeButton'), setup.kept() ? 'Try again' : 'Continue');
         }
-        await joinWithSetupCode(text);
+        joining = false;
+        render();
     }
 
     $('deviceName').value = suggestedName();
-    const canPaste = ['ios', 'ipados', 'android'].includes(platform());
-    show($('pasteButton'), canPaste);
-    $('pasteButton').addEventListener('click', paste);
     $('codeForm').addEventListener('submit', async (event) => {
         event.preventDefault();
-        if (!$('pasteField').hidden && $('setupCode').value.trim()) return joinWithSetupCode($('setupCode').value);
         const code = $('shortCode').value.trim();
+        if (!code && setup.kept()) return joinWithSetupCode();
         if (!code) {
             setError($('codeError'), 'Enter the code from your PC.');
             return $('shortCode').focus();
@@ -164,22 +154,26 @@ export function createSignIn({ account }) {
     }
     setMode('password');
 
+    function render() {
+        const why = WHY[account.signedOutWhy];
+        setText($('signInWhy'), why ?? '');
+        show($('signInWhy'), Boolean(why));
+        // After an expired sign-in the password is what's needed, else a code.
+        const again = account.signedOutWhy === 'expired';
+        setText($('signInTitle'), joining ? 'Setting up Plop' : again ? 'Sign in again' : 'Set up this device');
+        show($('joining'), joining);
+        ['codeForm', 'passwordForm', 'nameCard'].forEach((id) => show($(id), !joining));
+        $('signInView').classList.toggle('again', again);
+        markMainButton();
+    }
+
     return {
         joinWithSetupCode,
         /** Whether something typed here would be lost by loading the page again. */
         get inUse() {
-            return ['password', 'invite', 'resetCode', 'shortCode', 'setupCode'].some((id) => $(id).value !== '')
-                || $('codeButton').disabled || $('passwordButton').disabled;
+            return ['password', 'invite', 'resetCode', 'shortCode'].some((id) => $(id).value !== '')
+                || joining || $('codeButton').disabled || $('passwordButton').disabled;
         },
-        render() {
-            const why = WHY[account.signedOutWhy];
-            setText($('signInWhy'), why ?? '');
-            show($('signInWhy'), Boolean(why));
-            // After an expired sign-in the password is what's needed, else a code.
-            const again = account.signedOutWhy === 'expired';
-            setText($('signInTitle'), again ? 'Sign in again' : 'Set up this device');
-            $('signInView').classList.toggle('again', again);
-            markMainButton();
-        },
+        render,
     };
 }

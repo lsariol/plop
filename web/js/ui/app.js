@@ -3,6 +3,7 @@
 import { Account } from '../engine/account.js';
 import { Introductions } from '../engine/introductions.js';
 import { Outbox } from '../engine/outbox.js';
+import { isInstalled, platform } from '../engine/platform.js';
 import { createCompare } from './compare.js';
 import { createComposer } from './composer.js';
 import { $, setText, show } from './dom.js';
@@ -134,11 +135,13 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 async function start() {
+    // The phone page put its code in this address for the icon, so loading that page again comes here.
+    if (location.hash && !isInstalled() && ['ios', 'ipados'].includes(platform())) return location.replace(`/phone${location.hash}`);
+    setup.takeFromAddress();
     await account.start();
     await outbox.start();
-    const code = setup.kept();
-    if (!code) return;
-    if (account.phase === 'signed-out') return signIn.joinWithSetupCode(code);
+    if (!setup.kept()) return;
+    if (account.phase === 'signed-out') return signIn.joinWithSetupCode();
     setup.forget();
     if (account.phase === 'ready') notices.tell("This device is already in your account, so the code wasn't used.");
 }
