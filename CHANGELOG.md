@@ -22,6 +22,7 @@ The server learns a new protocol, version 1, next to the one today's apps use. T
 ### Fixed
 
 - Signing in with the old password while it was being changed could leave that session signed in.
+- When the database couldn't be reached, refused sign-ins and failed health checks left no cause in the log; they now do.
 
 ## v0.3.0 (2026-12-22)
 
