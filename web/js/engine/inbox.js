@@ -515,7 +515,8 @@ export class Inbox extends EventTarget {
     }
 
     async #makeRoom(needed) {
-        const free = await files.freeSpace();
+        const held = this.saved.reduce((sum, item) => sum + item.size, 0) + [...this.#runs.values()].reduce((sum, run) => sum + run.progress, 0);
+        const free = await files.freeSpace(held);
         if (needed > 0 && needed + SPARE_SPACE > free) throw new Waiting('storage_full', { needed, free: Math.max(0, free - SPARE_SPACE) });
     }
 

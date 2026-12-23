@@ -97,8 +97,11 @@ export async function removeAllFiles() {
     if (available()) await removeQuietly(await navigator.storage.getDirectory(), FOLDER);
 }
 
-/** How much the browser says Plop may still keep here, or infinity where it doesn't say. */
-export async function freeSpace() {
+/**
+ * How much Plop may still keep here besides the bytes it holds, or infinity where the browser doesn't say.
+ * Safari's own count can't be trusted: it includes several times what was written to files that were just open.
+ */
+export async function freeSpace(held) {
     const { quota, usage } = await navigator.storage.estimate?.() ?? {};
-    return quota === undefined ? Infinity : Math.max(0, quota - usage);
+    return quota === undefined ? Infinity : Math.max(0, quota - Math.min(usage, held));
 }
