@@ -15,7 +15,7 @@ export function createNotices({ account, introductions, compare, removeDevice })
     let installPrompt = null;
     let dismissed = false;
     let told = null; // something to say once
-    const firstSeen = new Map(); // when each waiting device showed up
+    const waited = new Map(); // by waiting device, whether it has been there for a moment
 
     window.addEventListener('beforeinstallprompt', (event) => {
         event.preventDefault();
@@ -28,11 +28,14 @@ export function createNotices({ account, introductions, compare, removeDevice })
 
     function isWaiting(device) {
         if (device.state !== 'pending') return false;
-        if (!firstSeen.has(device.id)) {
-            firstSeen.set(device.id, Date.now());
-            setTimeout(render, MOMENT);
+        if (!waited.has(device.id)) {
+            waited.set(device.id, false);
+            setTimeout(() => {
+                waited.set(device.id, true);
+                render();
+            }, MOMENT);
         }
-        return Date.now() - firstSeen.get(device.id) >= MOMENT;
+        return waited.get(device.id);
     }
 
     const card = (key, title, text, ...buttons) => ({ key, title, text, buttons });

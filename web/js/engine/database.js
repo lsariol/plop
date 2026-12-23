@@ -11,9 +11,9 @@ const PATIENCE = 3_000;
 
 let connection;
 
-function connect() {
-    connection ??= new Promise((resolve, reject) => {
-        const request = indexedDB.open(NAME, 1);
+function open(version) {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open(NAME, version);
         let late = false;
         const patience = setTimeout(() => {
             late = true;
@@ -35,6 +35,14 @@ function connect() {
             db.onversionchange = () => { db.close(); connection = undefined; };
             resolve(db);
         };
+    });
+}
+
+function connect() {
+    connection ??= open(1).catch((err) => {
+        // A later Plop was here, before the server went back to this one or in another tab. It only added to what's there.
+        if (err?.name === 'VersionError') return open();
+        throw err;
     }).catch((err) => {
         connection = undefined;
         throw err;
