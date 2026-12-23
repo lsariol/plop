@@ -315,6 +315,7 @@ func (s *Store) Devices(ctx context.Context, c Caller) ([]Device, []protocol.Sta
 				return nil, nil, dbError("read the pairing device", err)
 			}
 			if err == nil {
+				d.DefaultDestination = nil // it may name a third device
 				devices = append(devices, d)
 			}
 		}

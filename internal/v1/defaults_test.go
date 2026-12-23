@@ -1,6 +1,7 @@
 package v1_test
 
 import (
+	"bytes"
 	"sync"
 	"testing"
 
@@ -178,6 +179,22 @@ func TestRemovedDevicesAreNobodysDefault(t *testing.T) {
 	again.login(a.username)
 	again.register(nil)
 	again.wantDefaults("null", "null")
+}
+
+// A waiting device sees the one it's pairing with, but not where that one sends.
+func TestWaitingDevicesDontSeeDefaults(t *testing.T) {
+	s := newServer(t)
+	a, c := s.pair()
+	a.setDefault(a.id, c.id).ok(200, nil)
+	b := s.newDevice()
+	b.scan(a, a.showQR())
+	if to := b.find(a.id).DefaultDestination; to != nil {
+		t.Errorf("a waiting device sees that its peer sends to %s", to)
+	}
+	if r := b.do("GET", "/devices", nil); bytes.Contains(r.body, []byte(c.id.String())) {
+		t.Errorf("a waiting device sees a third one: %s", r.body)
+	}
+	a.wantDefaults(c.id.String(), "null")
 }
 
 // However the two requests fall, a removed device is never left as a default.
