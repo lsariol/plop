@@ -58,7 +58,7 @@ export class Tags extends EventTarget {
     get refused() { return this.#state?.refused ?? []; }
 
     /** Whether the server's list was here at least once. */
-    get isKnown() { return this.#state !== null && this.#state.revision !== null; }
+    get isKnown() { return this.#view.isKnown; }
 
     find(name) { return this.#view.find(cleanName(name)); }
 
@@ -68,11 +68,10 @@ export class Tags extends EventTarget {
     current(id) { return this.#view.current(id) ?? (this.isKnown ? null : undefined); }
 
     /** The tags of something received or sent. Those that aren't in the list, as far as it's known, have only a name. */
-    of({ tags, tagIds }) {
-        const found = tagIds?.map((id) => this.current(id));
-        if (found && !found.includes(undefined)) return this.#view.all(tagIds);
-        return tags.map((name) => ({ id: null, name, color: null }));
-    }
+    of(record) { return this.#view.of(record); }
+
+    /** Their names as they are now: as many as can be sent on with a thing. */
+    namesOf(record) { return this.of(record).slice(0, MAX_TAGS).map(({ name }) => name); }
 
     // ─── Changing it ──────────────────────────────────────────────────────
 
@@ -155,12 +154,9 @@ export class Tags extends EventTarget {
         await this.#write((state) => addUses(state, added));
     }
 
-    /** As many names as can be sent on with a thing. */
-    #namesOf = (record) => this.of(record).slice(0, MAX_TAGS).map(({ name }) => name);
-
     #withTags(record, tagIds) {
         const tagged = { ...record, tagIds };
-        return { ...tagged, tags: this.#namesOf(tagged) };
+        return { ...tagged, tags: this.namesOf(tagged) };
     }
 
     /** Gives things that only have names the tags of those names, and keeps the names beside the IDs right. Calls made meanwhile share one more look. */
@@ -179,7 +175,7 @@ export class Tags extends EventTarget {
             this.#tidyAgain = false;
             if (!this.isKnown || this.account.phase !== 'ready') return;
             await this.#adopt();
-            const isBehind = (r) => r.tagIds && !isSame(this.#namesOf(r), r.tags);
+            const isBehind = (r) => r.tagIds && !isSame(this.namesOf(r), r.tags);
             const behind = this.inbox.saved.filter(isBehind).map(({ id }) => id);
             if (behind.length > 0) await this.inbox.changeSaved(behind, (r) => (isBehind(r) ? this.#withTags(r, r.tagIds) : undefined));
         }

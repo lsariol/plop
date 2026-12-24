@@ -1,5 +1,5 @@
 // The account's tags: on a send, on what arrived, on their own page, and in step with the server.
-import { test, before, after, afterEach } from 'node:test';
+import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import * as h from './harness.mjs';
@@ -7,7 +7,9 @@ import { go, item, ownId, records, send, until } from './receive.mjs';
 
 before(() => h.setup());
 after(h.teardown);
+beforeEach(() => { h.complaints.length = 0; });
 afterEach(async () => {
+    assert.deepEqual(h.complaints, []);
     h.restore();
     Object.assign(h.line, { onAny: null, quiet: false });
     for (const c of h.browser.contexts()) await c.close();
@@ -450,4 +452,17 @@ test('a server that has no list yet: tags go on as names, and join the list once
     await page.reload();
     await until('both are in the list', async () => (await listed(home)).map(([name]) => name).join() === 'recipes,work');
     await hasTags(page, 'a plan', 'work');
+});
+
+test('a message that names a tag twice shows it once', async () => {
+    const home = await h.household('Desk');
+    h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = body.features.filter((f) => f !== 'tags'); });
+    const page = await h.joined(home);
+    const id = await ownId(home);
+    await send(home, id, { text: 'a plan', tags: ['work', 'Work', 'home', 'work'] });
+    await go(page, 'inbox');
+    await item(page, 'a plan').waitFor();
+    await send(home, id, { text: 'a cake' });
+    await item(page, 'a cake').waitFor();
+    await hasTags(page, 'a plan', 'work', 'home');
 });

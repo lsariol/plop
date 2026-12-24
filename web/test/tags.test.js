@@ -95,6 +95,11 @@ test('a name that is taken is undone and told; a full list too', () => {
     assert.deepEqual(state.changes, []);
 });
 
+test('the same name twice on one thing is one tag', () => {
+    const view = new TagView(emptyList('me'));
+    assert.deepEqual(view.of({ tags: ['work', 'Work', ' work ', 'home'] }).map(({ name }) => name), ['work', 'home']);
+});
+
 test('a complete list: merges count before what is missing', () => {
     const state = listOf([live('a', 'A'), live('b', 'B'), live('c', 'C'), live('d', 'D')]);
     takeList(state, { revision: 20, complete: true, tags: [live('b', 'B'), merged('a', 'b'), merged('c', 'nowhere')] });

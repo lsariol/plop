@@ -43,7 +43,9 @@ export class TagView {
     #merged;
     #uses;
 
-    constructor({ live, merged, changes, uses }) {
+    constructor({ live, merged, changes, uses, revision }) {
+        /** Whether the server's list was here at least once. */
+        this.isKnown = revision !== null;
         this.#live = new Map(Object.entries(live).map(([id, tag]) => [id, { id, ...tag }]));
         this.#merged = new Map(Object.entries(merged));
         const existing = new Map(); // by the ID of a tag made here, the tag that had its name already
@@ -98,6 +100,15 @@ export class TagView {
     /** The tags some IDs stand for now, each once. */
     all(ids) {
         return [...new Set(ids.map((id) => this.current(id)).filter(Boolean))];
+    }
+
+    /** The tags of something received or sent, each once. Before the list is known, some have only a name. */
+    of({ tags, tagIds }) {
+        const found = tagIds?.map((id) => this.current(id));
+        if (found && (this.isKnown || !found.includes(null))) return [...new Set(found.filter(Boolean))];
+        const names = new Map();
+        for (const name of tags) if (!names.has(nameKey(cleanName(name)))) names.set(nameKey(cleanName(name)), name);
+        return [...names.values()].map((name) => ({ id: null, name, color: null }));
     }
 
     find(name) {
