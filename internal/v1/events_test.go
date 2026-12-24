@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,8 +136,23 @@ func TestSignals(t *testing.T) {
 	onA.ws.WriteJSON(signal(b.id, object{"kind": "end"}))
 	a.do("POST", o.path("cancel"), nil).ok(200, nil)
 	onA.wait("transfer", object{"state": "canceled"})
-	if got := onB.wait("transfer", object{"state": "canceled"}); got == nil {
-		t.Error("b didn't hear of the end")
+	for {
+		m := onB.next()
+		if m["type"] == "signal" {
+			t.Errorf("over the limit, b still got %v", m)
+		}
+		if m["type"] == "transfer" && m["state"] == "canceled" {
+			break
+		}
+	}
+
+	// A minute later they pass again, but not for a transfer that's over.
+	s.advance(time.Minute)
+	next := a.seal(b, content{text: "y"}).open()
+	onA.ws.WriteJSON(signal(b.id, nil))
+	onA.ws.WriteJSON(signal(b.id, object{"transfer_id": next.id(), "kind": "end"}))
+	if got := onB.wait("signal", nil); got["transfer_id"] != next.id().String() {
+		t.Errorf("b got a signal about a transfer that was canceled: %v", got)
 	}
 	select {
 	case m := <-onC.messages:
@@ -144,6 +160,38 @@ func TestSignals(t *testing.T) {
 			t.Errorf("a third device heard %v", m)
 		}
 	default:
+	}
+}
+
+// A transfer whose time ran out is over, though the cleanup hasn't been there yet.
+func TestNoSignalsForAnOverdueTransfer(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	onA, onB := a.connect(), b.connect()
+	signal := func(o *outgoing) object {
+		return object{"type": "signal", "to": b.id, "transfer_id": o.id(), "session": protocol.Bytes(random(16)), "kind": "end"}
+	}
+	old := a.seal(b, content{text: "x"}).open()
+	s.advance(time.Hour)
+	fresh := a.seal(b, content{text: "y"}).open()
+	onA.ws.WriteJSON(signal(old))
+	onA.ws.WriteJSON(signal(fresh))
+	if got := onB.wait("signal", nil); got["transfer_id"] != fresh.id().String() {
+		t.Errorf("b got %v", got)
+	}
+}
+
+func TestStunServers(t *testing.T) {
+	s := newServer(t)
+	var server struct{ Stun, Features []string }
+	s.client().do("GET", "/server", nil).ok(200, &server)
+	if len(server.Stun) == 0 || !slices.Contains(server.Features, "direct") {
+		t.Errorf("GET /server = %+v", server)
+	}
+	for _, address := range server.Stun {
+		if !strings.HasPrefix(address, "stun:") {
+			t.Errorf("%q isn't a STUN address", address)
+		}
 	}
 }
 
