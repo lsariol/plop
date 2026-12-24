@@ -29,8 +29,11 @@ export const nameKey = (name) => name.toLowerCase();
 
 const byName = (a, b) => a.name.localeCompare(b.name);
 
-/** What's kept of an account's tags. `revision` is the server's, or null before it was asked. */
-export const emptyList = (account) => ({ account, revision: null, live: {}, merged: {}, changes: [], refused: [], uses: {} });
+/**
+ * What's kept of an account's tags. `revision` is the server's, or null before it was asked. `unlisted` are
+ * names that things here have, but that got no place in the list.
+ */
+export const emptyList = (account) => ({ account, revision: null, live: {}, merged: {}, changes: [], refused: [], uses: {}, unlisted: {} });
 
 // ─── What it comes to ─────────────────────────────────────────────────────
 
@@ -39,10 +42,12 @@ export class TagView {
     #live;
     #merged;
     #uses;
+    #unlisted;
 
-    constructor({ live, merged, changes, uses, revision }) {
+    constructor({ live, merged, changes, uses, unlisted, revision }) {
         /** Whether the server's list was here at least once. */
         this.isKnown = revision !== null;
+        this.#unlisted = new Map(Object.entries(unlisted).map(([id, { name }]) => [id, { id, name, color: null, pinned: false }]));
         this.#live = new Map(Object.entries(live).map(([id, tag]) => [id, { id, ...tag }]));
         this.#merged = new Map(Object.entries(merged));
         const existing = new Map(); // by the ID of a tag made here, the tag that had its name already
@@ -91,7 +96,7 @@ export class TagView {
             seen.add(id);
             id = this.#merged.get(id);
         }
-        return this.#live.get(id) ?? null;
+        return this.#live.get(id) ?? this.#unlisted.get(id) ?? null;
     }
 
     /** The tags some IDs stand for now, each once. */
@@ -109,9 +114,12 @@ export class TagView {
     }
 
     find(name) {
-        const key = nameKey(name);
-        for (const tag of this.#live.values()) if (nameKey(tag.name) === key) return tag;
-        return null;
+        return withName(this.#live, name);
+    }
+
+    /** A name that has no place in the list. */
+    findUnlisted(name) {
+        return withName(this.#unlisted, name);
     }
 
     #useOf(tag) {
@@ -134,6 +142,12 @@ export class TagView {
     }
 }
 
+function withName(tags, name) {
+    const key = nameKey(name);
+    for (const tag of tags.values()) if (nameKey(tag.name) === key) return tag;
+    return null;
+}
+
 const decay = (at, now = Date.now()) => 2 ** ((at - now) / HALF_LIFE);
 
 /** Notes that tags were used at some time. */
@@ -144,6 +158,9 @@ export function addUses(state, ids, at = Date.now()) {
         state.uses[id] = { score: score * decay(last, latest) + decay(at, latest), at: latest };
     }
 }
+
+/** Whether the list can take one more. The server may have refused one though there seemed to be room. */
+export const hasRoom = (state, view = new TagView(state)) => view.size < Math.min(MOST_TAGS, state.most ?? MOST_TAGS);
 
 /**
  * What things here keep of their tags when this list is erased: the names as shown, and the IDs if the
@@ -192,7 +209,8 @@ export function takeResults(state, sent, results) {
         const { tag, error } = results[i];
         if (tag) take(state, tag);
         if (error) return refuse(state, change, error.code, tag);
-        if (change.op !== 'create' || tag.id === change.id) return;
+        if (change.op !== 'create') return;
+        if (tag.id === change.id) return delete state.most;
         state.merged[change.id] = tag.id;
         for (const later of state.changes) {
             if (later.id === change.id) later.id = tag.id;
@@ -202,8 +220,11 @@ export function takeResults(state, sent, results) {
 }
 
 function refuse(state, { key, op, id, name }, code, other) {
+    const isFull = op === 'create' && code === 'quota_full';
+    if (op === 'create') state.unlisted[id] = { name, isFinal: !isFull }; // what has it keeps the name
+    if (isFull) state.most = Object.keys(state.live).length;
     if (op === 'change' && code === 'conflict') state.refused.push({ key, why: 'taken', id, name, other: other?.id });
-    else if (op === 'create' && code === 'quota_full') state.refused.push({ key, why: 'full', name });
+    else if (isFull) state.refused.push({ key, why: 'full', name });
     else if (op === 'merge') state.refused.push({ key, why: 'unmerged', id, name: state.live[id]?.name ?? '' });
     else console.warn('tags: the server refused a change', op, code);
 }

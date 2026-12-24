@@ -147,7 +147,7 @@ export function createTags({ account, inbox, tags }) {
                 return { key: refusal.key, title: `“${tag?.name ?? refusal.name}” wasn't merged`, text: 'The other tag was deleted on another device first, so everything keeps the one it has.', actions: [['OK', dismiss]] };
             }
             if (refusal.why === 'full' || !tag || !other) {
-                return { key: refusal.key, title: `“${refusal.name}” wasn't kept as a tag`, text: refusal.why === 'full' ? 'You have as many tags as an account can have. Delete or merge some, then add it again.' : 'That name was taken meanwhile.', actions: [['OK', dismiss]] };
+                return { key: refusal.key, title: `“${refusal.name}” wasn't kept as a tag`, text: refusal.why === 'full' ? 'You have as many tags as an account can have. What has it keeps its name, and it becomes a tag once you delete or merge others.' : 'That name was taken meanwhile.', actions: [['OK', dismiss]] };
             }
             return { key: refusal.key, title: `“${tag.name}” wasn't renamed`, text: `Another device made a tag called “${other.name}” first. You can merge the two.`, actions: [
                 ['Merge', async () => { if (await askToMerge(tag.id, other.id)) await dismiss(); }], ['Keep both', dismiss]] };

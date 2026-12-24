@@ -562,6 +562,37 @@ test('a merge that is refused takes no tag away, and is told', async () => {
     await notice.waitFor({ state: 'detached' });
 });
 
+test('with 500 tags, a new name stays on what came with it, and joins the list once there is room', async () => {
+    const home = await h.household('Desk');
+    const ids = [];
+    for (let i = 0; i < 5; i++) ids.push(...await make(home, ...Array.from({ length: 100 }, (_, n) => ({ name: `tag ${i * 100 + n}` }))));
+    const page = await h.joined(home);
+    await showsChips(page, 'tag 0', 'tag 1', 'tag 10');
+    await send(home, await ownId(home), { text: 'a plan', tags: ['tag 7', 'brand new'] });
+    await go(page, 'inbox');
+    await until('the list was looked at', async () => (await records(page, 'received'))[0]?.tagIds);
+    await h.sleep(500);
+    await hasTags(page, 'a plan', 'tag 7', 'brand new');
+    assert.deepEqual((await records(page, 'received'))[0].tags, ['tag 7', 'brand new']);
+    await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).click();
+    await page.fill('#itemTag', 'one too many');
+    await page.click('#itemTagsSave');
+    await page.locator('#itemTagsError', { hasText: 'You have 500 tags, which is the most.' }).waitFor();
+    await page.click('#itemTagsCancel');
+    await tag(page, 'a plan', 'tag 8');
+    await hasTags(page, 'a plan', 'tag 7', 'brand new', 'tag 8');
+    await h.pane(page, 'send');
+    await page.fill('#message', 'a cake');
+    await page.fill('#tag', 'another');
+    await page.click('#sendButton');
+    assert.deepEqual((await h.received(home.pc))[0].tags, ['another']);
+    await go(page, 'inbox');
+    await change(home, { op: 'delete', id: ids[0] }, { op: 'delete', id: ids[1] });
+    await until('both joined', async () => (await listed(home)).filter(([name]) => ['another', 'brand new'].includes(name)).length === 2);
+    await hasTags(page, 'a plan', 'tag 7', 'brand new', 'tag 8');
+    await until('it is one of the list here', async () => (await waiting(page)) === 0);
+});
+
 test('a message that names a tag twice shows it once', async () => {
     const home = await h.household('Desk');
     h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = body.features.filter((f) => f !== 'tags'); });

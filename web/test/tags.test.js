@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { TagView, addUses, cleanName, emptyList, nameKey, nextChanges, takeList, takeResults, withoutList } from '../js/engine/tag-list.js';
+import { TagView, addUses, cleanName, emptyList, hasRoom, nameKey, nextChanges, takeList, takeResults, withoutList } from '../js/engine/tag-list.js';
 
 const DAY = 24 * 3600_000;
 const live = (id, name, more) => ({ id, name, color: null, pinned: false, state: 'live', merged_into: null, ...more });
@@ -91,6 +91,13 @@ test('a name that is taken is undone and told; a full list too', () => {
     assert.deepEqual(names(state), ['garden', 'Home', 'Work']);
     assert.deepEqual(state.refused, [{ key: 'k0', why: 'taken', id: 'a', name: 'Garden', other: 'z' }, { key: 'k1', why: 'full', name: 'One more' }]);
     assert.deepEqual(state.changes, []);
+    // What has the refused one keeps its name, though it's in no list.
+    assert.deepEqual(new TagView(state).of({ tags: [], tagIds: ['c', 'b'] }).map(({ name }) => name), ['One more', 'Home']);
+    assert.equal(new TagView(state).findUnlisted('ONE MORE').id, 'c');
+    // There seemed to be room, so it isn't tried again before there's more.
+    assert.equal(hasRoom(state), false);
+    takeList(state, { revision: 11, complete: false, tags: [deleted('z')] });
+    assert.equal(hasRoom(state), true);
 });
 
 test('a merge into a tag that was deleted meanwhile is told, and changes nothing', () => {
@@ -106,12 +113,14 @@ test('what things keep without the list: names as shown, and IDs only if the ser
     const state = listOf([live('x', 'work'), live('b', 'Home'), live('c', 'Car'), merged('old', 'b')],
         { op: 'create', id: 'new', name: 'Trip' }, { op: 'change', id: 'c', name: 'Bus' }, { op: 'merge', id: 'b', into: 'x' });
     state.merged.mine = 'x'; // made here, but another device was faster
+    state.unlisted.late = { name: 'No room' };
     const keep = withoutList(state);
     for (const [tagIds, tags, ids] of [
         [['mine'], ['work'], ['x']],
         [['mine', 'x', 'old', 'b'], ['work'], ['x']],
         [['x', 'new'], ['work', 'Trip'], undefined],
         [['c'], ['Bus'], undefined],
+        [['late'], ['No room'], undefined],
         [['gone'], [], []],
     ]) assert.deepEqual(keep({ tags: ['as it was'], tagIds }), { tags, tagIds: ids }, tagIds.join());
     assert.deepEqual(keep({ tags: ['a name'] }), { tags: ['a name'], tagIds: undefined });

@@ -6,7 +6,7 @@ import * as database from './database.js';
 import { ApiError } from './api.js';
 import { b64, randomBytes } from './bytes.js';
 import { MAX_TAGS } from './content.js';
-import { MOST_TAGS, TagView, addUses, cleanName, emptyList, nameKey, nextChanges, takeList, takeResults } from './tag-list.js';
+import { MOST_TAGS, TagView, addUses, cleanName, emptyList, hasRoom, nameKey, nextChanges, takeList, takeResults } from './tag-list.js';
 
 const KEPT = 'tags';
 /** Of several tabs, the one that holds this exchanges changes with the server. */
@@ -112,17 +112,17 @@ export class Tags extends EventTarget {
         return this.#edit((state) => { state.refused = state.refused.filter(({ key }) => key !== refusal.key); });
     }
 
-    /** The IDs of the tags with these names. Those that don't exist yet are made, while there's room for more. */
+    /** The IDs of the tags with these names. Those that don't exist yet are made. Without room for more, a name is only noted. */
     async #idsOf(names) {
-        const ids = await this.#edit((state) => {
-            const found = [];
-            for (const name of names.map(cleanName).filter(Boolean)) {
-                const view = new TagView(state);
-                const same = view.find(name);
-                if (same || view.size < MOST_TAGS) found.push([nameKey(name), same?.id ?? this.#make(state, view, name)]);
-            }
-            return found;
-        });
+        const ids = await this.#edit((state) => names.map(cleanName).filter(Boolean).map((name) => {
+            const view = new TagView(state);
+            const same = view.find(name) ?? view.findUnlisted(name);
+            if (same) return [nameKey(name), same.id];
+            if (hasRoom(state, view)) return [nameKey(name), this.#make(state, view, name)];
+            const id = newId();
+            state.unlisted[id] = { name };
+            return [nameKey(name), id];
+        }));
         return new Map(ids);
     }
 
@@ -140,10 +140,11 @@ export class Tags extends EventTarget {
     /** Puts tags on something in the Inbox, by their names, and takes others off it. */
     async put(item, { add, remove }) {
         if (add.length + remove.length === 0) return;
+        const isNew = (name) => !this.find(name) && !this.#view.findUnlisted(cleanName(name));
+        if (add.some(isNew) && !hasRoom(this.#state, this.#view)) throw tooMany();
         const named = await this.#idsOf([...(item.tagIds ? [] : item.tags), ...add]);
         const idOf = (name) => named.get(nameKey(cleanName(name)));
-        const added = add.map(idOf);
-        if (added.includes(undefined)) throw tooMany();
+        const added = add.map(idOf).filter(Boolean);
         // One this tab doesn't know yet was put there by another a moment ago, and stays.
         const now = (id) => this.#view.current(id)?.id ?? id;
         const off = new Set(remove.map((tag) => now(tag.id ?? idOf(tag.name))));
@@ -177,6 +178,7 @@ export class Tags extends EventTarget {
             this.#tidyAgain = false;
             if (!this.isKnown || this.account.phase !== 'ready') return;
             await this.#adopt();
+            await this.#listLate();
             const isBehind = (r) => r.tagIds && !isSame(this.namesOf(r), r.tags);
             const behind = this.inbox.saved.filter(isBehind).map(({ id }) => id);
             if (behind.length > 0) await this.inbox.changeSaved(behind, (r) => (isBehind(r) ? this.#withTags(r, r.tagIds) : undefined));
@@ -193,6 +195,25 @@ export class Tags extends EventTarget {
         const adopted = await this.inbox.changeSaved(items.map(({ id }) => id), (r) => (isNew(r) ? this.#withTags(r, idsOf(r)) : undefined));
         for (const send of sends) await this.outbox.setTags(send, idsOf(send.record));
         if (adopted.length > 0) await this.#write((state) => adopted.forEach(({ tagIds, at }) => addUses(state, tagIds, at)));
+    }
+
+    /** Gives names that got no place in the list one, once there is any. */
+    async #listLate() {
+        const records = [...this.inbox.saved, ...this.outbox.sends.map(({ record }) => record)];
+        const inUse = new Set(records.flatMap(({ tagIds }) => tagIds ?? []));
+        const canJoin = (state, id, view) => {
+            const late = state.unlisted[id];
+            return Boolean(late) && !late.isFinal && (view.find(late.name) !== null || hasRoom(state, view));
+        };
+        const waiting = Object.keys(this.#state?.unlisted ?? {}).filter((id) => inUse.has(id) && canJoin(this.#state, id, this.#view));
+        if (waiting.length === 0) return;
+        await this.#edit((state) => {
+            for (const id of waiting) {
+                if (!canJoin(state, id, new TagView(state))) continue;
+                state.changes.push({ key: newId(), op: 'create', id, name: state.unlisted[id].name });
+                delete state.unlisted[id];
+            }
+        });
     }
 
     // ─── Keeping it ───────────────────────────────────────────────────────
