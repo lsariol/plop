@@ -67,6 +67,9 @@ async function approve(home, page) {
 }
 async function usePassword(home, page) {
     await page.goto(`${h.ORIGIN}/app`);
+    await signIn(home, page);
+}
+async function signIn(home, page) {
     await page.fill('#username', home.username);
     await page.fill('#password', home.password);
     await page.click('#passwordButton');
@@ -135,7 +138,7 @@ test('whoever had them on is offered them when the device is added again', only,
     await settled(page);
     await home.pc.do('revoke', { device: await ownId(home) });
     await page.locator('#signInView').waitFor();
-    await usePassword(home, page);
+    await signIn(home, page);
     await offer(page).waitFor();
 });
 

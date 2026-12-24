@@ -133,6 +133,9 @@ test('what the search hides is neither picked, deleted nor counted as seen', asy
     await page.click('#inboxSearch');
     await page.selectOption('#searchKind', 'photo');
     await page.locator('#selectionText', { hasText: '1 selected' }).waitFor();
+    await page.selectOption('#searchKind', '');
+    await page.locator('#selectionText', { hasText: '1 selected' }).waitFor(); // what was hidden isn't picked any more
+    await page.selectOption('#searchKind', 'photo');
     await from(laptop, { text: 'just now' });
     await page.locator('#searchNews', { hasText: '1 new thing is hidden by the search.' }).waitFor();
     assert.match(await page.locator('#inboxTab .count').innerText(), /^1\s+new$/);
@@ -158,6 +161,34 @@ test('a link is a card, a video plays on a tap, and a file says what it is', asy
     await mixed.waitFor();
     assert.equal(await mixed.locator('.link-card').count(), 0);
     assert.equal(await mixed.locator('.ending svg').count(), 1);
+});
+
+test('a video shows one of its frames, with a play mark', { skip: h.kind !== 'chromium' }, async () => {
+    const { page, from, home } = await filled();
+    const video = Buffer.from(await page.evaluate(async () => {
+        const canvas = document.createElement('canvas');
+        [canvas.width, canvas.height] = [320, 200];
+        const context = canvas.getContext('2d');
+        const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: 'video/webm' });
+        const parts = [];
+        recorder.ondataavailable = ({ data }) => parts.push(data);
+        recorder.start();
+        for (let i = 0; i < 20; i++) {
+            context.fillStyle = `hsl(${i * 10} 80% 50%)`;
+            context.fillRect(0, 0, 320, 200);
+            await new Promise((ok) => { setTimeout(ok, 50); });
+        }
+        await new Promise((ok) => { recorder.onstop = ok; recorder.stop(); });
+        return [...new Uint8Array(await new Blob(parts).arrayBuffer())];
+    }));
+    await from(home.pc, { files: [{ name: 'party.webm', type: 'video/webm', data: video }] });
+    const tile = page.getByRole('button', { name: 'Open the video party.webm' });
+    await tile.locator('img').waitFor();
+    assert.ok(await tile.locator('img').evaluate((img) => img.naturalWidth) > 0);
+    await tile.locator('.play').waitFor();
+    await h.shot(page, 'phone-inbox-video');
+    await tile.click();
+    await page.waitForFunction(() => document.querySelector('#filePreview video')?.videoWidth === 320);
 });
 
 test('2,000 things: finding stays quick', async (t) => {
