@@ -746,6 +746,27 @@ test('with 500 tags, a new name stays on what came with it, and joins the list o
     await until('it is one of the list here', async () => (await waiting(page)) === 0);
 });
 
+test('sent again, something goes with the names its tags have now', async () => {
+    const home = await h.household('Desk');
+    const [work] = await make(home, { name: 'work' });
+    const page = await h.joined(home);
+    await showsChips(page, 'work');
+    h.cut();
+    await page.locator('#tagList button', { hasText: 'work' }).click();
+    await page.fill('#message', 'a cake');
+    await page.click('#sendButton');
+    await h.pane(page, 'activity');
+    await page.locator('#activityList li', { hasText: 'a cake' }).getByRole('button', { name: 'Cancel' }).click();
+    h.restore();
+    await change(home, { op: 'change', id: work, name: 'office' });
+    await wake(page);
+    await h.pane(page, 'send');
+    await showsChips(page, 'office');
+    await h.pane(page, 'activity');
+    await page.locator('#activityList li', { hasText: 'a cake' }).getByRole('button', { name: 'Send again' }).click();
+    assert.deepEqual((await h.received(home.pc))[0].tags, ['office']);
+});
+
 test('a message that names a tag twice shows it once', async () => {
     const home = await h.household('Desk');
     h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = body.features.filter((f) => f !== 'tags'); });

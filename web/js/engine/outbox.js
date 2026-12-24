@@ -306,12 +306,13 @@ export class Outbox extends EventTarget {
         await database.noteInSend(send.key, { tagIds });
     }
 
-    /** Sends a failed one again, as a new transfer. */
-    async retry(send) {
+    /** Sends a failed one again, as a new transfer, with these names of its tags. */
+    async retry(send, tags = send.content?.tags) {
         if (!send.canRetry || send.state === 'sending') return;
         send.transfer = null;
         send.renewed = false;
-        Object.assign(send.record, { state: 'sending', reason: null, at: Date.now(), transfer: undefined });
+        send.content = { ...send.content, tags };
+        Object.assign(send.record, { tags, state: 'sending', reason: null, at: Date.now(), transfer: undefined });
         this.changed();
         this.#start(send);
     }

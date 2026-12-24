@@ -47,7 +47,7 @@ const panes = createPanes({ onShow: () => renderSoon() });
 const composer = createComposer({ account, outbox, tags, isInFront: () => panes.isInFront('send') });
 const moving = createMoving({ account, inbox, outbox, mover });
 const inboxPane = createInbox({ account, inbox, tags, panes, mover, moving });
-const activity = createActivity({ account, outbox, inbox, composer, panes });
+const activity = createActivity({ account, outbox, inbox, tags, composer, panes });
 const attention = createAttention({ inbox, panes, showInbox });
 const settings = createSettings({ account, introductions, outbox, inbox, tags, push, notifying, mover, moving, composer, compare, invite, tell: notices.tell });
 
