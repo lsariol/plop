@@ -433,6 +433,7 @@ export class Account extends EventTarget {
                 const d = this.device(message.device_id);
                 if (d) d.online = message.online;
                 this.changed();
+                if (this.#loading) this.refresh(); // the list on its way may be from before this
                 break;
             }
             case 'transfer':

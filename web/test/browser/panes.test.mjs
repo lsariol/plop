@@ -234,6 +234,38 @@ test('a device that was tapped stays chosen when another one is added', async ()
     assert.equal(await chosen(page), 'Desk');
 });
 
+test('a device that goes offline while the list of devices is on its way is shown as offline', async () => {
+    const home = await h.household('Desk');
+    await home.pc.do('online', { online: 'yes' });
+    const page = await h.joined(home);
+    const desk = (word) => page.locator('.destination', { hasText: 'Desk' }).locator(`text=${word}`);
+    await desk('Online').waitFor();
+    let asked, answer;
+    const isAsked = new Promise((ok) => { asked = ok; });
+    const held = new Promise((ok) => { answer = ok; });
+    h.line.onAny = async (req, res) => {
+        if (req.method !== 'GET' || req.url !== '/api/v1/devices') return false;
+        h.line.onAny = null;
+        const body = await (await h.upstream(req)).text();
+        asked();
+        await held;
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(body);
+        return true;
+    };
+    await page.click('#settingsButton');
+    await isAsked;
+    await page.click('#backButton');
+    for (const [online, word] of [['no', 'Offline'], ['yes', 'Online'], ['no', 'Offline'], ['yes', 'Online'], ['no', 'Offline']]) {
+        await home.pc.do('online', { online });
+        await desk(word).waitFor();
+    }
+    h.line.requests.length = 0;
+    answer();
+    await h.sleep(1500);
+    assert.equal(await desk('Offline').count(), 1);
+    assert.equal(h.line.requests.filter((r) => r === 'GET /api/v1/devices').length, 1, 'all of these share one more look');
+});
+
 test('phone to phone: reachable though closed, and no file that is too big for it', async () => {
     const home = await h.household('Desk');
     const page = await h.joined(home);
