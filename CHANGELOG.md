@@ -2,7 +2,7 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
-## v0.7.0 (unreleased)
+## v0.7.0 (2026-12-24)
 
 Tags are the same on all your devices, and the web app's Inbox shows what's in it and can be searched. On a PC, tags take [Plop for Windows](https://github.com/lsariol/plop-desktop) v0.3.0.
 
