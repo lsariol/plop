@@ -173,7 +173,7 @@ test('the page of tags: making, renaming, coloring, pinning, merging and deletin
     await page.click('#tagMerge');
     await page.locator('#mergeInto').selectOption({ label: 'recipes' });
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.locator('#askText', { hasText: '1 thing here, and whatever has it on your other devices gets “recipes” instead' }).waitFor();
+    await page.locator('#askText', { hasText: 'What has it gets “recipes” instead: 1 thing here, and whatever has it on your other devices.' }).waitFor();
     await h.shot(page, 'phone-tag-merge', false);
     await page.locator('#askDialog').getByRole('button', { name: 'Cancel' }).click();
     assert.equal((await listed(home)).length, 3);
@@ -368,7 +368,7 @@ test('a removed phone that keeps its Inbox goes on showing its tags, and another
     await page.click('#moveWithout');
     await page.click('#askYes');
     await page.locator('#signInView').waitFor();
-    assert.ok(!JSON.stringify(await records(page, 'values')).includes('office'));
+    await until('its tags are erased', async () => !JSON.stringify(await records(page, 'values')).includes('office'));
     const next = await h.household('Other');
     await make(next, { name: 'theirs' });
     await h.joinByPassword(next, page);

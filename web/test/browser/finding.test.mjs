@@ -12,7 +12,8 @@ afterEach(async () => {
 });
 
 const shown = async (page) => (await page.locator('#inboxList .item').evaluateAll((all) => all.map((row) => row.querySelector('.item-text, .address, .file-name, .picture')?.ariaLabel ?? row.querySelector('.item-text, .address, .file-name').textContent)));
-const shows = (page, ...what) => until(`only ${what}`, async () => (await shown(page)).join('|') === what.join('|'), 8_000);
+/** In any order: small things overtake bigger ones on their way. */
+const shows = (page, ...what) => until(`only ${what}`, async () => (await shown(page)).sort().join('|') === what.toSorted().join('|'), 8_000);
 /** A small picture, made by the page. */
 const picture = async (page, type = 'image/jpeg', color = 'teal') => Buffer.from(await page.evaluate(([kind, fill]) => {
     const canvas = document.createElement('canvas');

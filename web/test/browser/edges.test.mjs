@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as h from './harness.mjs';
+import { records } from './receive.mjs';
 
 before(() => h.setup());
 after(h.teardown);
@@ -292,6 +293,7 @@ const full = () => {
 test('storage full: said so, and the draft stays', async () => {
     const home = await h.household();
     const page = await h.joined(home);
+    await until(async () => (await records(page, 'values')).some((value) => value?.changes && value.revision !== null), 'the tags are here');
     await page.addInitScript(full);
     await page.reload();
     await page.locator('.destination .online').waitFor();

@@ -21,7 +21,7 @@
   /* Tags. Always beside a name, never alone. */
   --red: #C8322B;
   --orange: #C25A00;
-  --yellow: #8A6D00;
+  --yellow: #A67C00;
   --green: #1E7B45;
   --teal: #0B7A7A;
   --blue: #1F6FD0;
@@ -1281,6 +1281,10 @@ progress::-moz-progress-bar {
   overflow-wrap: anywhere;
 }
 
+.picked .item-tags li {
+  border-color: var(--muted);
+}
+
 /* ─── Finding things ─────────────────────────────────────────────────────── */
 
 #inboxSearch {
@@ -1291,6 +1295,15 @@ progress::-moz-progress-bar {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+#searchNews {
+  display: block;
+}
+
+/* “Clear search” does this, and clears the filters too. */
+.search ::-webkit-search-cancel-button {
+  display: none;
 }
 
 .filters {
@@ -1306,8 +1319,9 @@ progress::-moz-progress-bar {
 
 .filters select {
   min-height: 44px;
-  padding: 8px 10px;
+  padding: 8px 4px 8px 10px;
   border-color: var(--border);
+  font-size: 0.92rem;
   font-weight: 400;
 }
 

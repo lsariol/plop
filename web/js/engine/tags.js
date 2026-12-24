@@ -188,7 +188,7 @@ export class Tags extends EventTarget {
     async #adopt() {
         const isNew = ({ tags, tagIds }) => tags.length > 0 && !tagIds;
         const items = this.inbox.saved.filter(isNew);
-        const sends = this.outbox.sends.filter(({ record }) => isNew(record));
+        const sends = this.outbox.sends.filter(({ state, record }) => state !== 'sending' && isNew(record)); // `use` does those just made
         if (items.length + sends.length === 0) return;
         const named = await this.#idsOf([...new Set([...items, ...sends.map(({ record }) => record)].flatMap(({ tags }) => tags))]);
         const idsOf = ({ tags }) => [...new Set(tags.map((name) => named.get(nameKey(cleanName(name)))).filter(Boolean))];
@@ -293,7 +293,7 @@ export class Tags extends EventTarget {
         this.#due = false; // unless there's news while it asks
         try {
             const answer = await account.call('GET', `/tags${revision === null ? '' : `?after=${revision}`}`);
-            await this.#write((state) => takeList(state, answer));
+            if (answer.revision !== revision || answer.complete) await this.#write((state) => takeList(state, answer));
         } catch (err) {
             this.#due = true;
             throw err;

@@ -84,7 +84,7 @@ export function createTags({ account, inbox, tags }) {
         const [tag, other] = [tags.current(id), tags.current(into)];
         if (!tag || !other) return false;
         const isSure = await ask(`Merge “${tag.name}” into “${other.name}”?`,
-            `${why}“${tag.name}” is gone then, and ${everything(id)} gets “${other.name}” instead. This can't be undone.`, 'Merge', true);
+            `${why}“${tag.name}” is gone then. What has it gets “${other.name}” instead: ${everything(id)}. This can't be undone.`, 'Merge', true);
         if (isSure) await tags.merge(id, into);
         return isSure;
     }
