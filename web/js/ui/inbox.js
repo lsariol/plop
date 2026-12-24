@@ -453,7 +453,7 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         setText($('searchCount'), isFiltered ? `${matching.length} of ${count(saved.length, 'thing', 'things')}` : '');
         setText($('searchNews'), hiddenNews > 0 ? `${count(hiddenNews, 'new thing is', 'new things are')} hidden by the search.` : '');
         show($('inboxNothing'), isFiltered && matching.length === 0);
-        setText($('nothingText'), `Nothing here matches. Clear the search to see ${saved.length === 1 ? 'the one thing' : `all ${saved.length} things`} in your Inbox.`);
+        setText($('nothingText'), 'Nothing here matches. Clear the search to see everything in your Inbox.');
     }
 
     // ─── Showing it ───────────────────────────────────────────────────────

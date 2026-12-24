@@ -304,6 +304,21 @@ test('a rename another device was faster with is undone, and merging the two is 
     await until('the server knows', async () => (await listed(home)).length === 1);
 });
 
+/** What pages hand to the server from now on, a line for each change. */
+function changesSent() {
+    const sent = [];
+    h.line.onAny = async (req) => {
+        if (req.url !== '/api/v1/tags' || req.method !== 'POST') return false;
+        const parts = [];
+        req.on('data', (part) => parts.push(part));
+        req.on('end', () => sent.push(...JSON.parse(Buffer.concat(parts)).changes.map(({ op, name, color }) => [op, name ?? color].join(' '))));
+        req.pause();
+        await h.sleep(500); // so that both tabs want to send
+        return false;
+    };
+    return sent;
+}
+
 test('two tabs: a change is sent once, both show it, and neither undoes the other', async () => {
     const home = await h.household('Desk');
     await make(home, { name: 'work' });
@@ -320,23 +335,35 @@ test('two tabs: a change is sent once, both show it, and neither undoes the othe
     for (const tab of [page, other]) await hasRows(tab, 'one', 'two', 'work');
     await Promise.all([edit(page, 'one', { color: 'red' }), edit(other, 'two', { color: 'blue' })]);
     h.restore();
-    h.line.requests.length = 0;
-    const sent = [];
-    h.line.onAny = async (req) => {
-        if (req.url !== '/api/v1/tags' || req.method !== 'POST') return false;
-        const parts = [];
-        const listen = (part) => parts.push(part);
-        req.on('data', listen);
-        req.on('end', () => sent.push(...JSON.parse(Buffer.concat(parts)).changes.map(({ op, name, color }) => [op, name ?? color].join(' '))));
-        req.pause();
-        return false;
-    };
+    const sent = changesSent();
     await Promise.all([wake(page), wake(other)]);
     await until('the server has both', async () => JSON.stringify(await listed(home)) === JSON.stringify([['one', 'red', false], ['two', 'blue', false], ['work', null, false]]));
     await until('nothing is left to send', async () => await waiting(page) === 0);
     await h.sleep(1000);
     assert.deepEqual(sent.sort(), ['change blue', 'change red', 'create one', 'create two']);
     for (const tab of [page, other]) await hasRows(tab, 'one', 'two', 'work');
+});
+
+test('two tabs that cannot tell each other: each change is still sent once', async () => {
+    const home = await h.household('Desk');
+    const page = await h.joined(home);
+    await page.context().addInitScript(() => { delete window.BroadcastChannel; });
+    await page.reload();
+    const other = await page.context().newPage();
+    await other.goto(`${h.ORIGIN}/app`);
+    for (const tab of [page, other]) await tagsPage(tab);
+    h.cut();
+    await makeHere(page, 'one');
+    await makeHere(page, 'two');
+    await other.reload(); // it reads both from what's stored
+    await hasRows(other, 'one', 'two');
+    const sent = changesSent();
+    h.restore();
+    await Promise.all([wake(page), wake(other)]);
+    await until('the server has both', async () => (await listed(home)).length === 2);
+    await until('nothing is left to send', async () => await waiting(page) === 0);
+    await h.sleep(1000);
+    assert.deepEqual(sent.sort(), ['create one', 'create two']);
 });
 
 test('a removed phone that keeps its Inbox goes on showing its tags, and another account sees none of them', async () => {

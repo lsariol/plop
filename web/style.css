@@ -858,7 +858,7 @@ select {
   max-width: 100%;
   padding: 4px 16px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 22px;
   background: var(--surface);
   color: var(--text);
   font-weight: 600;
@@ -1092,7 +1092,7 @@ progress::-moz-progress-bar {
 }
 
 .item-from {
-  flex: 1;
+  flex: 1 1 7rem; /* with large text it gets a line of its own */
   font-weight: 600;
 }
 
@@ -1276,7 +1276,7 @@ progress::-moz-progress-bar {
   max-width: 100%;
   padding: 3px 12px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 16px;
   font-size: 0.9rem;
   overflow-wrap: anywhere;
 }

@@ -65,7 +65,7 @@ test('searching: small until it is used, then by words, names, tags and senders'
     await h.shot(page, 'phone-search');
 
     await page.fill('#searchWords', 'nothing like it');
-    await page.locator('#nothingText', { hasText: 'Nothing here matches. Clear the search to see all 5 things in your Inbox.' }).waitFor();
+    await page.locator('#nothingText', { hasText: 'Nothing here matches. Clear the search to see everything in your Inbox.' }).waitFor();
     await h.shot(page, 'phone-search-nothing');
     await page.click('#nothingClear');
     await shows(page, WAVES, BEACH, INVOICE, PIE, MILK);
