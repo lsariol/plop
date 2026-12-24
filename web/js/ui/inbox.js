@@ -1,10 +1,13 @@
 // The Inbox: what other devices sent here, and what can be done with it.
 
+import { find, isEmptyQuery, tagKey } from '../engine/finding.js';
 import { findLinks } from '../engine/links.js';
 import { isPicture, isVideo, titleOf } from '../engine/summary.js';
+import { nameKey } from '../engine/tag-list.js';
 import { $, announce, ask, busy, el, icon, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
 import { createHanding } from './handing.js';
 import { createPictures } from './pictures.js';
+import { createTagField, label } from './tagfield.js';
 import { count, moment, problem, size, when } from './words.js';
 
 /** What's shown at first, of everything and of one item. The rest comes on request. */
@@ -15,19 +18,25 @@ const FILES = 5;
 const LONG_TEXT = 700;
 const LONG_LINES = 12;
 const SAID_FOR = 2_000;
+/** An ending that says what a file is. Anything longer is part of its name. */
+const ENDING = /\.([a-z0-9]{1,4})$/i;
+const NO_QUERY = { words: '', tag: '', sender: '', kind: '' };
 
 function whatWentWrong(err) {
     if (err.name === 'NotAllowedError') return "The browser didn't allow that. Try again.";
     return err instanceof DOMException || err.code ? problem(err) : err.message;
 }
 
-export function createInbox({ inbox, panes, account, mover, moving }) {
+export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     const pictures = createPictures({ inbox });
     const handing = createHanding({ onReady: () => render() });
     const fresh = new Set(); // what wasn't seen before the Inbox came to the front
     const selected = new Set();
     let selecting = false;
     let shownItems = ITEMS;
+    let searching = false;
+    let query = { ...NO_QUERY };
+    let matching = []; // what the Inbox holds, as far as it fits the search
 
     // ─── One item ─────────────────────────────────────────────────────────
 
@@ -65,7 +74,18 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
     const linked = (text) => findLinks(text).map((part) => (part.link
         ? el('a', { href: part.link, target: '_blank', rel: 'noopener noreferrer', dir: 'ltr' }, part.text) : part.text));
 
+    /** The address, if a message is nothing else. */
+    function onlyLink({ text }) {
+        const [first, ...rest] = findLinks(text.trim());
+        return rest.length === 0 ? first?.link : null;
+    }
+
+    const makeLink = (address) => el('a', { className: 'link-card', href: address, target: '_blank', rel: 'noopener noreferrer' },
+        icon('link'), el('span', { className: 'row-main' }, el('strong', {}, new URL(address).host.replace(/^www\./, '')), el('span', { className: 'address', dir: 'ltr' }, address)));
+
     function makeText(item) {
+        const address = onlyLink(item);
+        if (address) return [makeLink(address)];
         const isLong = item.text.length > LONG_TEXT || item.text.split('\n').length > LONG_LINES;
         const text = el('p', { className: 'item-text', dir: 'auto' });
         const showShort = () => {
@@ -97,12 +117,16 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
         }
     }, { root: $('inboxView'), rootMargin: '400px 0px' });
 
+    /** A photo, or a video with a play mark on one of its first frames. Without a picture there's its name. */
     function makePicture(item, index) {
         const file = item.files[index];
-        const tile = el('button', { type: 'button', className: 'picture', 'aria-label': `Open ${file.name}`, onclick: () => openFile(item, index) }, icon('picture'));
+        const ofVideo = isVideo(file);
+        const tile = el('button', { type: 'button', className: 'picture', 'aria-label': `${ofVideo ? 'Open the video' : 'Open'} ${file.name}`, onclick: () => openFile(item, index) }, icon(ofVideo ? 'video' : 'picture'));
         tile.load = async () => {
             const url = await pictures.small(item, index);
-            if (url && tile.isConnected) tile.replaceChildren(el('img', { src: url, alt: '', draggable: false }));
+            if (!tile.isConnected) return;
+            if (!url) tile.append(el('bdi', { className: 'picture-name' }, file.name));
+            else tile.replaceChildren(el('img', { src: url, alt: '', draggable: false }), ofVideo ? el('span', { className: 'play' }, icon('play')) : '');
         };
         inView.observe(tile);
         return el('li', {}, tile);
@@ -110,16 +134,19 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
 
     const makeFile = (item, index) => {
         const file = item.files[index];
+        const ending = file.name.match(ENDING)?.[1];
         return el('li', {}, el('button', { type: 'button', className: 'file', onclick: () => openFile(item, index) },
-            icon(isVideo(file) ? 'video' : 'file'), el('bdi', { className: 'file-name' }, file.name), el('span', { className: 'size' }, size(file.size))));
+            el('span', { className: 'ending', 'aria-hidden': 'true' }, ending?.toUpperCase() ?? icon('file')), el('bdi', { className: 'file-name' }, file.name), el('span', { className: 'size' }, size(file.size))));
     };
 
-    /** Pictures side by side, the other files below each other, and only so many of each at first. */
+    const isVisual = (file) => isPicture(file) || isVideo(file);
+
+    /** Photos and videos side by side, the other files below each other, and only so many of each at first. */
     function makeFiles(item) {
         const all = item.files.map((_, index) => index);
         const groups = [
-            ['pictures', 'Photos', all.filter((i) => isPicture(item.files[i])), PICTURES, makePicture],
-            ['files', 'Files', all.filter((i) => !isPicture(item.files[i])), FILES, makeFile],
+            ['pictures', 'Photos and videos', all.filter((i) => isVisual(item.files[i])), PICTURES, makePicture],
+            ['files', 'Files', all.filter((i) => !isVisual(item.files[i])), FILES, makeFile],
         ];
         return groups.filter(([, , indexes]) => indexes.length > 0).flatMap(([className, label, indexes, most, make]) => {
             const list = el('ul', { className, 'aria-label': label }, ...indexes.slice(0, most).map((i) => make(item, i)));
@@ -162,7 +189,7 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
                 el('time', { className: 'size', dateTime: new Date(item.at).toISOString(), title: when(item.at) }, moment(item.at))),
             ...(item.text ? makeText(item) : []),
             ...makeFiles(item),
-            item.tags.length > 0 && el('ul', { className: 'item-tags', 'aria-label': 'Tags' }, ...item.tags.map((tag) => el('li', { dir: 'auto' }, tag))),
+            el('ul', { className: 'item-tags', 'aria-label': 'Tags' }),
             el('p', { className: 'hint gone', hidden: true }, 'The browser removed the files of this, so only what you see here is left.'),
             el('p', { className: 'hint moves', hidden: true }),
             el('p', { className: 'error', role: 'alert', hidden: true }),
@@ -171,6 +198,7 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
                 item.files.length > 0 && button('Save', `Save${about}`, () => handing.save(handing.filesOf([item]))),
                 item.text && button(item.files.length > 0 ? 'Copy text' : 'Copy', `Copy the text of${about}`, () => copyText(item.text)),
                 !item.text && item.files.length === 1 && handing.canCopyPicture(file) && button('Copy', `Copy${about}`, () => copyPicture(handing.filesOf([item])[0])),
+                button('Tags', `Tags of${about}`, () => editTags(id)),
                 button('Delete', `Delete${about}`, () => remove([item], others()), 'danger')));
     }
 
@@ -195,6 +223,8 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
         row.querySelector('.pick input').checked = selected.has(item.id);
         row.classList.toggle('picked', selected.has(item.id));
         show(row.querySelector(':scope > .buttons'), !selecting);
+        updateList(row.querySelector('.item-tags'), tags.of(item), ({ id, name, color }) => `${id} ${name} ${color}`, label, () => {});
+        show(row.querySelector('[aria-label^="Tags of"]'), account.phase === 'ready');
         const moves = moving.about(item);
         setText(row.querySelector('.moves'), moves);
         show(row.querySelector('.moves'), Boolean(moves));
@@ -204,6 +234,38 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
         show(saveButton, Boolean(whatToSave([item])));
         show(row.querySelector('.gone'), handing.isGone(item));
     }
+
+    // ─── Its tags ─────────────────────────────────────────────────────────
+
+    const tagField = createTagField({ tags, chips: $('itemTagList'), input: $('itemTag'), suggestions: $('itemTagSuggestions'), onChange: () => {} });
+    let tagging = null; // the ID of the thing whose tags are open, and the tags it had
+
+    function editTags(id) {
+        const had = tags.of(inbox.saved.find((item) => item.id === id));
+        tagging = { id, had };
+        tagField.value = had;
+        setError($('itemTagsError'), null);
+        openDialog($('itemTagsDialog'));
+        $('itemTagsTitle').focus();
+    }
+
+    $('itemTagsForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        await busy($('itemTagsSave'), async () => {
+            tagField.commit();
+            const { id, had } = tagging;
+            const chosen = tagField.value;
+            const isIn = (list, tag) => list.some((other) => (tag.id && other.id ? tag.id === other.id : nameKey(tag.name) === nameKey(other.name)));
+            const item = inbox.saved.find((i) => i.id === id);
+            try {
+                if (item) await tags.put(item, { add: chosen.filter((tag) => !isIn(had, tag)).map(({ name }) => name), remove: had.filter((tag) => !isIn(chosen, tag)) });
+                $('itemTagsDialog').close();
+            } catch (err) {
+                setError($('itemTagsError'), problem(err));
+            }
+        });
+    });
+    $('itemTagsCancel').addEventListener('click', () => $('itemTagsDialog').close());
 
     // ─── One file ─────────────────────────────────────────────────────────
 
@@ -259,17 +321,17 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
         if (isNews) render();
     }
 
-    const picked = () => inbox.saved.filter((item) => selected.has(item.id));
+    /** Only what the search shows can be picked, so nothing is deleted or moved unseen. */
+    const picked = () => matching.filter((item) => selected.has(item.id));
 
     $('inboxSelect').addEventListener('click', () => select(!selecting));
     $('selectionShare').addEventListener('click', () => run($('selectionShare'), () => handing.share(whatToShare(picked()))));
     $('selectionSave').addEventListener('click', () => run($('selectionSave'), () => handing.save(whatToSave(picked()))));
     const canMove = () => account.phase === 'ready' && mover.places.length > 0;
     $('selectionAll').addEventListener('click', () => {
-        const all = inbox.saved;
-        const isAll = selected.size === all.length;
+        const isAll = selected.size === matching.length;
         selected.clear();
-        if (!isAll) all.forEach((item) => selected.add(item.id));
+        if (!isAll) matching.forEach((item) => selected.add(item.id));
         render();
     });
     $('selectionMove').addEventListener('click', () => run($('selectionMove'), async () => {
@@ -292,7 +354,7 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
         const items = picked();
         setText($('selectionText'), items.length === 0 ? `Choose what to share${handing.sharesInstead ? '' : ', save'}${canMove() ? ', move' : ''} or delete.` : `${items.length} selected`);
         show($('selectionSave'), !handing.sharesInstead);
-        setText($('selectionAll'), items.length === inbox.saved.length ? 'Select none' : 'Select all');
+        setText($('selectionAll'), items.length === matching.length ? 'Select none' : 'Select all');
         show($('selectionMove'), canMove());
         $('selectionMove').disabled = !items.some(moving.canMove);
         $('selectionShare').disabled = !whatToShare(items);
@@ -300,9 +362,103 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
         $('selectionDelete').disabled = items.length === 0;
     }
 
+    // ─── Finding things ───────────────────────────────────────────────────
+
+    const senderOf = ({ sender, senderName }) => account.device(sender)?.name ?? senderName;
+
+    function search(changes) {
+        query = { ...query, ...changes };
+        shownItems = ITEMS;
+        render();
+    }
+
+    function openSearch(isOpen) {
+        searching = isOpen;
+        $('searchWords').value = '';
+        search(NO_QUERY);
+        if (isOpen) $('searchWords').focus();
+    }
+
+    function clearSearch() {
+        $('searchWords').value = '';
+        search(NO_QUERY);
+        $('inboxTitle').focus();
+        $('inboxView').scrollTo(0, 0);
+    }
+
+    $('inboxSearch').addEventListener('click', () => openSearch(!searching));
+    $('searchWords').addEventListener('input', () => search({ words: $('searchWords').value }));
+    $('searchWords').addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        openSearch(false);
+        $('inboxSearch').focus();
+    });
+    $('searchForm').addEventListener('submit', (event) => {
+        event.preventDefault();
+        $('searchWords').blur(); // which puts a phone's keyboard away
+    });
+    for (const [id, field] of [['searchTag', 'tag'], ['searchSender', 'sender'], ['searchKind', 'kind']]) {
+        $(id).addEventListener('change', () => search({ [field]: $(id).value }));
+    }
+    ['searchClear', 'nothingClear'].forEach((id) => $(id).addEventListener('click', clearSearch));
+
+    /** Fills a filter with what's there to choose. Its first entry stands for everything. */
+    function renderFilter(select, options, value) {
+        if (document.activeElement !== select || select.value !== value) {
+            const all = { key: '', name: select.options[0].text };
+            updateList(select, [all, ...options], ({ key }) => key, ({ key }) => el('option', { value: key }), (option, { name }) => setText(option, name));
+            select.value = value;
+        }
+        show(select.parentElement, options.length > (value ? 0 : 1));
+        select.classList.toggle('chosen', value !== '');
+    }
+
+    const byName = (a, b) => a.name.localeCompare(b.name);
+
+    /** Works out what the Inbox shows. */
+    function look() {
+        const { saved } = inbox;
+        if (saved.length === 0 && searching) {
+            searching = false;
+            query = { ...NO_QUERY };
+        }
+        show($('inboxSearch'), searching || saved.length > 1);
+        $('inboxSearch').setAttribute('aria-expanded', searching);
+        $('inboxSearch').setAttribute('aria-label', searching ? 'Close search' : 'Search');
+        $('inboxSearch').firstElementChild.firstElementChild.setAttribute('href', `#icon-${searching ? 'close' : 'search'}`);
+        show($('searchForm'), searching);
+        if (!searching) {
+            show($('inboxNothing'), false);
+            matching = saved;
+            return;
+        }
+        // The chosen tag may have been merged or deleted meanwhile, and what came from a device may be gone.
+        const chosen = query.tag && tags.current(query.tag);
+        if (chosen !== undefined) query.tag = chosen?.id ?? '';
+        const used = new Map(saved.flatMap((item) => tags.of(item)).map((tag) => [tagKey(tag), tag.name]));
+        if (chosen) used.set(chosen.id, chosen.name);
+        const senders = new Map(saved.map((item) => [item.sender, senderOf(item)]));
+        if (!senders.has(query.sender)) query.sender = '';
+        const listed = (map) => [...map].map(([key, name]) => ({ key, name })).sort(byName);
+        renderFilter($('searchTag'), listed(used), query.tag);
+        renderFilter($('searchSender'), listed(senders), query.sender);
+        $('searchKind').classList.toggle('chosen', query.kind !== '');
+        $('searchKind').value = query.kind;
+        const isFiltered = !isEmptyQuery(query);
+        matching = isFiltered ? find(saved, query, { tagsOf: (item) => tags.of(item), senderOf }) : saved;
+        const isNew = (item) => !item.seen;
+        const hiddenNews = saved.filter(isNew).length - matching.filter(isNew).length;
+        show($('searchFound'), isFiltered && matching.length > 0);
+        setText($('searchCount'), isFiltered ? `${matching.length} of ${count(saved.length, 'thing', 'things')}` : '');
+        setText($('searchNews'), hiddenNews > 0 ? `${count(hiddenNews, 'new thing is', 'new things are')} hidden by the search.` : '');
+        show($('inboxNothing'), isFiltered && matching.length === 0);
+        setText($('nothingText'), `Nothing here matches. Clear the search to see ${saved.length === 1 ? 'the one thing' : `all ${saved.length} things`} in your Inbox.`);
+    }
+
     // ─── Showing it ───────────────────────────────────────────────────────
 
-    const visible = () => inbox.saved.slice(0, shownItems);
+    const visible = () => matching.slice(0, shownItems);
 
     $('inboxMore').addEventListener('click', () => {
         const first = visible().length;
@@ -313,10 +469,10 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
 
     function markSeen() {
         if (!panes.isInFront('inbox') || document.visibilityState !== 'visible') return fresh.clear();
-        const unseen = inbox.saved.filter((item) => !item.seen);
+        const unseen = matching.filter((item) => !item.seen).map(({ id }) => id); // what the search hides stays new
         if (unseen.length === 0) return;
-        unseen.forEach((item) => fresh.add(item.id));
-        inbox.markSeen(unseen.map((item) => item.id)).catch((err) => console.warn("That this was seen couldn't be kept", err));
+        unseen.forEach((id) => fresh.add(id));
+        inbox.markSeen(unseen).catch((err) => console.warn("That this was seen couldn't be kept", err));
     }
 
     function renderComing() {
@@ -332,14 +488,18 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
         if (account.phase !== 'ready' && !panes.shown) {
             fresh.clear();
             select(false, false);
+            searching = false;
+            query = { ...NO_QUERY };
             pictures.keepOnly(new Set());
             handing.keepOnly(new Set());
             return;
         }
+        look();
         markSeen();
         const items = visible();
         const ids = new Set(items.map((item) => item.id));
-        for (const id of selected) if (!inbox.saved.some((item) => item.id === id)) selected.delete(id);
+        const pickable = new Set(matching.map((item) => item.id));
+        for (const id of selected) if (!pickable.has(id)) selected.delete(id);
         if (inbox.saved.length === 0) selecting = false;
         updateList($('inboxList'), items, (item) => item.id, make, update);
         pictures.keepOnly(ids);
@@ -348,8 +508,8 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
         const cannot = inbox.canReceive === false && account.phase === 'ready';
         show($('inboxWhy'), cannot);
         setText($('inboxWhy'), cannot ? CANNOT_RECEIVE : '');
-        show($('inboxEmpty'), items.length === 0 && !cannot);
-        show($('inboxMore'), inbox.saved.length > items.length);
+        show($('inboxEmpty'), inbox.saved.length === 0 && !cannot);
+        show($('inboxMore'), matching.length > items.length);
         renderComing();
         renderSelection();
         panes.setCount('inbox', inbox.unread);

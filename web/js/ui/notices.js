@@ -13,7 +13,7 @@ const OFFER = 'plop-offer-notifications';
 /** A device that scanned a QR code only waits for a moment, which is nothing to tell. */
 const MOMENT = 3_000;
 
-export function createNotices({ account, introductions, inbox, push, compare, removeDevice }) {
+export function createNotices({ account, introductions, inbox, push, tagsPage, compare, removeDevice }) {
     let installPrompt = null;
     let dismissed = false;
     let told = null; // something to say once
@@ -90,6 +90,18 @@ export function createNotices({ account, introductions, inbox, push, compare, re
         }, ''), later);
     }
 
+    /** Runs what a card's button does, and says so when it didn't work. */
+    const attempt = (act) => ({ currentTarget }) => busy(currentTarget, async () => {
+        try {
+            await act();
+        } catch (err) {
+            tell(problem(err));
+        }
+    });
+
+    const refusal = ({ key, title, text, actions }) =>
+        card(`refused ${key}`, title, text, ...actions.map(([name, act]) => button(name, attempt(act))));
+
     const offerSoon = () => {
         if (local.get(OFFER) !== 'no') local.set(OFFER, 'yes');
         render();
@@ -129,6 +141,7 @@ export function createNotices({ account, introductions, inbox, push, compare, re
                 "Plop can't keep what changed about your devices. Free some space, then open Plop again."),
             ...account.devices.filter(isWaiting).map(joining),
             ...account.notices.map(fromNotice),
+            ...tagsPage.refusals().map(refusal),
             install(),
             offerNotifications(),
         ].filter(Boolean);

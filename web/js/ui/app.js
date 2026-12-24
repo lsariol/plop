@@ -7,6 +7,7 @@ import { Mover } from '../engine/mover.js';
 import { Outbox } from '../engine/outbox.js';
 import { isInstalled, isPhone, platform } from '../engine/platform.js';
 import { Push } from '../engine/push.js';
+import { Tags } from '../engine/tags.js';
 import { createActivity } from './activity.js';
 import { createAttention } from './attention.js';
 import { createCompare } from './compare.js';
@@ -20,6 +21,7 @@ import { createPanes } from './panes.js';
 import { createSettings } from './settings.js';
 import * as setup from './setup.js';
 import { createSignIn } from './signin.js';
+import { createTags } from './tags.js';
 import { createUpdater } from './update.js';
 import { createWaiting } from './waiting.js';
 import { problem } from './words.js';
@@ -30,22 +32,25 @@ const outbox = new Outbox(account);
 const inbox = new Inbox(account);
 const push = new Push(account);
 const mover = new Mover({ account, inbox, outbox });
+const tags = new Tags({ account, inbox, outbox });
 
 const removeDevice = (id) => settings.removeDevice(id);
 const signIn = createSignIn({ account, inbox, showKept });
 const waiting = createWaiting({ account, inbox, introductions });
 const compare = createCompare({ account, introductions });
 const invite = createInvite({ account, introductions, compare, removeDevice });
-const notices = createNotices({ account, introductions, inbox, push, compare, removeDevice });
+const tagsPage = createTags({ account, inbox, tags });
+const notices = createNotices({ account, introductions, inbox, push, tagsPage, compare, removeDevice });
 const panes = createPanes({ onShow: () => renderSoon() });
-const composer = createComposer({ account, outbox, isInFront: () => panes.isInFront('send') });
+const composer = createComposer({ account, outbox, tags, isInFront: () => panes.isInFront('send') });
 const moving = createMoving({ account, inbox, outbox, mover });
-const inboxPane = createInbox({ account, inbox, panes, mover, moving });
+const inboxPane = createInbox({ account, inbox, tags, panes, mover, moving });
 const activity = createActivity({ account, outbox, inbox, composer, panes });
 const attention = createAttention({ inbox, panes, showInbox });
-const settings = createSettings({ account, introductions, outbox, inbox, push, mover, moving, composer, compare, invite, tell: notices.tell });
+const settings = createSettings({ account, introductions, outbox, inbox, tags, push, mover, moving, composer, compare, invite, tell: notices.tell });
 
-const VIEWS = ['signInView', 'waitingView', 'settingsView'];
+const VIEWS = ['signInView', 'waitingView', 'settingsView', 'tagsView'];
+const TITLES = { settingsView: 'Settings - Plop', tagsView: 'Tags - Plop' };
 let shown = null;
 
 /** Connecting takes a moment, which is nothing to tell. */
@@ -76,7 +81,8 @@ function currentView() {
     switch (account.phase) {
         case 'signed-out': return history.state?.kept && inbox.saved.length > 0 ? 'panes' : 'signInView';
         case 'waiting': return 'waitingView';
-        case 'ready': return history.state?.settings ? 'settingsView' : 'panes';
+        case 'ready':
+            return history.state?.tags ? 'tagsView' : history.state?.settings ? 'settingsView' : 'panes';
         default: return null;
     }
 }
@@ -90,18 +96,19 @@ function render() {
     VIEWS.forEach((id) => show($(id), id === view));
     panes.show(view === 'panes', !ready);
     show($('settingsButton'), ready && view === 'panes');
-    show($('backButton'), view === 'settingsView' || (view === 'panes' && !ready));
+    show($('backButton'), ['settingsView', 'tagsView'].includes(view) || (view === 'panes' && !ready));
     show($('outdated'), account.outdated);
     renderConnection();
     show($('notices'), ready);
-    [signIn, waiting, compare, invite, notices, composer, inboxPane, moving, activity, settings, attention].forEach((part) => part.render());
+    [signIn, waiting, compare, invite, notices, composer, inboxPane, moving, activity, settings, tagsPage, attention].forEach((part) => part.render());
     if (view !== shown) {
         const before = shown;
         shown = view;
-        document.title = view === 'settingsView' ? 'Settings - Plop' : 'Plop';
+        document.title = TITLES[view] ?? 'Plop';
         window.scrollTo(0, 0);
         if (before === 'waitingView' || before === 'signInView') notices.offerSoon();
-        if (before) (view === 'panes' ? $(`${panes.current}Title`) : $(view)?.querySelector('h1'))?.focus();
+        if (before === 'tagsView' && view === 'settingsView') $('showTags').focus();
+        else if (before) (view === 'panes' ? $(`${panes.current}Title`) : $(view)?.querySelector('h1'))?.focus();
     }
     rest();
     updater.reload();
@@ -122,11 +129,16 @@ const updater = createUpdater({
         && !introductions.busy && !inbox.busy && !document.querySelector('dialog[open], input:focus, textarea:focus'),
 });
 
-[account, introductions, outbox, inbox, push, mover].forEach((part) => part.addEventListener('change', renderSoon));
+[account, introductions, outbox, inbox, push, mover, tags].forEach((part) => part.addEventListener('change', renderSoon));
 $('settingsButton').addEventListener('click', () => {
     history.pushState({ settings: true }, '');
     render();
     account.refresh();
+});
+$('showTags').addEventListener('click', () => {
+    history.pushState({ settings: true, tags: true }, '');
+    render();
+    tags.sync();
 });
 /** What stayed here when this device was removed from its account. */
 function showKept() {
@@ -138,7 +150,7 @@ window.addEventListener('popstate', render);
 $('outdatedButton').addEventListener('click', () => location.reload());
 
 function showInbox() {
-    if (history.state?.settings) history.back();
+    if (history.state?.settings) history.go(history.state.tags ? -2 : -1);
     panes.go('inbox');
 }
 
@@ -185,7 +197,7 @@ async function start() {
     setup.takeFromAddress();
     await account.start();
     attention.start();
-    await Promise.all([outbox.start(), inbox.start(), push.start()]);
+    await Promise.all([outbox.start(), inbox.start(), push.start(), tags.start()]);
     if (!setup.kept()) return;
     if (account.phase === 'signed-out') return signIn.joinWithSetupCode();
     setup.forget();

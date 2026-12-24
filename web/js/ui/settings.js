@@ -11,7 +11,7 @@ import { ago, count, duration, names, presence, problem, size, thisDevice } from
 /** What a device says it is and the part of its ID that nobody can make up. */
 export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
-export function createSettings({ account, introductions, outbox, inbox, push, mover, moving, composer, compare, invite, tell }) {
+export function createSettings({ account, introductions, outbox, inbox, tags, push, mover, moving, composer, compare, invite, tell }) {
     let removing = null;
     let renaming = null;
 
@@ -277,10 +277,12 @@ export function createSettings({ account, introductions, outbox, inbox, push, mo
         if (!await moving.first('Sign out') || !await maySignOut()) return;
         await mover.stop({ letGo: true });
         await stopSending();
+        if (account.connected) await tags.sync(); // the last chance for what was changed without a connection
         await account.signOut();
         composer.erase();
         await outbox.clear();
         await inbox.clear();
+        await tags.clear();
     }));
     $('leave').addEventListener('click', () => run($('leave'), async () => {
         if (!await moving.first('Remove')) return;
