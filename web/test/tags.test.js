@@ -109,6 +109,23 @@ test('a merge into a tag that was deleted meanwhile is told, and changes nothing
     assert.deepEqual(state.refused, [{ key: 'k0', why: 'unmerged', id: 'a', name: 'Work' }]);
 });
 
+test('a server set back to a backup: what it lacks is made again before what waits, and nothing is taken away', () => {
+    const state = listOf([live('a', 'Work', { color: 'red' }), live('b', 'Home', { pinned: true }), live('c', 'Car')], { op: 'create', id: 'd', name: 'Trip' }, { op: 'change', id: 'b', name: 'House' });
+    takeList(state, { revision: 4, complete: true, tags: [live('c', 'Old car'), live('e', 'From before')] });
+    assert.deepEqual(state.changes.map(({ key, ...change }) => change), [
+        { op: 'create', id: 'a', name: 'Work', color: 'red', pinned: false }, { op: 'create', id: 'b', name: 'Home', color: null, pinned: true },
+        { op: 'create', id: 'd', name: 'Trip' }, { op: 'change', id: 'b', name: 'House' }]);
+    assert.deepEqual(names(state), ['From before', 'House', 'Old car', 'Trip', 'Work']);
+    assert.equal(state.revision, 4);
+    // Set back again before it has them: each is still made once.
+    takeList(state, { revision: 3, complete: true, tags: [live('c', 'Old car')] });
+    assert.deepEqual(state.changes.map(({ id }) => id), ['e', 'a', 'b', 'd', 'b']);
+    // A complete list that isn't older takes away what it lacks.
+    const other = listOf([live('a', 'Work')]);
+    takeList(other, { revision: 10, complete: true, tags: [] });
+    assert.deepEqual([names(other), other.changes], [[], []]);
+});
+
 test('what things keep without the list: names as shown, and IDs only if the server knows them by those names', () => {
     const state = listOf([live('x', 'work'), live('b', 'Home'), live('c', 'Car'), merged('old', 'b')],
         { op: 'create', id: 'new', name: 'Trip' }, { op: 'change', id: 'c', name: 'Bus' }, { op: 'merge', id: 'b', into: 'x' });

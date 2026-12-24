@@ -229,8 +229,16 @@ function refuse(state, { key, op, id, name }, code, other) {
     else console.warn('tags: the server refused a change', op, code);
 }
 
+/** After a server was set back to a backup: what it lacks is made again under the same IDs, before what's waiting. */
+function handInAgain(state, tags) {
+    const has = new Set(tags.map(({ id }) => id));
+    const lost = Object.entries(state.live).filter(([id]) => !has.has(id));
+    state.changes.unshift(...lost.map(([id, tag]) => ({ key: `again ${id}`, op: 'create', id, ...tag })));
+}
+
 /** Takes over the server's list, or what changed in it. */
 export function takeList(state, { revision, complete, tags }) {
+    if (complete && revision < state.revision) handInAgain(state, tags);
     if (complete) state.live = {};
     for (const tag of tags) take(state, tag);
     state.revision = revision;

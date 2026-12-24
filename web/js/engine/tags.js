@@ -298,21 +298,30 @@ export class Tags extends EventTarget {
         }
     }
 
-    /** Another tab may have changed what's stored, or sent some of it, so that's read each time. */
+    /**
+     * Asks before it sends, so it notices a server that was set back to a backup. Another tab may have changed
+     * what's stored, or sent some of it, so that's read each time.
+     */
     async #exchange() {
         const { account } = this;
         await this.#load();
+        if (!this.#state || (!this.#due && this.#state.changes.length === 0)) return;
+        await this.#ask();
         for (let sent; (sent = nextChanges(this.#state?.changes ?? [])).length > 0;) {
             const { results } = await account.call('POST', '/tags', { changes: sent.map(({ key, ...change }) => change) });
-            await this.#write((state) => takeResults(state, sent, results));
             this.#due = true;
+            await this.#write((state) => takeResults(state, sent, results));
         }
-        if (!this.#due || !this.#state) return;
+        if (this.#due && this.#state) await this.#ask();
+    }
+
+    async #ask() {
+        const { account } = this;
         const { revision } = this.#state;
         this.#due = false; // unless there's news while it asks
         try {
             const answer = await account.call('GET', `/tags${revision === null ? '' : `?after=${revision}`}`);
-            if (answer.revision !== revision || answer.complete) await this.#write((state) => takeList(state, answer));
+            await this.#write((state) => takeList(state, answer));
         } catch (err) {
             this.#due = true;
             throw err;

@@ -532,6 +532,53 @@ test('what was changed without a connection counts for what stays when the phone
     }
 });
 
+/** Answers for the server's list of tags with one from a backup, and returns what it's asked and told. */
+function setBack(...tags) {
+    const [asked, list] = [[], tags.map((tag, i) => ({ color: null, pinned: false, merged_into: null, state: 'live', revision: i + 1, ...tag }))];
+    let revision = list.length;
+    h.line.onAny = async (req, res) => {
+        if (!req.url.startsWith('/api/v1/tags')) return false;
+        let answer = { revision, complete: Number(req.url.split('=')[1] ?? Infinity) > revision, tags: list };
+        if (req.method === 'POST') {
+            const parts = [];
+            for await (const part of req) parts.push(part);
+            const { changes } = JSON.parse(Buffer.concat(parts));
+            asked.push(changes.map(({ op, name }) => `${op} ${name}`).sort().join(', '));
+            answer = { results: changes.map(({ op, ...change }) => {
+                let tag = list.find((t) => t.id === change.id);
+                if (!tag) list.push(tag = { color: null, pinned: false, merged_into: null, state: 'live' });
+                if (tag.name === undefined || op === 'change') Object.assign(tag, change, { revision: ++revision });
+                return { tag };
+            }) };
+            answer.revision = revision;
+        } else asked.push('?');
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(answer));
+        return true;
+    };
+    return asked;
+}
+
+test('a server set back to a backup takes no tag away: it gets them again before what is waiting', async () => {
+    const home = await h.household('Desk');
+    const [work] = await make(home, { name: 'work', color: 'red' }, { name: 'trip' }, { name: 'more' }, { name: 'still more' });
+    const page = await h.joined(home);
+    await send(home, await ownId(home), { text: 'a plan', tags: ['work', 'trip'] });
+    await go(page, 'inbox');
+    await hasTags(page, 'a plan', 'work', 'trip');
+    await tagsPage(page);
+    h.cut();
+    await edit(page, 'work', { to: 'office' });
+    const asked = setBack({ id: newId(), name: 'from before' });
+    h.restore();
+    await wake(page);
+    await until('nothing is left to send', async () => asked.length >= 4 && await waiting(page) === 0);
+    assert.deepEqual(asked.slice(0, 4), ['?', 'create more, create still more, create trip, create work', 'change office', '?']);
+    await hasRows(page, 'from before', 'more', 'office', 'still more', 'trip');
+    const [kept] = await records(page, 'received');
+    assert.equal(kept.tagIds[0], work);
+    assert.deepEqual(kept.tags, ['office', 'trip']);
+});
+
 test('a merge that is refused takes no tag away, and is told', async () => {
     const home = await h.household('Desk');
     const [, target] = await make(home, { name: 'old' }, { name: 'new' });
