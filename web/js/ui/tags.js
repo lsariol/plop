@@ -143,6 +143,9 @@ export function createTags({ account, inbox, tags }) {
         return tags.refused.map((refusal) => {
             const dismiss = () => tags.dismiss(refusal);
             const [tag, other] = [refusal.id, refusal.other].map((id) => id && tags.current(id));
+            if (refusal.why === 'unmerged') {
+                return { key: refusal.key, title: `“${tag?.name ?? refusal.name}” wasn't merged`, text: 'The other tag was deleted on another device first, so everything keeps the one it has.', actions: [['OK', dismiss]] };
+            }
             if (refusal.why === 'full' || !tag || !other) {
                 return { key: refusal.key, title: `“${refusal.name}” wasn't kept as a tag`, text: refusal.why === 'full' ? 'You have as many tags as an account can have. Delete or merge some, then add it again.' : 'That name was taken meanwhile.', actions: [['OK', dismiss]] };
             }

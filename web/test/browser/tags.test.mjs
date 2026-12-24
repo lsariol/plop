@@ -532,6 +532,36 @@ test('what was changed without a connection counts for what stays when the phone
     }
 });
 
+test('a merge that is refused takes no tag away, and is told', async () => {
+    const home = await h.household('Desk');
+    const [, target] = await make(home, { name: 'old' }, { name: 'new' });
+    const page = await h.joined(home);
+    await send(home, await ownId(home), { text: 'a plan', tags: ['old'] });
+    await go(page, 'inbox');
+    await hasTags(page, 'a plan', 'old');
+    await tagsPage(page);
+    h.cut();
+    await rowOf(page, 'old').click();
+    await page.click('#tagMerge');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.click('#askYes');
+    await hasRows(page, 'new');
+    await page.click('#backButton');
+    await page.click('#backButton');
+    await hasTags(page, 'a plan', 'new');
+    await tag(page, 'a plan', 'ideas');
+    await hasTags(page, 'a plan', 'new', 'ideas');
+    await change(home, { op: 'delete', id: target });
+    h.restore();
+    await wake(page);
+    await hasTags(page, 'a plan', 'old', 'ideas');
+    const notice = page.locator('#notices .card', { hasText: '“old” wasn\'t merged' });
+    await notice.waitFor();
+    await h.shot(page, 'phone-merge-refused');
+    await notice.getByRole('button', { name: 'OK' }).click();
+    await notice.waitFor({ state: 'detached' });
+});
+
 test('a message that names a tag twice shows it once', async () => {
     const home = await h.household('Desk');
     h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = body.features.filter((f) => f !== 'tags'); });

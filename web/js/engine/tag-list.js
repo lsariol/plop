@@ -204,6 +204,7 @@ export function takeResults(state, sent, results) {
 function refuse(state, { key, op, id, name }, code, other) {
     if (op === 'change' && code === 'conflict') state.refused.push({ key, why: 'taken', id, name, other: other?.id });
     else if (op === 'create' && code === 'quota_full') state.refused.push({ key, why: 'full', name });
+    else if (op === 'merge') state.refused.push({ key, why: 'unmerged', id, name: state.live[id]?.name ?? '' });
     else console.warn('tags: the server refused a change', op, code);
 }
 

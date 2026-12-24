@@ -93,6 +93,15 @@ test('a name that is taken is undone and told; a full list too', () => {
     assert.deepEqual(state.changes, []);
 });
 
+test('a merge into a tag that was deleted meanwhile is told, and changes nothing', () => {
+    const state = listOf([live('a', 'Work'), live('b', 'Home')], { op: 'merge', id: 'a', into: 'b' });
+    assert.equal(nameOf(state, 'a'), 'Home');
+    takeList(state, { revision: 11, complete: false, tags: [deleted('b')] });
+    takeResults(state, [...state.changes], [{ error: { code: 'not_found' } }]);
+    assert.equal(nameOf(state, 'a'), 'Work');
+    assert.deepEqual(state.refused, [{ key: 'k0', why: 'unmerged', id: 'a', name: 'Work' }]);
+});
+
 test('what things keep without the list: names as shown, and IDs only if the server knows them by those names', () => {
     const state = listOf([live('x', 'work'), live('b', 'Home'), live('c', 'Car'), merged('old', 'b')],
         { op: 'create', id: 'new', name: 'Trip' }, { op: 'change', id: 'c', name: 'Bus' }, { op: 'merge', id: 'b', into: 'x' });

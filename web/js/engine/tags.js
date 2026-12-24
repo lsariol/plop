@@ -142,14 +142,16 @@ export class Tags extends EventTarget {
         if (add.length + remove.length === 0) return;
         const named = await this.#idsOf([...(item.tagIds ? [] : item.tags), ...add]);
         const idOf = (name) => named.get(nameKey(cleanName(name)));
-        const off = new Set(remove.map((tag) => tag.id ?? idOf(tag.name)));
         const added = add.map(idOf);
         if (added.includes(undefined)) throw tooMany();
         // One this tab doesn't know yet was put there by another a moment ago, and stays.
         const now = (id) => this.#view.current(id)?.id ?? id;
+        const off = new Set(remove.map((tag) => now(tag.id ?? idOf(tag.name))));
         await this.inbox.changeSaved([item.id], (r) => {
-            const had = (r.tagIds ?? r.tags.map(idOf).filter(Boolean)).map(now);
-            return this.#withTags(r, [...new Set([...had.filter((id) => !off.has(id)), ...added])]);
+            // They're only compared by what they are now: a merge that's waiting may still be refused.
+            const had = (r.tagIds ?? r.tags.map(idOf).filter(Boolean)).filter((id) => !off.has(now(id)));
+            const isHere = new Set(had.map(now));
+            return this.#withTags(r, [...new Set([...had, ...added.filter((id) => !isHere.has(now(id)))])]);
         });
         await this.#write((state) => addUses(state, added));
     }
