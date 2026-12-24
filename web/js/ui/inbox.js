@@ -8,7 +8,7 @@ import { $, announce, ask, busy, el, icon, openDialog, refocus, setError, setTex
 import { createHanding } from './handing.js';
 import { createPictures } from './pictures.js';
 import { createTagField, label } from './tagfield.js';
-import { count, moment, problem, size, when } from './words.js';
+import { count, moment, names, problem, size, when } from './words.js';
 
 /** What's shown at first, of everything and of one item. The rest comes on request. */
 const ITEMS = 40;
@@ -18,6 +18,8 @@ const FILES = 5;
 const LONG_TEXT = 700;
 const LONG_LINES = 12;
 const SAID_FOR = 2_000;
+/** How many things are named before some are deleted. */
+const NAMED = 3;
 /** An ending that says what a file is. Anything longer is part of its name. */
 const ENDING = /\.([a-z0-9]{1,4})$/i;
 const NO_QUERY = { words: '', tag: '', sender: '', kind: '' };
@@ -162,11 +164,18 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         });
     }
 
+    /** Such as "This message and its 2 files are". */
+    function whatItIs({ text, files }) {
+        if (!text) return files.length === 1 ? 'This file is' : `These ${files.length} files are`;
+        return files.length === 0 ? 'This message is' : `This message and its ${files.length === 1 ? 'file' : `${files.length} files`} are`;
+    }
+
     async function remove(items, next) {
-        const [title, text] = items.length === 1
-            ? ['Delete this?', "It's deleted from this device only, and for good."]
-            : [`Delete ${items.length} things?`, "They're deleted from this device only, and for good."];
-        if (!await ask(title, text, 'Delete', true)) return;
+        const called = items.slice(0, NAMED).map((item) => `“${titleOf(item)}”`);
+        if (items.length > NAMED) called.push(`${items.length - NAMED} more`);
+        const [title, what] = items.length === 1 ? [`Delete ${called[0]}?`, whatItIs(items[0])] : [`Delete ${items.length} things?`, `${names(called)} are`];
+        const stays = 'What was saved outside of Plop stays, and so does what is on your other devices.';
+        if (!await ask(title, `${what} deleted from this device for good. ${stays}`, 'Delete', true)) return;
         await inbox.delete(items.map((item) => item.id));
         announce('Deleted');
         render();

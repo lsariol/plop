@@ -141,7 +141,7 @@ test('what the search hides is neither picked, deleted nor counted as seen', asy
     assert.match(await page.locator('#inboxTab .count').innerText(), /^1\s+new$/);
     await h.shot(page, 'phone-search-news');
     await page.click('#selectionDelete');
-    await page.locator('#askTitle', { hasText: 'Delete this?' }).waitFor();
+    await page.locator('#askTitle', { hasText: 'Delete “beach.jpg”?' }).waitFor();
     await page.click('#askYes');
     await page.locator('#nothingText').waitFor();
     await page.click('#nothingClear');
@@ -235,4 +235,35 @@ test('2,000 things: finding stays quick', async (t) => {
     await page.fill('#searchWords', 'number 1990');
     await until('the one', async () => await page.locator('#inboxList .item').count() === 1);
     assert.match(await page.locator('#searchCount').innerText(), /^1 of 20\d\d things$/);
+});
+
+test('before something is deleted, it says what, and what becomes of it', async () => {
+    const { page, from, home } = await filled();
+    const deletes = async (words, title, text) => {
+        await item(page, words).getByRole('button', { name: /^Delete/ }).click();
+        await page.locator('#askTitle').waitFor();
+        assert.deepEqual([await page.locator('#askTitle').innerText(), await page.locator('#askText').innerText()], [title, text]);
+        await page.locator('#askDialog').getByRole('button', { name: 'Cancel' }).click();
+    };
+    const stays = 'What was saved outside of Plop stays, and so does what is on your other devices.';
+    await deletes(MILK, `Delete “${MILK}”?`, `This message is deleted from this device for good. ${stays}`);
+    await deletes(INVOICE, `Delete “${INVOICE}”?`, `This file is deleted from this device for good. ${stays}`);
+    await from(home.pc, { text: `Both of them ${'and more '.repeat(20)}`, files: [{ name: 'a.bin', data: Buffer.from('x') }, { name: 'b.bin', data: Buffer.from('y') }] });
+    await item(page, 'Both of them').waitFor();
+    await deletes('Both of them', 'Delete “a.bin and 1 more”?', `This message and its 2 files are deleted from this device for good. ${stays}`);
+    await page.click('#inboxSelect');
+    for (const words of [MILK, INVOICE, 'Both of them']) await item(page, words).locator('.pick input').check();
+    await h.shot(page, 'phone-selected');
+    await page.click('#selectionDelete');
+    await page.locator('#askTitle', { hasText: 'Delete 3 things?' }).waitFor();
+    const text = await page.locator('#askText').innerText();
+    for (const title of ['a.bin and 1 more', INVOICE, MILK]) assert.ok(text.includes(`“${title}”`), text);
+    assert.ok(text.endsWith(`” are deleted from this device for good. ${stays}`), text);
+    await h.shot(page, 'phone-delete-several', false);
+    await page.locator('#askDialog').getByRole('button', { name: 'Cancel' }).click();
+    await page.click('#selectionAll');
+    await page.click('#selectionDelete');
+    await page.locator('#askText', { hasText: ' and 3 more are deleted' }).waitFor();
+    await page.click('#askYes');
+    await until('all gone', async () => await page.locator('#inboxList .item').count() === 0);
 });
