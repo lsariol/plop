@@ -22,6 +22,7 @@ Tags are the same on all your devices, and the web app's Inbox shows what's in i
 
 - A device that was tapped as the destination stays chosen when another one is added.
 - A device that went offline while the list of devices was loading no longer stays "Online".
+- When the receiving device is removed in the middle of a send, the send says so and no longer offers to try again.
 
 ## v0.6.0 (2026-12-23)
 
