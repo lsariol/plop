@@ -95,7 +95,8 @@ class Send {
     /** How it got there: by which route, what compression saved, how many pieces had to be sent again, and the last problem on the way. */
     get how() {
         if (!this.transfer) return this.record.how;
-        const { pieces, saved, repeated, problem } = this.transfer;
+        const { pieces, tried, done, repeated, problem } = this.transfer;
+        const saved = [...tried].reduce((sum, [chunk, less]) => sum + (done.has(chunk) ? less : 0), 0);
         return { route: pieces.length > 0 ? 'server' : null, saved, repeated, problem };
     }
 
@@ -109,7 +110,7 @@ class Send {
         const done = this.content.files.map((file) => (this.state === 'sending' ? 0 : file.size));
         if (this.state !== 'sending') return done;
         for (const { chunk, file, length } of this.transfer?.pieces ?? []) {
-            done[file] += this.transfer.done.has(chunk) ? length : this.#underway.get(chunk)?.done ?? 0;
+            done[file] += this.transfer.done.has(chunk) ? length : Math.min(this.#underway.get(chunk)?.done ?? 0, length - 1); // it's done only once the server has it
         }
         return done;
     }
@@ -140,7 +141,7 @@ class Send {
         const manifestHash = b64(await sha256(sealedManifest));
         signal.throwIfAborted();
         this.transfer = {
-            id, sealer, pieces, hashes: [], done: new Set(), created: false, tried: new Set(), saved: 0, repeated: 0, problem: null,
+            id, sealer, pieces, hashes: [], done: new Set(), created: false, tried: new Map(), repeated: 0, problem: null,
             compress: files.map((f) => worthCompressing(f) && destination.capabilities.codecs.includes('gzip') && 'CompressionStream' in window),
             request: {
                 id, destination_id: destination.id, key_no: destination.key_no, sealed_key: b64(sealedKey),
@@ -194,7 +195,7 @@ class Send {
         const digest = await sha256(sealed);
         signal.throwIfAborted();
         if (tried.has(piece.chunk)) transfer.repeated++;
-        tried.add(piece.chunk);
+        tried.set(piece.chunk, mostSealed(piece) - sealed.length);
         const onSent = (part) => {
             const sent = part * sealed.length;
             this.#sent += sent - (this.#underway.get(piece.chunk)?.sent ?? 0);
@@ -209,7 +210,6 @@ class Send {
             if (!done.has(piece.chunk)) {
                 done.add(piece.chunk);
                 this.#uploaded += piece.length;
-                transfer.saved += mostSealed(piece) - sealed.length;
             }
         } finally {
             this.#underway.delete(piece.chunk);

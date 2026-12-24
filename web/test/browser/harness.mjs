@@ -85,7 +85,7 @@ const proxy = http.createServer(async (req, res) => {
     if (line.slowPage && req.url === '/app') await sleep(line.slowPage);
     if (req.method === 'PUT' && req.url.includes('/chunks/')) {
         line.chunkPuts++;
-        if (line.onChunk?.(req, res)) return;
+        if (await line.onChunk?.(req, res)) return;
     }
     const up = http.request({ host: '127.0.0.1', port: SERVER, method: req.method, path: req.url, headers: { ...req.headers, 'cf-connecting-ip': ip() } }, (answer) => {
         res.writeHead(answer.statusCode, answer.headers);

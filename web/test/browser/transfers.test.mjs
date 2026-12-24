@@ -2,6 +2,7 @@
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import * as h from './harness.mjs';
 import { activity, go, own, kept, ownId, receipt, records, send as sendHere, until } from './receive.mjs';
 
@@ -292,7 +293,10 @@ test('a tap shows how far each file is, and later how it got there', async () =>
     const page = await h.joined(home);
     h.line.rate = 1e6;
     let failed = 0;
-    h.line.onChunk = (req, res) => {
+    let letGo;
+    const looked = new Promise((ok) => { letGo = ok; });
+    h.line.onChunk = async (req, res) => {
+        if (req.url.endsWith('/chunks/5')) await looked; // so it's still on its way
         if (failed > 0 || !req.url.endsWith('/chunks/1')) return false;
         failed++;
         req.resume();
@@ -310,9 +314,11 @@ test('a tap shows how far each file is, and later how it got there', async () =>
     await until('the first file to be done', async () => /notes\.txt\s+Done/.test(await row.locator('.parts').innerText()), 40_000);
     await until('its speed', async () => /left, .* [KM]B\/s/.test(await row.locator('.pace').innerText()), 40_000);
     await h.shot(page, 'phone-details');
+    await until('all but the last piece', async () => uploads().length >= 6);
     assert.match(await row.locator('.parts').innerText(), /film\.bin\s+[\d.]+ \w+ of 21 MB/);
     assert.match(await row.locator('.facts').innerText(), /Now\s+Moving[\s\S]*Sent\s+[\d.]+ MB of 25 MB/);
     h.line.rate = 0;
+    letGo();
     await h.received(home.pc);
     await until('it to be delivered', async () => /Delivered/.test(await row.innerText()));
     assert.equal(await opener.getAttribute('aria-expanded'), 'true');
@@ -329,4 +335,25 @@ test('a tap shows how far each file is, and later how it got there', async () =>
     await go(page, 'activity');
     await opener.click();
     assert.match(await row.locator('.facts').innerText(), /Compression saved/);
+});
+
+test('what compression saved counts too when the answer about a piece got lost', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    let lost = 0;
+    h.line.onChunk = async (req, res) => {
+        if (lost > 0 || !req.url.endsWith('/chunks/0')) return false;
+        lost++;
+        await new Promise((ok, no) => {
+            req.pipe(http.request({ port: h.PORT + 1, method: 'PUT', path: req.url, headers: { ...req.headers, 'cf-connecting-ip': '10.1.2.3' } }, (taken) => { taken.resume().on('end', ok); }).on('error', no));
+        });
+        return refuse(res, 502, 'internal'); // a connection that breaks is tried again by the browser itself
+    };
+    await send(page, { files: [{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the same line again\n'.repeat(200_000)) }] });
+    await h.received(home.pc);
+    await go(page, 'activity');
+    await shows(page, 'notes.txt', /Delivered/);
+    assert.equal(uploads().length, 1, 'the server had it already');
+    await activity(page, 'notes.txt').locator('.row-open').click();
+    assert.match(await activity(page, 'notes.txt').locator('.facts').innerText(), /Compression saved\s+[34](\.\d)? MB/);
 });
