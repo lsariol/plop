@@ -45,6 +45,12 @@ const measure = () => {
     return out;
 };
 
+/** Waits until buttons have faded to the colors they're to have. */
+const faded = async () => {
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+    await Promise.allSettled(document.getAnimations().map((a) => a.finished));
+};
+
 for (const scale of [100, 200]) {
     test(`the newer screens at 320 px, text at ${scale}%`, async () => {
         const home = await h.household('A computer with quite a long name in the office');
@@ -57,7 +63,7 @@ for (const scale of [100, 200]) {
         const check = async (where) => {
             for (const colorScheme of ['light', 'dark']) {
                 await page.emulateMedia({ colorScheme });
-                await h.sleep(200); // buttons fade
+                await page.evaluate(faded);
                 assert.deepEqual(await page.evaluate(measure), [], `${where}, ${colorScheme}`);
             }
             await h.shot(page, `narrow-${where}-${scale}`);

@@ -18,11 +18,13 @@ const serve = async (version) => {
     await h.startServer(version);
 };
 const release = (page) => page.locator('meta[name="plop-version"]').getAttribute('content');
+/** Waits for a version. When the server is slow, the one before shows first and then loads the page again. */
+const isAt = (page, version) => page.locator(`meta[name="plop-version"][content="${version}"]`).waitFor({ state: 'attached' });
 async function reopen(page, version) {
     await page.goto('about:blank');
     await page.goto(`${h.ORIGIN}/app`);
+    await isAt(page, version);
     await page.locator('.destination').first().waitFor();
-    assert.equal(await release(page), version);
 }
 const listed = async (home) => (await home.pc.do('tags')).tags.filter((t) => t.state === 'live');
 const change = (home, ...changes) => home.pc.do('change-tags', { body: JSON.stringify({ changes }) });
@@ -161,6 +163,7 @@ test('signed out in v0.6.0, which leaves the list behind: the next account sees 
     await serve(NOW);
     await page.goto('about:blank');
     await page.goto(`${h.ORIGIN}/app`);
+    await isAt(page, '0.7.0');
     const other = await h.household('Other');
     await h.joinByPassword(other, page);
     await page.click('#settingsButton');

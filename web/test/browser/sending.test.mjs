@@ -24,7 +24,7 @@ after(h.teardown);
 beforeEach(() => { h.complaints.length = 0; });
 afterEach(async () => {
     h.restore();
-    Object.assign(h.line, { rate: 0, onChunk: null, onAny: null });
+    Object.assign(h.line, { rate: 0, onChunk: null, onAny: null, quiet: false });
     assert.deepEqual(h.complaints, []);
     for (const c of h.browser.contexts()) await c.close();
 });
@@ -140,6 +140,7 @@ test('cancel in the middle', async () => {
     h.line.rate = 4e6;
     await send(page, { text: 'never mind', files: [file('cut.bin', 60)] });
     await state(page, /[1-9]\d*%/);
+    h.line.rate = 1e5; // so it isn't done before the tap, however long the pictures take
     await h.shot(page, 'phone-sending');
     await h.pane(page, 'activity');
     await page.getByRole('button', { name: 'Cancel' }).click();
@@ -217,6 +218,23 @@ test('the destination is removed in the middle', async () => {
     await home.pc.do('revoke', { device: laptop.id });
     await state(page, 'that device was removed from your account');
     await h.shot(page, 'phone-destination-removed');
+});
+
+test('the destination is removed in the middle, and the upload hears of it before the page does', async () => {
+    const home = await h.household();
+    const laptop = await h.scanIn(home.pc, 'Laptop');
+    const page = await h.joined(home);
+    await page.locator('.destination', { hasText: 'Laptop' }).click();
+    h.line.rate = 3e6;
+    await send(page, { files: [file('cut.bin', 60)] });
+    await state(page, /[1-9]\d*%/);
+    h.line.quiet = true;
+    h.hangUp();
+    await home.pc.do('revoke', { device: laptop.id });
+    h.line.rate = 0;
+    await state(page, "Didn't send");
+    await state(page, 'that device was removed from your account');
+    assert.equal(await page.getByRole('button', { name: 'Send again' }).count(), 0);
 });
 
 test('quota full, and more than fits at all', async () => {
