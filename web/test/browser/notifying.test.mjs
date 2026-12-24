@@ -130,6 +130,9 @@ test('whoever had them on is offered them when the device is added again', only,
     await scan(home, page);
     await page.click('#notifyYes');
     await inside(page);
+    await page.evaluate(() => localStorage.setItem('plop-offer-notifications', 'no')); // as v0.6.0 left it after turning them on
+    await page.reload();
+    await settled(page);
     await home.pc.do('revoke', { device: await ownId(home) });
     await page.locator('#signInView').waitFor();
     await usePassword(home, page);

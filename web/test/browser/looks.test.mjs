@@ -68,14 +68,12 @@ for (const scale of [100, 200]) {
         const { link } = await home.pc.do('invite');
         await page.goto(h.ORIGIN + link);
         await page.locator('#iphoneHere').click();
-        if (isChromium) {
-            await page.locator('#notifyAsk').waitFor();
-            await check('notify');
-            await page.reload(); // no answer, so there's a card now
-            await page.locator('#notices .card', { hasText: 'Hear about it' }).waitFor();
-            await check('notify-card');
-            await page.getByRole('button', { name: 'Not now' }).click();
-        }
+        await page.locator('#notifyAsk').waitFor();
+        await check('notify');
+        await page.reload(); // no answer, so there's a card now
+        await page.locator('#notices .card', { hasText: 'Hear about it' }).waitFor();
+        await check('notify-card');
+        await page.getByRole('button', { name: 'Not now' }).click();
         await page.locator('.destination:visible').first().waitFor();
         await until('the tags', async () => await page.locator('#tagList button').count() === 6);
         await page.locator('#tagList button').first().click();
