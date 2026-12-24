@@ -32,9 +32,6 @@ const byName = (a, b) => a.name.localeCompare(b.name);
 /** What's kept of an account's tags. `revision` is the server's, or null before it was asked. */
 export const emptyList = (account) => ({ account, revision: null, live: {}, merged: {}, changes: [], refused: [], uses: {} });
 
-/** The IDs of tags the server doesn't know yet. */
-export const madeHere = (state) => new Set((state?.changes ?? []).filter(({ op }) => op === 'create').map(({ id }) => id));
-
 // ─── What it comes to ─────────────────────────────────────────────────────
 
 /** The tags as they'll be once the server has carried out what's still to be sent. */
@@ -146,6 +143,20 @@ export function addUses(state, ids, at = Date.now()) {
         const latest = Math.max(at, last);
         state.uses[id] = { score: score * decay(last, latest) + decay(at, latest), at: latest };
     }
+}
+
+/**
+ * What things here keep of their tags when this list is erased: the names as shown, and the IDs if the
+ * server knows them all by those names. Else the names are all they'll be found by.
+ */
+export function withoutList(state) {
+    const view = new TagView(state);
+    return ({ tags, tagIds }) => {
+        if (!tagIds || (!view.isKnown && !tagIds.some((id) => view.current(id)))) return { tags, tagIds };
+        const shown = view.of({ tags, tagIds });
+        const isAnswered = shown.every(({ id, name }) => state.live[id]?.name === name);
+        return { tags: shown.map(({ name }) => name), tagIds: isAnswered ? shown.map(({ id }) => id) : undefined };
+    };
 }
 
 // ─── The server's answers ─────────────────────────────────────────────────

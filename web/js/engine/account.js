@@ -9,7 +9,7 @@ import { removeAllFiles, removeFiles } from './files.js';
 import { keysAreValid, makeKeys, openKeys } from './keys.js';
 import { joinToken } from './pairing.js';
 import { platform } from './platform.js';
-import { madeHere } from './tag-list.js';
+import { withoutList } from './tag-list.js';
 import { lostWithout, makeStatement, statementIsValid, statementKey, trustedBy } from './trust.js';
 
 const KEYS_LOCK = 'plop-keys';
@@ -299,11 +299,10 @@ export class Account extends EventTarget {
 
     /** Leaves only what arrived whole. The IDs of the rest aren't needed: a removed device comes back as another. */
     async #dropUnfinished() {
-        // Only this device knows these tags, and it's about to forget them. Then their names are what's left.
-        const unknown = madeHere(await database.get('tags'));
-        const tagsOf = ({ tagIds }) => (tagIds?.some((id) => unknown.has(id)) ? undefined : tagIds);
+        const list = await database.get('tags'); // it's about to be erased
+        const tagsOf = list ? withoutList(list) : () => ({});
         for (const { id } of await database.allReceived()) {
-            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true, move: undefined, tagIds: tagsOf(r) }));
+            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true, move: undefined, ...tagsOf(r) }));
             if (!left) await removeFiles(id);
         }
     }

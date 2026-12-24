@@ -454,6 +454,84 @@ test('a server that has no list yet: tags go on as names, and join the list once
     await hasTags(page, 'a plan', 'work');
 });
 
+// ─── When something goes wrong ────────────────────────────────────────────
+
+/** Puts tags on something in the Inbox by typing their names. */
+async function tag(page, words, ...names) {
+    await item(page, words).getByRole('button', { name: /^Tags of/ }).click();
+    for (const name of names) {
+        await page.fill('#itemTag', name);
+        await page.press('#itemTag', 'Enter');
+    }
+    await page.click('#itemTagsSave');
+    await page.locator('#itemTagsDialog').waitFor({ state: 'hidden' });
+}
+/** Removes the phone, which keeps its Inbox, and shows that. */
+async function removed(home, page, id) {
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    h.restore();
+    await wake(page);
+    await page.locator('#signInWhy').waitFor(); // it moves the button down
+    await page.click('#keptShow');
+}
+async function added(home, page) {
+    await page.click('#backButton');
+    await h.joinByPassword(home, page);
+    await go(page, 'inbox');
+}
+
+test('a tag another device was faster with is still there after the phone was removed and added again', async () => {
+    const home = await h.household('Desk');
+    const page = await h.joined(home);
+    const id = await ownId(home);
+    await send(home, id, { text: 'a plan' });
+    await go(page, 'inbox');
+    await item(page, 'a plan').waitFor();
+    h.cut();
+    await tag(page, 'a plan', 'Ideas');
+    await make(home, { name: 'ideas', color: 'purple' });
+    h.restore();
+    await wake(page);
+    await hasTags(page, 'a plan', 'ideas');
+    await until('nothing is left to send', async () => await waiting(page) === 0);
+    await removed(home, page, id);
+    await hasTags(page, 'a plan', 'ideas');
+    await added(home, page);
+    await until('its color is back', async () => await item(page, 'a plan').locator('.item-tags .dot.purple').count() === 1);
+    await hasTags(page, 'a plan', 'ideas');
+    assert.deepEqual(await listed(home), [['ideas', 'purple', false]]);
+});
+
+test('what was changed without a connection counts for what stays when the phone is removed', async () => {
+    const home = await h.household('Desk');
+    await make(home, { name: 'work' }, { name: 'old' }, { name: 'new' }, { name: 'gone' });
+    const page = await h.joined(home);
+    const id = await ownId(home);
+    await send(home, id, { text: 'a plan', tags: ['work', 'gone'] });
+    await send(home, id, { text: 'a cake', tags: ['old'] });
+    await go(page, 'inbox');
+    await hasTags(page, 'a plan', 'work', 'gone');
+    await hasTags(page, 'a cake', 'old');
+    await tagsPage(page);
+    h.cut();
+    await edit(page, 'work', { to: 'office' });
+    await rowOf(page, 'gone').click();
+    await page.click('#tagDelete');
+    await page.click('#askYes');
+    await rowOf(page, 'old').click();
+    await page.click('#tagMerge');
+    await page.locator('#mergeInto').selectOption({ label: 'new' });
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.click('#askYes');
+    await hasRows(page, 'new', 'office');
+    await removed(home, page, id);
+    for (const see of [async () => {}, () => added(home, page)]) {
+        await see();
+        await hasTags(page, 'a plan', 'office');
+        await hasTags(page, 'a cake', 'new');
+    }
+});
+
 test('a message that names a tag twice shows it once', async () => {
     const home = await h.household('Desk');
     h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = body.features.filter((f) => f !== 'tags'); });

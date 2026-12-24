@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { TagView, addUses, cleanName, emptyList, madeHere, nameKey, nextChanges, takeList, takeResults } from '../js/engine/tag-list.js';
+import { TagView, addUses, cleanName, emptyList, nameKey, nextChanges, takeList, takeResults, withoutList } from '../js/engine/tag-list.js';
 
 const DAY = 24 * 3600_000;
 const live = (id, name, more) => ({ id, name, color: null, pinned: false, state: 'live', merged_into: null, ...more });
@@ -44,8 +44,6 @@ test('changes that were not sent yet are laid over what the server said', () => 
     // What the server says meanwhile lies under them.
     takeList(state, { revision: 11, complete: false, tags: [live('a', 'Office', { color: 'red' })] });
     assert.deepEqual(new TagView(state).current('a'), { id: 'a', name: 'Job', color: 'red', pinned: true });
-    assert.deepEqual([...madeHere(state)], ['d']);
-    assert.deepEqual([...madeHere(undefined)], []);
 });
 
 test('nothing is laid over that the server would refuse or that comes too late', () => {
@@ -93,6 +91,23 @@ test('a name that is taken is undone and told; a full list too', () => {
     assert.deepEqual(names(state), ['garden', 'Home', 'Work']);
     assert.deepEqual(state.refused, [{ key: 'k0', why: 'taken', id: 'a', name: 'Garden', other: 'z' }, { key: 'k1', why: 'full', name: 'One more' }]);
     assert.deepEqual(state.changes, []);
+});
+
+test('what things keep without the list: names as shown, and IDs only if the server knows them by those names', () => {
+    const state = listOf([live('x', 'work'), live('b', 'Home'), live('c', 'Car'), merged('old', 'b')],
+        { op: 'create', id: 'new', name: 'Trip' }, { op: 'change', id: 'c', name: 'Bus' }, { op: 'merge', id: 'b', into: 'x' });
+    state.merged.mine = 'x'; // made here, but another device was faster
+    const keep = withoutList(state);
+    for (const [tagIds, tags, ids] of [
+        [['mine'], ['work'], ['x']],
+        [['mine', 'x', 'old', 'b'], ['work'], ['x']],
+        [['x', 'new'], ['work', 'Trip'], undefined],
+        [['c'], ['Bus'], undefined],
+        [['gone'], [], []],
+    ]) assert.deepEqual(keep({ tags: ['as it was'], tagIds }), { tags, tagIds: ids }, tagIds.join());
+    assert.deepEqual(keep({ tags: ['a name'] }), { tags: ['a name'], tagIds: undefined });
+    // Before the server's list was here, IDs from an earlier time can't be judged.
+    assert.deepEqual(withoutList(emptyList('me'))({ tags: ['a name'], tagIds: ['a'] }), { tags: ['a name'], tagIds: ['a'] });
 });
 
 test('the same name twice on one thing is one tag', () => {
