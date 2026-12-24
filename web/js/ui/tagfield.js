@@ -117,8 +117,14 @@ export function createTagField({ tags, chips, input, suggestions, onChange }) {
         }
     });
     input.addEventListener('blur', commit);
-    // Without this a tap on a suggestion would first leave the input, which takes what's typed so far as a tag.
-    suggestions.addEventListener('mousedown', (event) => event.preventDefault());
+    // A tap would first leave the input. That takes what's typed so far as a tag and closes the suggestions,
+    // which moves a button away from under the finger. So the input is left only once the tap has arrived.
+    input.form.addEventListener('mousedown', (event) => {
+        if (document.activeElement === input && event.target.closest('button, label, .suggestions')) event.preventDefault();
+    });
+    input.form.addEventListener('click', ({ target }) => {
+        if (document.activeElement === input) target.closest('button')?.focus();
+    });
 
     return {
         commit,

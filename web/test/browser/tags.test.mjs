@@ -579,6 +579,30 @@ test('a server set back to a backup takes no tag away: it gets them again before
     assert.deepEqual(kept.tags, ['office', 'trip']);
 });
 
+test('a tap on Send takes what is typed as a tag, and is no lost tap; the same goes for Save', async () => {
+    const home = await h.household('Desk');
+    await make(home, { name: 'recipes' }, { name: 'records' }, { name: 'receipts' }, { name: 'recital' });
+    const page = await h.joined(home, { viewport: { width: 390, height: 1200 } }); // nothing scrolls, so the button moves
+    await showsChips(page, 'receipts', 'recipes', 'recital');
+    await page.locator('#message').fill('a cake');
+    await page.locator('#tag').tap();
+    await page.locator('#tag').pressSequentially('rec');
+    await page.locator('#tagSuggestions li').nth(4).waitFor();
+    await page.locator('#sendButton').tap();
+    assert.deepEqual((await h.received(home.pc))[0].tags, ['rec']);
+    assert.notEqual(await page.evaluate(() => document.activeElement.id), 'tag', 'a phone’s keyboard goes away');
+
+    await send(home, await ownId(home), { text: 'a plan' });
+    await go(page, 'inbox');
+    await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).tap();
+    await page.locator('#itemTag').tap();
+    await page.locator('#itemTag').pressSequentially('reci');
+    await page.locator('#itemTagSuggestions li').nth(2).waitFor();
+    await page.locator('#itemTagsSave').tap();
+    await page.locator('#itemTagsDialog').waitFor({ state: 'hidden', timeout: 5000 });
+    await hasTags(page, 'a plan', 'reci');
+});
+
 test('when the Inbox can’t be written, its tags wait instead of trying without a pause', async () => {
     const home = await h.household('Desk');
     await make(home, { name: 'work' });
