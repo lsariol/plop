@@ -13,6 +13,8 @@ const KEPT = 'tags';
 const LOCK = 'plop-tags';
 const CHANNEL = 'plop-tags';
 const TRY_AGAIN = 30_000;
+/** A server asks for less than this. A longer wait means that the clock was changed. */
+const LONGEST_WAIT = 3600_000;
 
 const inTurn = (act) => (navigator.locks ? navigator.locks.request(LOCK, act) : act());
 const newId = () => b64(randomBytes(16));
@@ -301,13 +303,25 @@ export class Tags extends EventTarget {
             const { phase, features } = this.account;
             if (phase !== 'ready' || !features.includes('tags')) return;
             try {
-                await inTurn(() => this.#exchange());
+                await inTurn(() => this.#exchange().catch((err) => this.#failed(err)));
             } catch (err) {
                 this.#again = false;
-                if (!(err instanceof ApiError)) console.error(err);
-                else if (err.temporary) this.#later = setTimeout(() => this.sync(), Math.max(TRY_AGAIN, err.retryAfter));
+                console.error(err);
             }
         }
+    }
+
+    /** Tries again later. When the server says how long to leave it alone, that's noted for every tab before another one's turn. */
+    async #failed(err) {
+        if (!(err instanceof ApiError)) throw err;
+        this.#again = false;
+        if (err.temporary) this.#syncIn(Math.max(TRY_AGAIN, err.retryAfter));
+        if (err.retryAfter > 0) await this.#write((state) => { state.notBefore = Date.now() + err.retryAfter; });
+    }
+
+    #syncIn(ms) {
+        clearTimeout(this.#later);
+        this.#later = setTimeout(() => this.sync(), ms);
     }
 
     /**
@@ -318,6 +332,8 @@ export class Tags extends EventTarget {
         const { account } = this;
         await this.#load();
         if (!this.#state || (!this.#due && this.#state.changes.length === 0)) return;
+        const wait = (this.#state.notBefore ?? 0) - Date.now();
+        if (wait > 0 && wait <= LONGEST_WAIT) return this.#syncIn(wait);
         await this.#ask();
         for (let sent; (sent = nextChanges(this.#state?.changes ?? [])).length > 0;) {
             const { results } = await account.call('POST', '/tags', { changes: sent.map(({ key, ...change }) => change) });

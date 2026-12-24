@@ -641,6 +641,41 @@ test('a merge that is refused takes no tag away, and is told', async () => {
     await notice.waitFor({ state: 'detached' });
 });
 
+test('told to wait, no way of asking the server goes before that time', async () => {
+    const home = await h.household('Desk');
+    await make(home, { name: 'work' });
+    const page = await h.joined(home);
+    const other = await page.context().newPage();
+    await other.goto(`${h.ORIGIN}/app`);
+    for (const tab of [page, other]) {
+        await tagsPage(tab);
+        await hasRows(tab, 'work');
+    }
+    await h.sleep(1000);
+    let asked = 0;
+    let refusing = true;
+    h.line.onAny = async (req, res) => {
+        if (!req.url.startsWith('/api/v1/tags')) return false;
+        asked++;
+        if (refusing) res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '9' }).end('{"error":{"code":"rate_limited","message":"Too often."}}');
+        return refusing;
+    };
+    await makeHere(page, 'one');
+    await until('it asked', () => asked === 1);
+    const until9 = Date.now() + 9000;
+    await makeHere(page, 'two');
+    await makeHere(other, 'three');
+    await Promise.all([wake(page), wake(other)]);
+    await make(home, { name: 'elsewhere' });
+    h.hangUp();
+    await h.sleep(Math.max(0, until9 - Date.now() - 1500));
+    assert.equal(asked, 1);
+    refusing = false;
+    await h.sleep(2500);
+    await Promise.all([wake(page), makeHere(page, 'four')]);
+    await until('the server has them', async () => (await listed(home)).length === 6);
+});
+
 test('with 500 tags, a new name stays on what came with it, and joins the list once there is room', async () => {
     const home = await h.household('Desk');
     const ids = [];
