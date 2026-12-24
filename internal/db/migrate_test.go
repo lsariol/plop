@@ -211,7 +211,7 @@ func TestMigrationDropsTheOlderAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"accounts", "device_sessions", "devices", "goose_db_version", "invites", "pairing_messages", "pairings",
-		"push_subscriptions", "statements", "transfer_chunks", "transfers", "users"}
+		"push_subscriptions", "statements", "tags", "transfer_chunks", "transfers", "users"}
 	if fmt.Sprint(tables) != fmt.Sprint(want) {
 		t.Errorf("tables = %v\nwant     %v", tables, want)
 	}
@@ -223,6 +223,65 @@ func TestMigrationDropsTheOlderAPI(t *testing.T) {
 		       (SELECT count(*) FROM plop.transfers WHERE state = 'ready' AND NOT pushed)`,
 	).Scan(&users, &devices, &sessions, &transfers); err != nil || users != 2 || devices != 2 || sessions != 2 || transfers != 1 {
 		t.Errorf("left: %d users, %d devices, %d sessions, %d transfers (%v); want 2, 2, 2 and 1", users, devices, sessions, transfers, err)
+	}
+}
+
+// v0.6.0 reads and writes accounts as before once tags are there, since a rollback runs it on the newer schema.
+func TestMigrationAddsTagsBesideV060(t *testing.T) {
+	pool, dsn := freshSchema(t)
+	ctx := context.Background()
+	account, first, second := []byte("account-account-"), []byte("device-1-device-"), []byte("device-2-device-")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	// As v0.6.0 writes them.
+	addAccount := func(id []byte, username string) {
+		t.Helper()
+		exec(`INSERT INTO plop.users (username, password_hash) VALUES ($1, 'x')`, username)
+		exec(`INSERT INTO plop.accounts (id, username) VALUES ($1, $2) ON CONFLICT (username) DO NOTHING`, id, username)
+	}
+	migrateTo(t, dsn, 16)
+	addAccount(account, "kept")
+	for _, id := range [][]byte{first, second} {
+		exec(`INSERT INTO plop.devices (account_id, id, kind, platform, name, state, sign_pub, enc_pub, key_no, key_sig, capabilities, created_at, last_seen_at)
+			VALUES ($1, $2, 'web', 'ios', 'phone', 'trusted', 's', 'e', 1, 'k', '{}', now(), now())`, account, id)
+	}
+	exec(`UPDATE plop.accounts SET default_destination = $2, hold_seconds = 60 WHERE id = $1`, account, second)
+	exec(`INSERT INTO plop.statements (account_id, kind, by_id, subject_id, by_sign_pub, issued_at, sig, received_at, keep_received)
+		VALUES ($1, 'approval', $2, $3, 's', 1, 's', now(), false)`, account, first, second)
+
+	if err := Migrate(ctx, dsn, slog.Default()); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	var hold, revision, forgotten, devices, statements int
+	var to []byte
+	if err := pool.QueryRow(ctx, `
+		SELECT hold_seconds, default_destination, tags_revision, tags_forgotten,
+		       (SELECT count(*) FROM plop.devices WHERE state = 'trusted'), (SELECT count(*) FROM plop.statements)
+		  FROM plop.accounts WHERE id = $1`, account,
+	).Scan(&hold, &to, &revision, &forgotten, &devices, &statements); err != nil {
+		t.Fatal(err)
+	}
+	if hold != 60 || string(to) != string(second) || revision != 0 || forgotten != 0 || devices != 2 || statements != 1 {
+		t.Errorf("after the migration: hold %d, default %q, revisions %d and %d, %d devices, %d statements",
+			hold, to, revision, forgotten, devices, statements)
+	}
+
+	// v0.6.0 again, beside tags made by the newer release.
+	exec(`INSERT INTO plop.tags (account_id, id, name, lower_name, pinned, state, revision, changed_at)
+		VALUES ($1, $2, 'Work', 'work', false, 'live', 1, now())`, account, first)
+	exec(`INSERT INTO plop.tags (account_id, id, name, lower_name, pinned, state, merged_into, revision, changed_at)
+		VALUES ($1, $2, 'Job', 'job', false, 'merged', $3, 2, now())`, account, second, first)
+	addAccount([]byte("another-another-"), "new")
+	exec(`UPDATE plop.accounts SET reset_at = now(), reset_code_hash = 'c', reset_code_expires_at = now() WHERE id = $1`, account)
+	exec(`DELETE FROM plop.devices WHERE account_id = $1`, account)
+	exec(`DELETE FROM plop.users WHERE username = 'kept'`)
+	var accounts, tags int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM plop.accounts), (SELECT count(*) FROM plop.tags)`).Scan(&accounts, &tags); err != nil || accounts != 1 || tags != 0 {
+		t.Errorf("after deleting a user: %d accounts, %d tags (%v), want 1 and 0", accounts, tags, err)
 	}
 }
 
