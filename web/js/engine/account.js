@@ -9,6 +9,7 @@ import { removeAllFiles, removeFiles } from './files.js';
 import { keysAreValid, makeKeys, openKeys } from './keys.js';
 import { joinToken } from './pairing.js';
 import { platform } from './platform.js';
+import { madeHere } from './tag-list.js';
 import { lostWithout, makeStatement, statementIsValid, statementKey, trustedBy } from './trust.js';
 
 const KEYS_LOCK = 'plop-keys';
@@ -27,8 +28,8 @@ export function shortId(id) {
 /**
  * Dispatches "change" whenever something shown may have changed, "connected" each time it's in touch
  * with the server again, "displaced" when another tab took over the connection, "forgotten" when its
- * data was erased, "replaced" when another tab changed its keys, and "transfer" and "pairing" for those
- * events.
+ * data was erased, "replaced" when another tab changed its keys, and "transfer", "pairing" and "tags" for
+ * those events.
  */
 export class Account extends EventTarget {
     phase = 'starting'; // then 'signed-out', 'waiting' or 'ready'
@@ -298,8 +299,11 @@ export class Account extends EventTarget {
 
     /** Leaves only what arrived whole. The IDs of the rest aren't needed: a removed device comes back as another. */
     async #dropUnfinished() {
+        // Only this device knows these tags, and it's about to forget them. Then their names are what's left.
+        const unknown = madeHere(await database.get('tags'));
+        const tagsOf = ({ tagIds }) => (tagIds?.some((id) => unknown.has(id)) ? undefined : tagIds);
         for (const { id } of await database.allReceived()) {
-            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true, move: undefined }));
+            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true, move: undefined, tagIds: tagsOf(r) }));
             if (!left) await removeFiles(id);
         }
     }
@@ -434,6 +438,7 @@ export class Account extends EventTarget {
             }
             case 'transfer':
             case 'pairing':
+            case 'tags':
                 this.dispatchEvent(new CustomEvent(message.type, { detail: message }));
                 break;
         }

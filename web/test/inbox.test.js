@@ -5,7 +5,7 @@ import { sameCapabilities } from '../js/engine/capabilities.js';
 import { defaultDestination, hasDefaults } from '../js/engine/destinations.js';
 import { Slots } from '../js/engine/slots.js';
 import { isPicture, isVideo, safeType, summary, titleOf } from '../js/engine/summary.js';
-import { findLinks } from '../js/ui/links.js';
+import { findLinks } from '../js/engine/links.js';
 
 test('where a new send goes', () => {
     const account = (own, common, ...receivers) => ({

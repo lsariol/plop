@@ -300,6 +300,12 @@ export class Outbox extends EventTarget {
         return record.key;
     }
 
+    /** Notes which of the account's tags a send has. Another tab may be sending it, so nothing else of it is stored. */
+    async setTags(send, tagIds) {
+        send.record.tagIds = tagIds;
+        await database.noteInSend(send.key, { tagIds });
+    }
+
     /** Sends a failed one again, as a new transfer. */
     async retry(send) {
         if (!send.canRetry || send.state === 'sending') return;

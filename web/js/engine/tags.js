@@ -1,0 +1,315 @@
+// The account's tags: the same list on every device, which this one can also change without a connection.
+// What's in the Inbox and what was sent keep the IDs of their tags (`tagIds`). Beside them are the names
+// (`tags`), which are all there is before the list is known, and after this device was removed.
+
+import * as database from './database.js';
+import { ApiError } from './api.js';
+import { b64, randomBytes } from './bytes.js';
+import { MAX_TAGS } from './content.js';
+import { MOST_TAGS, TagView, addUses, cleanName, emptyList, nameKey, nextChanges, takeList, takeResults } from './tag-list.js';
+
+const KEPT = 'tags';
+/** Of several tabs, the one that holds this exchanges changes with the server. */
+const LOCK = 'plop-tags';
+const CHANNEL = 'plop-tags';
+const TRY_AGAIN = 30_000;
+
+const inTurn = (act) => (navigator.locks ? navigator.locks.request(LOCK, act) : act());
+const newId = () => b64(randomBytes(16));
+const isSame = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Dispatches "change" when the list, or what's to be told about it, may have changed. */
+export class Tags extends EventTarget {
+    #state = null; // what's stored, or null while there's no account
+    #view = new TagView(emptyList(null));
+    #due = false; // whether the server may know something new
+    #syncing = null;
+    #again = false;
+    #later; // a timer
+    #tidying = null;
+    #tidyAgain = false;
+    #others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(CHANNEL) : null;
+
+    constructor({ account, inbox, outbox }) {
+        super();
+        Object.assign(this, { account, inbox, outbox });
+        account.addEventListener('connected', () => { this.#due = true; });
+        account.addEventListener('change', () => this.#onAccount());
+        account.addEventListener('forgotten', () => this.#take(null));
+        account.addEventListener('tags', ({ detail: { revision } }) => {
+            if (revision <= this.#state?.revision) return;
+            this.#due = true;
+            this.sync();
+        });
+        [inbox, outbox].forEach((part) => part.addEventListener('change', () => this.#tidy()));
+        // The tab that changed something may be gone before it could tell the server.
+        this.#others?.addEventListener('message', () => this.#load().then(() => this.#state?.changes.length > 0 && this.sync()));
+    }
+
+    // ─── The list ─────────────────────────────────────────────────────────
+
+    /** Every tag, by name. */
+    get list() { return this.#view.list; }
+
+    /** Those shown ready to tap where something is sent. */
+    get quick() { return this.#view.quick; }
+
+    /** Changes the server refused, for the person to know. */
+    get refused() { return this.#state?.refused ?? []; }
+
+    /** Whether the server's list was here at least once. */
+    get isKnown() { return this.#state !== null && this.#state.revision !== null; }
+
+    find(name) { return this.#view.find(cleanName(name)); }
+
+    suggest(typed) { return this.#view.suggest(cleanName(typed)); }
+
+    /** The tag an ID stands for, null if it's gone, or undefined while nobody knows. */
+    current(id) { return this.#view.current(id) ?? (this.isKnown ? null : undefined); }
+
+    /** The tags of something received or sent. Those that aren't in the list, as far as it's known, have only a name. */
+    of({ tags, tagIds }) {
+        const found = tagIds?.map((id) => this.current(id));
+        if (found && !found.includes(undefined)) return this.#view.all(tagIds);
+        return tags.map((name) => ({ id: null, name, color: null }));
+    }
+
+    // ─── Changing it ──────────────────────────────────────────────────────
+
+    /** Makes a tag. Fails with "taken" and the tag in the way if there's one with that name. */
+    make(name, { color = null, pinned = false } = {}) {
+        return this.#edit((state, view) => this.#make(state, view, checked(name), { color, pinned }));
+    }
+
+    #make(state, view, name, more = {}) {
+        checkFree(view, name);
+        if (view.size >= MOST_TAGS) throw tooMany();
+        const id = newId();
+        state.changes.push({ key: newId(), op: 'create', id, name, ...more });
+        return id;
+    }
+
+    /** Changes a tag's name, color or whether it's pinned. */
+    change(id, { name, ...more }) {
+        return this.#edit((state, view) => {
+            if (name !== undefined) checkFree(view, checked(name), id);
+            const now = { ...more, ...(name === undefined ? {} : { name: checked(name) }) };
+            const tag = view.current(id);
+            const news = Object.entries(now).filter(([key, value]) => tag && tag[key] !== value);
+            if (news.length > 0) state.changes.push({ key: newId(), op: 'change', id: tag.id, ...Object.fromEntries(news) });
+        });
+    }
+
+    /** Gives everything that has a tag another one instead. */
+    merge(id, into) {
+        return this.#edit((state) => { state.changes.push({ key: newId(), op: 'merge', id, into }); });
+    }
+
+    delete(id) {
+        return this.#edit((state) => { state.changes.push({ key: newId(), op: 'delete', id }); });
+    }
+
+    dismiss(refusal) {
+        return this.#edit((state) => { state.refused = state.refused.filter(({ key }) => key !== refusal.key); });
+    }
+
+    /** The IDs of the tags with these names. Those that don't exist yet are made, while there's room for more. */
+    async #idsOf(names) {
+        const ids = await this.#edit((state) => {
+            const found = [];
+            for (const name of names.map(cleanName).filter(Boolean)) {
+                const view = new TagView(state);
+                const same = view.find(name);
+                if (same || view.size < MOST_TAGS) found.push([nameKey(name), same?.id ?? this.#make(state, view, name)]);
+            }
+            return found;
+        });
+        return new Map(ids);
+    }
+
+    // ─── What has them ────────────────────────────────────────────────────
+
+    /** Notes the tags of a send that was just made, and that they were used. */
+    async use(send) {
+        const { tags } = send.record;
+        if (tags.length === 0) return;
+        const ids = [...(await this.#idsOf(tags)).values()];
+        await this.outbox.setTags(send, ids);
+        await this.#write((state) => addUses(state, ids));
+    }
+
+    /** Puts tags on something in the Inbox, by their names, and takes others off it. */
+    async put(item, { add, remove }) {
+        if (add.length + remove.length === 0) return;
+        const named = await this.#idsOf([...(item.tagIds ? [] : item.tags), ...add]);
+        const idOf = (name) => named.get(nameKey(cleanName(name)));
+        const off = new Set(remove.map((tag) => tag.id ?? idOf(tag.name)));
+        const added = add.map(idOf);
+        if (added.includes(undefined)) throw tooMany();
+        // One this tab doesn't know yet was put there by another a moment ago, and stays.
+        const now = (id) => this.#view.current(id)?.id ?? id;
+        await this.inbox.changeSaved([item.id], (r) => {
+            const had = (r.tagIds ?? r.tags.map(idOf).filter(Boolean)).map(now);
+            return this.#withTags(r, [...new Set([...had.filter((id) => !off.has(id)), ...added])]);
+        });
+        await this.#write((state) => addUses(state, added));
+    }
+
+    /** As many names as can be sent on with a thing. */
+    #namesOf = (record) => this.of(record).slice(0, MAX_TAGS).map(({ name }) => name);
+
+    #withTags(record, tagIds) {
+        const tagged = { ...record, tagIds };
+        return { ...tagged, tags: this.#namesOf(tagged) };
+    }
+
+    /** Gives things that only have names the tags of those names, and keeps the names beside the IDs right. Calls made meanwhile share one more look. */
+    #tidy() {
+        this.#tidyAgain = true;
+        this.#tidying ??= this.#tidyUntilDone().catch((err) => {
+            if (err.code !== 'signed_out') console.warn('Tags could not be looked after', err);
+        }).finally(() => {
+            this.#tidying = null;
+            if (this.#tidyAgain) this.#tidy();
+        });
+    }
+
+    async #tidyUntilDone() {
+        while (this.#tidyAgain) {
+            this.#tidyAgain = false;
+            if (!this.isKnown || this.account.phase !== 'ready') return;
+            await this.#adopt();
+            const isBehind = (r) => r.tagIds && !isSame(this.#namesOf(r), r.tags);
+            const behind = this.inbox.saved.filter(isBehind).map(({ id }) => id);
+            if (behind.length > 0) await this.inbox.changeSaved(behind, (r) => (isBehind(r) ? this.#withTags(r, r.tagIds) : undefined));
+        }
+    }
+
+    async #adopt() {
+        const isNew = ({ tags, tagIds }) => tags.length > 0 && !tagIds;
+        const items = this.inbox.saved.filter(isNew);
+        const sends = this.outbox.sends.filter(({ record }) => isNew(record));
+        if (items.length + sends.length === 0) return;
+        const named = await this.#idsOf([...new Set([...items, ...sends.map(({ record }) => record)].flatMap(({ tags }) => tags))]);
+        const idsOf = ({ tags }) => [...new Set(tags.map((name) => named.get(nameKey(cleanName(name)))).filter(Boolean))];
+        const adopted = await this.inbox.changeSaved(items.map(({ id }) => id), (r) => (isNew(r) ? this.#withTags(r, idsOf(r)) : undefined));
+        for (const send of sends) await this.outbox.setTags(send, idsOf(send.record));
+        if (adopted.length > 0) await this.#write((state) => adopted.forEach(({ tagIds, at }) => addUses(state, tagIds, at)));
+    }
+
+    // ─── Keeping it ───────────────────────────────────────────────────────
+
+    /** Changes what's stored in one step, so no tab undoes what another did. */
+    async #write(change) {
+        const { id } = this.account;
+        const state = await database.changeValueOf(id, KEPT, (kept) => {
+            const now = kept?.account === id ? kept : emptyList(id);
+            change(now);
+            return now;
+        });
+        if (!state || this.account.id !== id) throw new ApiError('signed_out', "You're signed out.");
+        this.#take(state);
+        this.#others?.postMessage('changed');
+    }
+
+    /** Lets the person change the list, and hands that to the server when it can. */
+    async #edit(act) {
+        let result;
+        await this.#write((state) => { result = act(state, new TagView(state)); });
+        this.sync();
+        return result;
+    }
+
+    async #load() {
+        const { id } = this.account;
+        const state = await database.get(KEPT);
+        if (this.account.id === id) this.#take(id && (state?.account === id ? state : emptyList(id)));
+    }
+
+    #take(state) {
+        this.#state = state;
+        this.#view = new TagView(state ?? emptyList(null));
+        this.dispatchEvent(new Event('change'));
+        if (state) this.#tidy();
+    }
+
+    async start() {
+        await this.#load();
+        this.#onAccount();
+    }
+
+    /** Leaves nothing to read here. */
+    async clear() {
+        await database.remove(KEPT);
+        this.#take(null);
+        this.#others?.postMessage('changed');
+    }
+
+    #onAccount() {
+        const { id, phase } = this.account;
+        if (phase === 'ready' && this.#state?.account !== id) this.#load().then(() => this.#onAccount(), (err) => console.warn('The tags could not be read', err));
+        else if (this.#due) this.sync();
+    }
+
+    // ─── The server ───────────────────────────────────────────────────────
+
+    /** Sends what was changed here, and asks for what changed elsewhere. Calls made meanwhile share one more round. */
+    sync() {
+        this.#again = true;
+        this.#syncing ??= this.#syncUntilDone().finally(() => {
+            this.#syncing = null;
+            if (this.#again) this.sync();
+        });
+        return this.#syncing;
+    }
+
+    async #syncUntilDone() {
+        clearTimeout(this.#later);
+        while (this.#again) {
+            this.#again = false;
+            const { phase, features } = this.account;
+            if (phase !== 'ready' || !features.includes('tags')) return;
+            try {
+                await inTurn(() => this.#exchange());
+            } catch (err) {
+                this.#again = false;
+                if (!(err instanceof ApiError)) console.error(err);
+                else if (err.temporary) this.#later = setTimeout(() => this.sync(), Math.max(TRY_AGAIN, err.retryAfter));
+            }
+        }
+    }
+
+    /** Another tab may have changed what's stored, or sent some of it, so that's read each time. */
+    async #exchange() {
+        const { account } = this;
+        await this.#load();
+        for (let sent; (sent = nextChanges(this.#state?.changes ?? [])).length > 0;) {
+            const { results } = await account.call('POST', '/tags', { changes: sent.map(({ key, ...change }) => change) });
+            await this.#write((state) => takeResults(state, sent, results));
+            this.#due = true;
+        }
+        if (!this.#due || !this.#state) return;
+        const { revision } = this.#state;
+        this.#due = false; // unless there's news while it asks
+        try {
+            const answer = await account.call('GET', `/tags${revision === null ? '' : `?after=${revision}`}`);
+            await this.#write((state) => takeList(state, answer));
+        } catch (err) {
+            this.#due = true;
+            throw err;
+        }
+    }
+}
+
+const tooMany = () => new ApiError('too_many_tags', `You have ${MOST_TAGS} tags, which is the most. Delete or merge some first.`);
+
+function checked(name) {
+    const clean = cleanName(name);
+    if (!clean) throw new ApiError('no_name', 'Enter a name.');
+    return clean;
+}
+
+function checkFree(view, name, own = null) {
+    const same = view.find(name);
+    if (same && same.id !== own) throw Object.assign(new ApiError('taken', `There's already a tag called “${same.name}”.`), { tag: same });
+}

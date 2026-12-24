@@ -1,9 +1,9 @@
 // The Inbox: what other devices sent here, and what can be done with it.
 
+import { findLinks } from '../engine/links.js';
 import { isPicture, isVideo, titleOf } from '../engine/summary.js';
 import { $, announce, ask, busy, el, icon, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
 import { createHanding } from './handing.js';
-import { findLinks } from './links.js';
 import { createPictures } from './pictures.js';
 import { count, moment, problem, size, when } from './words.js';
 
@@ -316,7 +316,7 @@ export function createInbox({ inbox, panes, account, mover, moving }) {
         const unseen = inbox.saved.filter((item) => !item.seen);
         if (unseen.length === 0) return;
         unseen.forEach((item) => fresh.add(item.id));
-        inbox.markSeen().catch((err) => console.warn("That this was seen couldn't be kept", err));
+        inbox.markSeen(unseen.map((item) => item.id)).catch((err) => console.warn("That this was seen couldn't be kept", err));
     }
 
     function renderComing() {
