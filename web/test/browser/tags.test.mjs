@@ -378,6 +378,7 @@ test('a removed phone that keeps its Inbox goes on showing its tags, and another
     await hasTags(page, 'a plan', 'office');
     await until('the name is kept too', async () => (await records(page, 'received'))[0].tags.join() === 'office');
     await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await page.locator('#signInWhy').waitFor(); // it moves the button down
     await page.click('#keptShow');
     await hasTags(page, 'a plan', 'office');
     assert.equal(await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).count(), 0);
@@ -421,6 +422,7 @@ test('a tag made without a connection stays on what has it, though the phone was
     await home.pc.do('revoke', { device: id, keep: 'yes' });
     h.restore();
     await wake(page);
+    await page.locator('#signInWhy').waitFor(); // it moves the button down
     await page.click('#keptShow');
     await hasTags(page, 'a plan', 'ideas');
     await page.click('#backButton');
