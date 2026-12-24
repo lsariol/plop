@@ -279,7 +279,7 @@ export async function setup({ serve = {}, whole = false } = {}) {
         throw err;
     });
     pcs = spawn(path.join(BIN, 'pc'), [`http://127.0.0.1:${SERVER}`, String(PCS)], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, GOMAXPROCS: '2' } });
-    await sleep(500);
+    for (let i = 0; i < 200 && !await fetch(`http://127.0.0.1:${PCS}/`).then(() => true, () => false); i++) await sleep(50);
     browser = kind === 'webkit' ? webkitWithStorage() : await chromium.launch({ args: ['--enable-precise-memory-info'], ...(whole ? { channel: 'chromium' } : {}) });
 }
 /** WebKit keeps files only in a real profile, so every context gets one of its own. */
