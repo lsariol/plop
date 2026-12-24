@@ -4,14 +4,16 @@ import * as database from './database.js';
 import { ApiError, putChunk } from './api.js';
 import { b64, randomBytes, sha256, unb64 } from './bytes.js';
 import {
-    CHUNK_SIZE, Sealer, encodePiece, fileDigest, isCompressed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
+    CHUNK_SIZE, Sealer, encodePiece, fileDigest, mostSealed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
     worthCompressing,
 } from './content.js';
-import { Slots } from './slots.js';
+import { Pace } from './pace.js';
+import { Slots, rankOf } from './slots.js';
 import { titleOf } from './summary.js';
 
-/** Chunks on their way at once, over all sends. Each takes about 12 MB of memory. */
+/** Chunks on their way at once, over all sends, and how many more small sends may have. Each takes about 12 MB of memory. */
 const CHUNKS_AT_ONCE = 4;
+const MORE_FOR_SMALL = 2;
 const FIRST_WAIT = 1_000;
 const LONGEST_WAIT = 30_000;
 /** After sleeping, an upload that hasn't moved for this long won't move again. */
@@ -23,14 +25,24 @@ const KEEP_FINISHED = 7 * 24 * 3600_000;
 const UNFINISHED = ['sending', 'ready'];
 const ENDED = ['delivered', 'canceled', 'expired', 'failed'];
 
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+/** The server takes no more right now, and says when to try again. */
+const FOR_NOW = ['rate_limited', 'buffer_full'];
+/** Why an attempt stops though the send goes on: it was paused, goes to another device, or was stuck. */
+const AGAIN = new DOMException('It starts over.', 'AbortError');
+
+/** Waits, but not once the signal says stop. */
+const sleep = (ms, signal) => new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    setTimeout(resolve, ms);
+    signal?.addEventListener('abort', resolve, { once: true });
+});
 
 /** Whether trouble with the server goes away by itself, or once the person signs in again. */
 const passes = (err) => err.temporary || err.name === 'AbortError' || ['signed_out', 'client_too_old'].includes(err.code);
 
 const lockName = (key) => `plop-send-${key}`;
 
-const slots = new Slots(CHUNKS_AT_ONCE);
+const slots = new Slots(CHUNKS_AT_ONCE, { kept: MORE_FOR_SMALL });
 
 /**
  * One send. `record` is what's stored: its state is 'sending', 'ready' (the server has all of it),
@@ -38,10 +50,15 @@ const slots = new Slots(CHUNKS_AT_ONCE);
  */
 class Send {
     trouble = null; // why it isn't getting on right now
+    holdup = null; // what the server said when it took no more for now
+    step = 'preparing'; // what it's at, as long as nothing is in the way
+    working = 0; // pieces being read, sealed or uploaded
     transfer = null; // its keys, pieces and progress, once prepared
     spoiled = null; // the file that changed or couldn't be read
     #uploaded = 0; // bytes of the pieces the server has
-    #underway = new Map(); // how much of the chunks being uploaded has left
+    #underway = new Map(); // by chunk being uploaded, how much of its piece has left, and how many sealed bytes
+    #sent = 0; // bytes that went over the network, also in vain
+    #pace = new Pace();
 
     constructor(record, content = null) {
         this.record = record;
@@ -53,19 +70,59 @@ class Send {
     get size() { return this.record.size; }
     get unfinished() { return UNFINISHED.includes(this.state); }
 
+    get isPaused() { return this.state === 'sending' && Boolean(this.record.paused); }
+
     /** Whether it can be sent again as it is. */
     get canRetry() { return Boolean(this.content); }
+
+    /** Whether it can go to another device instead. What's moved can't: it's deleted here once it arrived where it was meant to. */
+    get canRedirect() { return this.canRetry && !this.record.item && this.state !== 'delivered'; }
+
+    /** What it's at: "preparing", "waiting", "connecting", "moving", "finishing", "waiting_for_device" or "paused", or null once it's over. */
+    get stage() {
+        if (this.state === 'ready') return 'waiting_for_device';
+        if (this.state !== 'sending') return null;
+        if (this.isPaused) return 'paused';
+        if (this.trouble || (this.step === 'moving' && this.working === 0)) return 'waiting';
+        return this.step;
+    }
+
+    /** Bytes a second over the network, and the seconds that are left. Null while nobody knows. */
+    get pace() {
+        return this.stage === 'moving' ? this.#pace.look(this.size - this.#there) : { speed: null, secondsLeft: null };
+    }
+
+    /** How it got there: by which route, what compression saved, how many pieces had to be sent again, and the last problem on the way. */
+    get how() {
+        if (!this.transfer) return this.record.how;
+        const { pieces, saved, repeated, problem } = this.transfer;
+        return { route: pieces.length > 0 ? 'server' : null, saved, repeated, problem };
+    }
+
+    /** Bytes of its files that are there, or have left at least. */
+    get #there() {
+        return [...this.#underway.values()].reduce((sum, { done }) => sum + done, this.#uploaded);
+    }
+
+    /** How much of each file is there, in bytes. */
+    get filesDone() {
+        const done = this.content.files.map((file) => (this.state === 'sending' ? 0 : file.size));
+        if (this.state !== 'sending') return done;
+        for (const { chunk, file, length } of this.transfer?.pieces ?? []) {
+            done[file] += this.transfer.done.has(chunk) ? length : this.#underway.get(chunk)?.done ?? 0;
+        }
+        return done;
+    }
 
     /** How much was sent, from 0 to 1. */
     get progress() {
         if (this.state !== 'sending') return 1;
         if (!this.transfer) return 0;
-        const underway = [...this.#underway.values()].reduce((sum, bytes) => sum + bytes, 0);
-        return this.size === 0 ? 0 : Math.min(1, (this.#uploaded + underway) / this.size);
+        return this.size === 0 ? 0 : Math.min(1, this.#there / this.size);
     }
 
-    /** Seals everything but the files, for one transfer to one device. */
-    async prepare(account, destination) {
+    /** Seals everything but the files, for one transfer to one device. If it's stopped meanwhile, nothing of that counts. */
+    async prepare(account, destination, signal) {
         const { text, tags, files } = this.content;
         const manifest = { v: 1, created_at: Math.floor(Date.now() / 1000), tags, chunk_size: CHUNK_SIZE };
         if (text) manifest.text = text;
@@ -79,18 +136,21 @@ class Send {
         const sealedKey = await sealKey(route, unb64(destination.enc_pub, 32), contentKey);
         const sealedManifest = await sealer.sealJSON('manifest', manifest);
         const pieces = piecesOf(manifest);
+        const signature = b64(await signTransfer(route, account.identity, sealedKey, sealedManifest));
+        const manifestHash = b64(await sha256(sealedManifest));
+        signal.throwIfAborted();
         this.transfer = {
-            id, sealer, pieces, hashes: [], done: new Set(), created: false,
+            id, sealer, pieces, hashes: [], done: new Set(), created: false, tried: new Set(), saved: 0, repeated: 0, problem: null,
             compress: files.map((f) => worthCompressing(f) && destination.capabilities.codecs.includes('gzip') && 'CompressionStream' in window),
             request: {
                 id, destination_id: destination.id, key_no: destination.key_no, sealed_key: b64(sealedKey),
-                sealed_manifest: b64(sealedManifest), signature: b64(await signTransfer(route, account.identity, sealedKey, sealedManifest)),
+                sealed_manifest: b64(sealedManifest), signature,
                 chunks: pieces.length, bytes: mostSealedBytes(pieces), direct: false,
             },
         };
         this.#count();
         Object.assign(this.record, {
-            transfer: id, keyNo: destination.key_no, destSignPub: destination.sign_pub, manifestHash: b64(await sha256(sealedManifest)),
+            transfer: id, keyNo: destination.key_no, destSignPub: destination.sign_pub, manifestHash,
         });
     }
 
@@ -116,7 +176,8 @@ class Send {
 
     /** Reads, seals and uploads one piece of a file. */
     async upload(piece, account, signal, onProgress) {
-        const { id, sealer, hashes, compress, done } = this.transfer;
+        const { transfer } = this;
+        const { id, sealer, hashes, compress, done, tried } = transfer;
         const file = this.content.files[piece.file];
         let data;
         try {
@@ -129,25 +190,36 @@ class Send {
             throw err;
         }
 
-        const coded = await encodePiece(data, compress[piece.file]);
-        if (!isCompressed(coded)) compress[piece.file] = false;
-        const sealed = await sealer.seal('chunk', coded, piece);
+        const sealed = await sealer.seal('chunk', await encodePiece(data, compress[piece.file]), piece);
+        const digest = await sha256(sealed);
         signal.throwIfAborted();
+        if (tried.has(piece.chunk)) transfer.repeated++;
+        tried.add(piece.chunk);
+        const onSent = (part) => {
+            const sent = part * sealed.length;
+            this.#sent += sent - (this.#underway.get(piece.chunk)?.sent ?? 0);
+            this.#underway.set(piece.chunk, { sent, done: part * piece.length });
+            this.#pace.note(this.#sent, this.#there);
+            onProgress();
+        };
         try {
-            await account.watch(putChunk(id, piece.chunk, sealed, await sha256(sealed), {
-                signal,
-                onProgress: (part) => {
-                    this.#underway.set(piece.chunk, part * piece.length);
-                    onProgress();
-                },
-            }));
+            await account.watch(putChunk(id, piece.chunk, sealed, digest, { signal, onProgress: onSent }));
+            signal.throwIfAborted();
+            onSent(1);
             if (!done.has(piece.chunk)) {
                 done.add(piece.chunk);
                 this.#uploaded += piece.length;
+                transfer.saved += mostSealed(piece) - sealed.length;
             }
         } finally {
             this.#underway.delete(piece.chunk);
         }
+    }
+
+    /** Its speed is measured anew, as after a pause. */
+    startMeasuring() {
+        this.#pace.reset();
+        this.#pace.note(this.#sent, this.#there);
     }
 
     /** Splits its files into those that can still be read and those that have to be chosen again. */
@@ -209,9 +281,14 @@ export class Outbox extends EventTarget {
         this.dispatchEvent(new Event('change'));
     }
 
-    /** Whether closing the app now would interrupt an upload. */
+    /** Whether closing the app now would interrupt a send, also one that's paused: its files are only held here. */
     get busy() {
         return this.sends.some((s) => s.content && s.state === 'sending');
+    }
+
+    /** Whether anything is being sent right now. */
+    get moving() {
+        return this.sends.some((s) => s.content && s.state === 'sending' && !s.isPaused);
     }
 
     /** Whether files of a failed send are only held here. */
@@ -221,7 +298,7 @@ export class Outbox extends EventTarget {
 
     /** Whether a send was canceled, but the server doesn't know yet. */
     isCanceling(send) {
-        return send.state === 'canceled' && this.#cancels.has(send.record.transfer);
+        return send.state === 'canceled' && [...this.#cancels.values()].some(({ key }) => key === send.key);
     }
 
     // ─── Starting ─────────────────────────────────────────────────────────
@@ -312,9 +389,46 @@ export class Outbox extends EventTarget {
         send.transfer = null;
         send.renewed = false;
         send.content = { ...send.content, tags };
-        Object.assign(send.record, { tags, state: 'sending', reason: null, at: Date.now(), transfer: undefined });
+        Object.assign(send.record, { tags, state: 'sending', reason: null, at: Date.now(), transfer: undefined, notSentTo: undefined });
         this.changed();
         this.#start(send);
+    }
+
+    /**
+     * Sends something to another device instead, as a new transfer in the same place of the list. That begins
+     * only once the server canceled the old one. If it was delivered by then, nothing is sent twice.
+     */
+    async redirect(send, { id, name }, tags = send.content?.tags) {
+        if (!send.canRedirect) return;
+        const noted = this.#noteCancel(send);
+        const isRunning = send.state === 'sending';
+        send.transfer = null;
+        send.renewed = false;
+        send.content = { ...send.content, tags };
+        Object.assign(send.record, {
+            tags, destination: id, destinationName: name, state: 'sending', reason: null, transfer: undefined, notSentTo: undefined, changedAt: Date.now(),
+        });
+        send.attempt?.abort(AGAIN);
+        this.changed();
+        await noted;
+        if (isRunning) this.wake();
+        else this.#start(send);
+    }
+
+    /** Leaves a send where it is until the person lets it go on. */
+    async pause(send) {
+        if (send.state !== 'sending' || send.isPaused || send.record.item) return;
+        send.record.paused = true;
+        send.attempt?.abort(AGAIN);
+        this.wake(); // it may be waiting for a connection
+        await this.#save(send);
+    }
+
+    async resume(send) {
+        if (!send.isPaused) return;
+        send.record.paused = false;
+        send.goOn?.();
+        await this.#save(send);
     }
 
     #start(send) {
@@ -333,22 +447,30 @@ export class Outbox extends EventTarget {
         await this.#save(send);
         let wait = FIRST_WAIT;
         while (send.state === 'sending') {
+            if (send.isPaused) {
+                send.trouble = null;
+                await new Promise((resolve) => { send.goOn = resolve; });
+                continue;
+            }
             const before = send.transfer?.done.size ?? 0;
             send.attempt = new AbortController();
+            const { signal } = send.attempt;
             try {
-                await this.#attempt(send, send.attempt.signal);
+                await this.#attempt(send, signal);
                 return;
             } catch (err) {
                 if (send.state !== 'sending') return;
+                if (signal.reason === AGAIN) continue;
                 if (err.code === 'stale_key' && !send.renewed) {
                     send.renewed = true;
                     send.transfer = null;
                     await account.refresh();
                     continue;
                 }
-                if (err.code === 'wrong_state' && send.transfer?.created) {
+                if (['wrong_state', 'not_found'].includes(err.code) && send.transfer?.created) {
                     await this.#ask(send); // it ended on the server, which knows why
                     if (send.state !== 'sending') return;
+                    if (!send.transfer) continue;
                 }
                 if (!passes(err)) {
                     if (!(err instanceof ApiError)) console.error(err);
@@ -356,9 +478,10 @@ export class Outbox extends EventTarget {
                 }
                 if (send.transfer && send.transfer.done.size > before) wait = FIRST_WAIT;
                 send.trouble = err.code ?? 'unreachable';
+                if (send.transfer) send.transfer.problem = send.trouble;
                 this.changed();
-                if (err.retryAfter) await sleep(err.retryAfter);
-                const woken = await this.#pause(Math.max(0, wait - (err.retryAfter ?? 0)));
+                if (err.retryAfter) await sleep(err.retryAfter, signal);
+                const woken = await this.#rest(Math.max(0, wait - (err.retryAfter ?? 0)));
                 wait = woken ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
             }
         }
@@ -371,16 +494,20 @@ export class Outbox extends EventTarget {
         // What was canceled mustn't arrive as well. Perhaps it did already, and then this one is done.
         for (const transfer of [...this.#cancels.keys()]) await this.#tellCancel(transfer);
         if (send.state !== 'sending') return;
+        signal.throwIfAborted();
         if (!send.transfer) {
+            send.step = 'preparing';
             if (!account.canSendTo(record.destination)) throw new ApiError('destination_gone', "That device isn't there any more.");
-            await send.prepare(account, account.device(record.destination));
+            await send.prepare(account, account.device(record.destination), signal);
             await this.#save(send);
             signal.throwIfAborted();
         }
+        send.step = 'connecting';
         const { transfer } = send;
         const path = `/transfers/${transfer.id}`;
         if (transfer.created) {
             const { stored, received } = await account.call('GET', `${path}/chunks`);
+            signal.throwIfAborted();
             send.setDone([...stored, ...received]);
         } else {
             await account.call('POST', '/transfers', transfer.request);
@@ -396,9 +523,14 @@ export class Outbox extends EventTarget {
         this.changed();
 
         for (;;) {
+            send.step = 'moving';
+            send.startMeasuring();
             await this.#uploadMissing(send, signal);
+            send.step = 'finishing';
+            this.changed();
             try {
                 const answer = await account.call('POST', `${path}/complete`, { sealed_trailer: await send.trailer() });
+                if (send.transfer !== transfer) throw signal.reason; // it goes to another device now
                 return await this.#apply(send, answer);
             } catch (err) {
                 if (err.code !== 'missing_chunks') throw err;
@@ -407,38 +539,44 @@ export class Outbox extends EventTarget {
         }
     }
 
-    /** Uploads several chunks at a time. The first problem stops them all. */
+    /** Uploads several chunks at a time. The first problem stops them all, but not that the server takes no more for now. */
     async #uploadMissing(send, signal) {
         const { pieces, done } = send.transfer;
         const missing = pieces.filter((p) => !done.has(p.chunk));
         const problem = new AbortController();
         const stop = AbortSignal.any ? AbortSignal.any([signal, problem.signal]) : either(signal, problem.signal);
-        send.lastMoved = Date.now();
+        const rank = rankOf(send.size, Boolean(send.record.item));
+        let restsUntil = 0;
         const work = async () => {
             while (missing.length > 0) {
-                await slots.take();
+                const give = await slots.take(1, { rank, signal: stop });
                 let piece;
-                let tooMany = 0;
+                send.working++;
                 try {
-                    stop.throwIfAborted();
                     piece = missing.shift();
                     if (!piece) return;
+                    send.lastMoved = Date.now();
                     await send.upload(piece, this.account, stop, () => {
                         send.lastMoved = Date.now();
                         this.dispatchEvent(new CustomEvent('progress', { detail: send }));
                     });
+                    send.holdup = null;
                 } catch (err) {
-                    if (err.code !== 'rate_limited') {
+                    if (!FOR_NOW.includes(err.code)) {
                         problem.abort(err);
                         throw err;
                     }
                     // Uploads that died while the phone slept still count for a few minutes.
                     missing.unshift(piece);
-                    tooMany = Math.max(err.retryAfter, FIRST_WAIT);
+                    send.holdup = err.code;
+                    restsUntil = Math.max(restsUntil, Date.now() + Math.max(err.retryAfter, FIRST_WAIT));
                 } finally {
-                    slots.give();
+                    send.working--;
+                    give();
                 }
-                if (tooMany) await sleep(tooMany);
+                if (restsUntil <= Date.now()) continue;
+                this.changed();
+                await sleep(restsUntil - Date.now(), stop);
             }
         };
         const results = await Promise.allSettled(Array.from({ length: CHUNKS_AT_ONCE }, work));
@@ -447,7 +585,8 @@ export class Outbox extends EventTarget {
         if (results.some((r) => r.status === 'rejected')) throw new ApiError('internal', 'An upload stopped.');
     }
 
-    #pause(ms) {
+    /** Waits, or until somebody or something wakes it. Returns whether that was so. */
+    #rest(ms) {
         return new Promise((resolve) => {
             const wake = () => {
                 clearTimeout(timer);
@@ -466,7 +605,7 @@ export class Outbox extends EventTarget {
     wake() {
         [...this.#wakers].forEach((wake) => wake());
         for (const send of this.sends) {
-            if (send.state === 'sending' && send.lastMoved && Date.now() - send.lastMoved > STUCK) send.attempt?.abort();
+            if (send.working > 0 && Date.now() - send.lastMoved > STUCK) send.attempt.abort(AGAIN);
         }
         this.askAll();
     }
@@ -564,9 +703,10 @@ export class Outbox extends EventTarget {
         return true;
     }
 
-    /** Has a send stand for an earlier transfer of it again. */
-    #takeOver(send, { transfer, keyNo, destSignPub, manifestHash }) {
-        Object.assign(send.record, { transfer, keyNo, destSignPub, manifestHash });
+    /** Has a send stand for an earlier transfer of it again, perhaps to the device it went to before. */
+    #takeOver({ record }, { transfer, keyNo, destSignPub, manifestHash, destination, destinationName }) {
+        if (destination !== record.destination) record.notSentTo = record.destinationName;
+        Object.assign(record, { transfer, keyNo, destSignPub, manifestHash, destination, destinationName });
     }
 
     /** A transfer had ended before it could be canceled. If it was delivered, its row says so, even one taken off the list. */
@@ -596,8 +736,18 @@ export class Outbox extends EventTarget {
             if (send.record.transfer === transfer) await this.#apply(send, answer);
         } catch (err) {
             if (!(err instanceof ApiError)) throw err;
-            if (err.code === 'not_found' && send.unfinished) await this.#finish(send, 'expired', 'forgotten');
+            if (err.code !== 'not_found' || !send.unfinished || send.record.transfer !== transfer) return;
+            if (send.state === 'sending') this.#startOver(send);
+            else await this.#finish(send, 'expired', 'forgotten');
         }
+    }
+
+    /** The server gave up waiting for the rest. All of it is still here, so it becomes a new transfer: now, or when the person lets it go on. */
+    #startOver(send) {
+        send.transfer = null;
+        send.record.transfer = undefined;
+        send.attempt?.abort(AGAIN);
+        this.changed();
     }
 
     /** Takes over what the server says about a transfer. A delivery counts only with the device's own receipt. */
@@ -608,10 +758,11 @@ export class Outbox extends EventTarget {
             return this.#finish(send, 'delivered', await this.#isProven(record, transfer.receipt) ? null : 'unproven');
         }
         if (transfer.state === 'ready' && record.state === 'sending') {
-            record.state = 'ready';
+            Object.assign(record, { state: 'ready', paused: false });
             return this.#save(send);
         }
         if (!send.unfinished || !ENDED.includes(transfer.state)) return;
+        if (transfer.state === 'expired' && record.state === 'sending' && send.content) return this.#startOver(send);
         await this.#finish(send, transfer.state, transfer.result === 'declined' ? 'declined' : transfer.reason);
     }
 
@@ -628,18 +779,20 @@ export class Outbox extends EventTarget {
     }
 
     async #finish(send, state, reason) {
-        Object.assign(send.record, { state, reason, changedAt: Date.now() });
+        Object.assign(send.record, { state, reason, paused: false, changedAt: Date.now() });
         if (state === 'delivered' && !reason) {
             send.content = null;
             send.record.text = '';
         }
         send.trouble = null;
         send.attempt?.abort();
+        send.goOn?.();
         await this.#save(send).catch((err) => console.warn("How a send ended couldn't be kept", err));
     }
 
     async #save(send) {
         this.changed();
+        send.record.how = send.how;
         send.record.saves = (send.record.saves ?? 0) + 1; // tells which of two tabs' copies is newer
         if (this.sends.includes(send)) await database.saveSend({ ...send.record });
     }

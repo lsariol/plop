@@ -2,8 +2,10 @@
 
 import { defaultDestination, isUnreachable } from '../engine/destinations.js';
 import { FAILED } from './activity.js';
-import { $, busy, el, openDialog, setError, setText, show, updateList } from './dom.js';
-import { count, duration, names, presence, problem } from './words.js';
+import { isMoving } from '../engine/parts.js';
+import { renderDevices } from './devicelist.js';
+import { $, busy, openDialog, setError, setText, show } from './dom.js';
+import { count, duration, names, problem } from './words.js';
 
 const things = (n) => count(n, 'thing', 'things');
 
@@ -16,20 +18,10 @@ export function createMoving({ account, inbox, outbox, mover }) {
         const usual = defaultDestination(account);
         const places = mover.places.sort((a, b) => (b.id === usual) - (a.id === usual) || a.name.localeCompare(b.name));
         if (!places.some((d) => d.id === place)) place = (places.find((d) => d.id === usual) ?? places.find((d) => d.online) ?? places[0])?.id ?? null;
-        updateList($('movePlaces'), places, (d) => d.id,
-            (d) => el('label', { className: 'row destination' },
-                el('input', { type: 'radio', name: 'place', value: d.id, onchange: () => {
-                    place = d.id;
-                    renderPlaces();
-                } }),
-                el('span', { className: 'row-main row-title' }), el('span')),
-            (row, d) => {
-                const [radio, name, online] = row.children;
-                radio.checked = d.id === place;
-                setText(name, d.name);
-                setText(online, presence(d));
-                online.className = d.online ? 'online' : 'offline';
-            });
+        renderDevices($('movePlaces'), places, place, (id) => {
+            place = id;
+            renderPlaces();
+        });
         const device = account.device(place);
         const cannot = !device || isUnreachable(account, device);
         const hold = account.info?.policy.hold_seconds;
@@ -80,10 +72,11 @@ export function createMoving({ account, inbox, outbox, mover }) {
         });
     }
 
-    const canMove = (item) => !item.move || Boolean(item.move.failed);
+    const canMove = (item) => !isMoving(item);
 
-    const move = (items) => choose(items, {
-        title: `Move ${things(items.length)} to a PC?`,
+    /** `what` says how much that is, if it isn't all whole things. */
+    const move = (items, what = things(items.length)) => choose(items, {
+        title: `Move ${what} to a PC?`,
         text: 'Each is deleted here once the PC has confirmed that it has it. Keep Plop open until then. If it closes, it goes on the next time.',
     });
 
@@ -99,13 +92,21 @@ export function createMoving({ account, inbox, outbox, mover }) {
         unreadable: () => "Its files aren't all here any more.",
     };
 
-    /** What a thing in the Inbox says about its move. */
+    /** What a thing in the Inbox says about its move, or about that of some of its parts. */
     function about(item) {
-        const { move: to } = item;
-        if (!to) {
+        const unit = mover.unitOf(item);
+        if (!unit) {
             const name = mover.arrivedAt(item);
             return name ? `${name} got this already.` : '';
         }
+        if (!unit.parts) return standing(unit);
+        const { text, files } = unit;
+        return `${names([text && 'The message', files.length > 0 && count(files.length, 'file', 'files')].filter(Boolean))} of this: ${standing(unit)}`;
+    }
+
+    /** How the move of a thing, or of what was picked of it, stands. */
+    function standing(item) {
+        const { move: to } = item;
         if (to.failed) return `Not moved. ${WHY[to.failed]?.(to.name) ?? FAILED[to.failed] ?? `Something went wrong on ${to.name} or on the way.`}`;
         const send = mover.sendOf(item);
         if (send?.state === 'sending' && !send.trouble) return `Moving to ${to.name}, ${Math.floor(send.progress * 100)}%`;
@@ -138,7 +139,7 @@ export function createMoving({ account, inbox, outbox, mover }) {
         show(bar, moving.length > 0);
         const underway = moving.reduce((sum, item) => sum + (mover.sendOf(item)?.progress ?? 0), 0);
         bar.value = total > 0 ? (done + underway) / total * 100 : 0;
-        const why = moving.length > 0 ? holdup() : stuck.length === 1 || new Set(stuck.map(about)).size === 1 ? about(stuck[0]).replace('Not moved. ', '') : '';
+        const why = moving.length > 0 ? holdup() : stuck.length === 1 || new Set(stuck.map(standing)).size === 1 ? standing(stuck[0]).replace('Not moved. ', '') : '';
         setText($(`${prefix}Why`), why);
         show($(`${prefix}Why`), Boolean(why));
     }
@@ -166,8 +167,8 @@ export function createMoving({ account, inbox, outbox, mover }) {
             drawing = false;
             render();
             for (const text of document.querySelectorAll('#inboxList .moves')) {
-                const item = mover.moving.find(({ id }) => id === text.closest('.item').dataset.key);
-                if (item) setText(text, about(item));
+                const item = inbox.saved.find(({ id }) => id === text.closest('.item').dataset.id);
+                if (item && mover.unitOf(item)) setText(text, about(item));
             }
         });
     });

@@ -51,7 +51,16 @@ export const inviteCode = () => plop('invite').match(/[2-9A-Z]{4}(-[2-9A-Z]{4})+
 export const resetCode = (user) => plop('reset-account', user, '--yes').match(/[2-9A-Z]{4}(-[2-9A-Z]{4})+/)[0];
 
 // ─── Proxy ────────────────────────────────────────────────────────────────
-export const line = { down: false, rate: 0, down_rate: 0, sockets: new Set(), chunkPuts: 0, onChunk: null, onAny: null, slowPage: 0, quiet: false, requests: [] };
+/** Rates are bytes a second: `rate` and `down_rate` of each request with a chunk, `total` of all of them together. */
+export const line = { down: false, rate: 0, down_rate: 0, total: 0, sockets: new Set(), chunkPuts: 0, onChunk: null, onAny: null, slowPage: 0, quiet: false, requests: [] };
+let free = 0; // when what was let through so far has passed the line
+/** Lets some bytes of a chunk through at the rate that's set. */
+async function pass(bytes, rate) {
+    if (rate) await sleep(bytes / rate * 1000);
+    if (!line.total) return;
+    free = Math.max(free, Date.now()) + bytes / line.total * 1000;
+    await sleep(free - Date.now());
+}
 const ip = () => `10.${1 + Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
 
 /** What the server answers to a page's GET request, for a `line.onAny` that changes it. */
@@ -80,11 +89,11 @@ const proxy = http.createServer(async (req, res) => {
     }
     const up = http.request({ host: '127.0.0.1', port: SERVER, method: req.method, path: req.url, headers: { ...req.headers, 'cf-connecting-ip': ip() } }, (answer) => {
         res.writeHead(answer.statusCode, answer.headers);
-        if (line.down_rate && req.url.includes('/chunks/')) {
+        if ((line.down_rate || line.total) && req.url.includes('/chunks/')) {
             (async () => {
                 for await (const part of answer) {
                     if (!res.write(part)) await new Promise((ok) => { res.once('drain', ok); res.once('close', ok); });
-                    if (line.down_rate) await sleep(part.length / line.down_rate * 1000);
+                    await pass(part.length, line.down_rate);
                 }
                 res.end();
             })().catch(() => res.destroy());
@@ -92,11 +101,11 @@ const proxy = http.createServer(async (req, res) => {
     });
     up.on('error', () => req.socket.destroy());
     res.on('close', () => { if (!res.writableFinished) up.destroy(); });
-    if (line.rate) {
+    if (line.rate || line.total) {
         try {
             for await (const part of req) {
                 up.write(part);
-                if (line.rate) await sleep(part.length / line.rate * 1000);
+                await pass(part.length, line.rate);
             }
             up.end();
         } catch { up.destroy(); }

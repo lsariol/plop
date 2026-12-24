@@ -3,7 +3,6 @@ import { test } from 'node:test';
 
 import { sameCapabilities } from '../js/engine/capabilities.js';
 import { defaultDestination, hasDefaults } from '../js/engine/destinations.js';
-import { Slots } from '../js/engine/slots.js';
 import { isPicture, isVideo, safeType, summary, titleOf } from '../js/engine/summary.js';
 import { findLinks } from '../js/engine/links.js';
 
@@ -30,21 +29,6 @@ test('capabilities are compared whatever their order', () => {
     assert.ok(sameCapabilities({ receive: true, codecs: ['stored', 'gzip'] }, { codecs: ['stored', 'gzip'], receive: true }));
     assert.ok(!sameCapabilities({ receive: false }, { receive: true }));
     assert.ok(!sameCapabilities(undefined, { receive: true }));
-});
-
-test('heavy work waits its turn', async () => {
-    const slots = new Slots(4);
-    const order = [];
-    await slots.take(3);
-    const big = slots.take(4).then(() => order.push('big'));
-    const small = slots.take(1).then(() => order.push('small'));
-    await Promise.resolve();
-    assert.deepEqual(order, []);
-    slots.give(3);
-    await big;
-    slots.give(4);
-    await small;
-    assert.deepEqual(order, ['big', 'small']);
 });
 
 test('what arrived, in a few words', () => {

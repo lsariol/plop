@@ -34,12 +34,19 @@ export class ApiError extends Error {
 
 const unreachable = () => new ApiError('unreachable', "Couldn't reach the server.");
 
+/** How long a Retry-After says to wait: it's a number of seconds, or a date. */
+export function waitOf(retryAfter, now = Date.now()) {
+    if (!retryAfter) return 0;
+    const seconds = Number(retryAfter);
+    return Math.max(0, Number.isNaN(seconds) ? (Date.parse(retryAfter) || now) - now : seconds * 1000);
+}
+
 function errorFrom(status, retryAfter, text) {
     let error;
     try {
         ({ error } = JSON.parse(text));
     } catch { /* a page from something in between, such as Cloudflare */ }
-    const wait = Math.max(0, Number(retryAfter) || 0) * 1000;
+    const wait = waitOf(retryAfter);
     if (!error?.code) return new ApiError('unavailable', 'The server is unavailable.', { status, retryAfter: wait });
     return new ApiError(error.code, error.message, { status, retryAfter: wait, missing: error.missing, keepsReceived: error.keep_received === true });
 }
@@ -105,6 +112,7 @@ export function putChunk(transfer, n, sealed, digest, { signal, onProgress }) {
 
 /** Reads an answer's body, or returns null if it's longer than it can be. */
 async function readBody(response, most, onProgress) {
+    const whole = Number(response.headers.get('Content-Length')) || most;
     const body = new Uint8Array(most);
     let length = 0;
     const reader = response.body.getReader();
@@ -114,7 +122,7 @@ async function readBody(response, most, onProgress) {
         if (length + value.length > most) return null;
         body.set(value, length);
         length += value.length;
-        onProgress(length);
+        onProgress(length, whole);
     }
 }
 
@@ -134,9 +142,9 @@ export async function getChunk(transfer, n, most, { signal, onProgress }) {
             headers: { 'Plop-Client': clientName() }, cache: 'no-store', signal: stop.signal,
         });
         if (!response.ok) throw errorFrom(response.status, response.headers.get('Retry-After'), await response.text());
-        const sealed = await readBody(response, most, (length) => {
+        const sealed = await readBody(response, most, (length, whole) => {
             moving();
-            onProgress(length);
+            onProgress(length, whole);
         });
         if (!sealed) return null;
         const expected = response.headers.get('Content-Digest');

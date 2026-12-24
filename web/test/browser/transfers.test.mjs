@@ -1,0 +1,332 @@
+// What's on its way: pausing it, sending it to another device, how far it is, and small things ahead of big ones.
+import { test, before, after, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import * as h from './harness.mjs';
+import { activity, go, own, kept, ownId, receipt, records, send as sendHere, until } from './receive.mjs';
+
+before(() => h.setup());
+after(h.teardown);
+beforeEach(() => { h.complaints.length = 0; });
+afterEach(async () => {
+    h.restore();
+    Object.assign(h.line, { rate: 0, down_rate: 0, total: 0, onChunk: null, onAny: null, quiet: false, requests: [] });
+    assert.deepEqual(h.complaints, []);
+    for (const c of h.browser.contexts()) await c.close();
+});
+
+const PIECE = 4 * 1048576;
+const random = (name, size) => ({ name, mimeType: '', buffer: crypto.randomBytes(size) });
+const hash = (data) => crypto.createHash('sha256').update(data).digest('hex');
+const send = async (page, { text, files, to } = {}) => {
+    await go(page, 'send');
+    if (to) await page.locator('#destinationList .destination', { hasText: to }).click();
+    if (text) await page.fill('#message', text);
+    if (files) await page.setInputFiles('#fileInput', files);
+    await page.click('#sendButton');
+};
+const press = (page, words, name) => activity(page, words).getByRole('button', { name, exact: true }).click();
+const shows = async (page, words, pattern) => {
+    let text;
+    await until(`${words} to say ${pattern}`, async () => pattern.test(text = await activity(page, words).innerText()), 40_000).catch((err) => { throw new Error(`${err.message}; it says: ${text}`); });
+};
+const requests = (pattern) => h.line.requests.filter((r) => pattern.test(r));
+const uploads = () => requests(/^PUT .*\/chunks\/\d+$/);
+const downloads = () => requests(/^GET .*\/chunks\/\d+$/);
+const answer = (res, status, body, headers = {}) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(JSON.stringify(body));
+    return true;
+};
+const refuse = (res, status, code, headers) => answer(res, status, { error: { code, message: 'No.' } }, headers);
+/** Chooses another device in the dialog that asks. */
+async function elsewhere(page, words, name) {
+    await press(page, words, 'Another device');
+    await page.locator('#redirectPlaces .destination', { hasText: name }).click();
+    await page.click('#redirectYes');
+    await page.locator('#redirectDialog').waitFor({ state: 'hidden' });
+}
+
+test('a paused send stays where it is, holds up nothing, and goes on with what is missing', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    h.line.rate = 1.5e6;
+    const film = random('film.bin', 8 * PIECE);
+    await send(page, { files: [film] });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /[2-9]\d%/);
+    await press(page, 'film.bin', 'Pause');
+    await shows(page, 'film.bin', /% is sent/);
+    await h.shot(page, 'phone-paused');
+    h.line.rate = 0;
+    const before = uploads().length;
+    await send(page, { text: 'meanwhile', files: [random('small.bin', 1000)] });
+    assert.equal((await h.received(home.pc))[0].text, 'meanwhile');
+    assert.equal(uploads().length, before + 1);
+    await go(page, 'activity');
+    assert.match(await activity(page, 'film.bin').innerText(), /Paused/);
+    await press(page, 'film.bin', 'Resume');
+    const got = await h.received(home.pc, 2);
+    assert.equal(got[1].files[0].sha256, hash(film.buffer));
+    await shows(page, 'film.bin', /Delivered/);
+    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 2, 'it is still the same transfer');
+    assert.ok(uploads().length <= before + 1 + 8, 'nothing the server has is sent again');
+});
+
+test('a paused send that the server gave up starts again on Resume, not before', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    h.line.rate = 1.5e6;
+    const film = random('film.bin', 6 * PIECE);
+    await send(page, { files: [film] });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /[1-9]\d?%/);
+    await press(page, 'film.bin', 'Pause');
+    await shows(page, 'film.bin', /Paused/);
+    const [first] = (await records(page, 'sends')).map((r) => r.transfer);
+    h.line.rate = 0;
+    h.line.onAny = async (req, res) => {
+        if (!req.url.includes(`/transfers/${first}`)) return false;
+        if (req.url.endsWith(first)) return answer(res, 200, { ...await (await h.upstream(req)).json(), state: 'expired', reason: null });
+        return refuse(res, 409, 'wrong_state');
+    };
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await h.sleep(1500);
+    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 1);
+    assert.match(await activity(page, 'film.bin').innerText(), /Paused/);
+    await press(page, 'film.bin', 'Resume');
+    assert.equal((await h.received(home.pc))[0].files[0].sha256, hash(film.buffer));
+    await shows(page, 'film.bin', /Delivered/);
+    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 2);
+});
+
+test('to another device while it is sent: the first gets nothing', async () => {
+    const home = await h.household();
+    const laptop = await h.scanIn(home.pc, 'Laptop');
+    const page = await h.joined(home);
+    h.line.rate = 1.5e6;
+    const film = random('film.bin', 6 * PIECE);
+    await send(page, { text: 'for you', files: [film], to: 'Desk PC' });
+    await send(page, { text: 'a later one', to: 'Desk PC' });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /[1-9]\d?%/);
+    await press(page, 'film.bin', 'Another device');
+    await h.shot(page, 'phone-another-device', false);
+    await page.keyboard.press('Escape');
+    const [first] = (await records(page, 'sends')).filter((r) => r.size > 0).map((r) => r.transfer);
+    await elsewhere(page, 'film.bin', 'Laptop');
+    await shows(page, 'film.bin', /To Laptop/);
+    h.line.rate = 0;
+    const [got] = await h.received(laptop);
+    assert.equal(got.text, 'for you');
+    assert.equal(got.files[0].sha256, hash(film.buffer));
+    await shows(page, 'film.bin', /Delivered/);
+    assert.equal(await page.evaluate(async (id) => (await (await fetch(`/api/v1/transfers/${id}`, { headers: { 'Plop-Client': 'web/0.7.0' } })).json()).state, first), 'canceled');
+    assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a later one']);
+    // It kept its place below what was sent after it.
+    assert.match(await page.locator('#activityList li').nth(1).innerText(), /film\.bin/);
+});
+
+test('to another device while there is no connection: it happens once there is one', async () => {
+    const home = await h.household();
+    const laptop = await h.scanIn(home.pc, 'Laptop');
+    const page = await h.joined(home);
+    await home.pc.do('mode', { mode: 'hold' });
+    await send(page, { text: 'wrong device', to: 'Desk PC' });
+    await go(page, 'activity');
+    await shows(page, 'wrong device', /On its way/);
+    h.cut();
+    await elsewhere(page, 'wrong device', 'Laptop');
+    await shows(page, 'wrong device', /No connection/);
+    h.restore();
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    assert.equal((await h.received(laptop))[0].text, 'wrong device');
+    await home.pc.do('mode', { mode: '' });
+    await shows(page, 'wrong device', /Delivered[\s\S]*To Laptop|To Laptop[\s\S]*Delivered/);
+    assert.equal((await home.pc.do('received')).received?.length ?? 0, 0);
+});
+
+test('to another device when the first already has it: nothing is sent twice', async () => {
+    const home = await h.household();
+    const laptop = await h.scanIn(home.pc, 'Laptop');
+    const page = await h.joined(home);
+    await home.pc.do('mode', { mode: 'hold' });
+    await send(page, { text: 'too late', to: 'Desk PC' });
+    await go(page, 'activity');
+    await shows(page, 'too late', /On its way/);
+    h.line.quiet = true; // the page doesn't hear of the delivery
+    h.hangUp();
+    await home.pc.do('mode', { mode: '' });
+    await h.received(home.pc);
+    await elsewhere(page, 'too late', 'Laptop');
+    await shows(page, 'too late', /Desk PC had it already, so it wasn't sent to Laptop/);
+    await h.shot(page, 'phone-had-it-already');
+    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 1);
+    assert.equal((await laptop.do('received')).received?.length ?? 0, 0);
+    h.line.quiet = false;
+});
+
+test('what failed because its device was removed can go to another one', async () => {
+    const home = await h.household();
+    const laptop = await h.scanIn(home.pc, 'Laptop');
+    const page = await h.joined(home);
+    h.line.rate = 1e6;
+    await send(page, { files: [random('film.bin', 8 * PIECE)], to: 'Laptop' });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /[1-9]\d?%/);
+    await home.pc.do('revoke', { device: laptop.id });
+    await shows(page, 'film.bin', /Didn't send/);
+    h.line.rate = 0;
+    assert.equal(await activity(page, 'film.bin').getByRole('button', { name: 'Send again' }).count(), 0);
+    assert.equal(await activity(page, 'film.bin').getByRole('button', { name: 'Another device' }).count(), 1);
+    await elsewhere(page, 'film.bin', 'Desk PC');
+    await h.received(home.pc);
+    await shows(page, 'film.bin', /Delivered/);
+});
+
+test('a small send is there long before a big one', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    h.line.total = 4e6;
+    await send(page, { files: [random('film.bin', 12 * PIECE)] });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /[1-9]\d?%/);
+    const before = uploads().length;
+    await send(page, { text: 'quick', files: [random('photo.jpg', 2e6)] });
+    assert.equal((await h.received(home.pc))[0].text, 'quick');
+    const others = uploads().length - before - 1;
+    assert.ok(others <= 1, `${others} pieces of the big one began meanwhile`);
+    h.line.total = 0;
+    await h.received(home.pc, 2);
+});
+
+test('a small thing arrives while several big ones are on their way', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    const me = await ownId(home);
+    h.line.total = 3e6;
+    const big = [];
+    for (let i = 0; i < 5; i++) big.push(await sendHere(home, me, { files: [{ name: `film ${i}.bin`, size: 6 * PIECE, seed: i + 1 }] }));
+    await go(page, 'activity');
+    await until('four of them to move', async () => new Set(downloads().map((r) => r.split('/')[4])).size === 4);
+    await until('the fifth to wait', async () => /It waits for its turn/.test(await page.locator('#activityList').innerText()));
+    await h.shot(page, 'phone-many');
+    const small = await sendHere(home, me, { text: 'quick', files: [{ name: 'photo.bin', size: 1e6, seed: 9 }] });
+    await until('the small one', async () => (await receipt(home, small, 'delivered')).valid, 60_000);
+    for (const id of big) assert.equal((await home.pc.do('transfer', { transfer: id })).state, 'ready');
+    h.line.total = 0;
+    for (const id of big) await until('the big ones', async () => (await receipt(home, id, 'delivered')).valid, 60_000);
+});
+
+test('a server that takes no more for now is asked again when it says, without starting over', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    let from = 0;
+    let first = 0;
+    h.line.onChunk = (req, res) => {
+        from ||= Date.now();
+        if (Date.now() - from > 2_500) {
+            first ||= Date.now();
+            return false;
+        }
+        req.resume();
+        req.on('end', () => refuse(res, 429, 'buffer_full', { 'Retry-After': new Date(Math.ceil(Date.now() / 1000) * 1000 + 2000).toUTCString() }));
+        return true;
+    };
+    const film = random('film.bin', 6 * PIECE);
+    await send(page, { files: [film] });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /Desk PC has to get some of it first/);
+    assert.equal((await h.received(home.pc))[0].files[0].sha256, hash(film.buffer));
+    assert.ok(first > 0);
+    assert.equal(requests(/^GET .*\/chunks$/).length, 0, 'the attempt went on');
+    assert.ok(uploads().length <= 6 + 4 * 3, `${uploads().length} uploads`);
+});
+
+test('what is paused here stays paused, also after a restart, and nothing that came in is fetched again', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    const me = await ownId(home);
+    h.line.down_rate = 1e6;
+    const id = await sendHere(home, me, { files: [{ name: 'film.bin', size: 8 * PIECE, seed: 3 }] });
+    await go(page, 'activity');
+    await until('some of it to be safe', async () => (await records(page, 'pieces')).length >= 2, 60_000);
+    await press(page, 'film.bin', 'Pause');
+    await shows(page, 'film.bin', /Paused/);
+    await until('it to stop', async () => {
+        const n = downloads().length;
+        await h.sleep(1000);
+        return downloads().length === n;
+    });
+    const safe = (await records(page, 'pieces')).length;
+    h.line.down_rate = 0;
+    h.line.requests.length = 0;
+    await page.reload();
+    await page.locator('.destination .online').first().waitFor();
+    // Something else comes in meanwhile.
+    const other = await sendHere(home, me, { text: 'meanwhile', files: [{ name: 'small.bin', size: 1000, seed: 1 }] });
+    await until('the other one', async () => (await receipt(home, other, 'delivered')).valid);
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /Paused/);
+    assert.equal(downloads().filter((r) => r.includes(id)).length, 0);
+    await press(page, 'film.bin', 'Resume');
+    await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid, 40_000);
+    assert.equal(downloads().filter((r) => r.includes(id)).length, 8 - safe);
+});
+
+test('something paused that its sender cancels goes away', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    h.line.down_rate = 1e6;
+    const id = await sendHere(home, await ownId(home), { files: [{ name: 'film.bin', size: 6 * PIECE, seed: 3 }] });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /[1-9]\d?%/);
+    await press(page, 'film.bin', 'Pause');
+    await shows(page, 'film.bin', /Paused/);
+    await home.pc.do('cancel', { transfer: id });
+    await shows(page, 'film.bin', /Canceled/);
+    await until('its files to go', async () => Object.keys(own(await kept(page))).length === 0);
+});
+
+test('a tap shows how far each file is, and later how it got there', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    h.line.rate = 1e6;
+    let failed = 0;
+    h.line.onChunk = (req, res) => {
+        if (failed > 0 || !req.url.endsWith('/chunks/1')) return false;
+        failed++;
+        req.resume();
+        req.on('end', () => refuse(res, 500, 'internal'));
+        return true;
+    };
+    const notes = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the same line again\n'.repeat(200_000)) };
+    await send(page, { files: [notes, random('film.bin', 5 * PIECE)] });
+    await go(page, 'activity');
+    const row = activity(page, 'notes.txt and 1 more');
+    const opener = row.locator('.row-open');
+    assert.equal(await opener.getAttribute('aria-expanded'), 'false');
+    assert.equal(await row.locator('.details').isVisible(), false);
+    await opener.click();
+    await until('the first file to be done', async () => /notes\.txt\s+Done/.test(await row.locator('.parts').innerText()), 40_000);
+    await until('its speed', async () => /left, .* [KM]B\/s/.test(await row.locator('.pace').innerText()), 40_000);
+    await h.shot(page, 'phone-details');
+    assert.match(await row.locator('.parts').innerText(), /film\.bin\s+[\d.]+ \w+ of 21 MB/);
+    assert.match(await row.locator('.facts').innerText(), /Now\s+Moving[\s\S]*Sent\s+[\d.]+ MB of 25 MB/);
+    h.line.rate = 0;
+    await h.received(home.pc);
+    await until('it to be delivered', async () => /Delivered/.test(await row.innerText()));
+    assert.equal(await opener.getAttribute('aria-expanded'), 'true');
+    const facts = await row.locator('.facts').innerText();
+    assert.match(facts, /Size\s+25 MB/);
+    assert.match(facts, /Route\s+Through your server/);
+    assert.match(facts, /Compression saved\s+[34](\.\d)? MB/);
+    assert.match(facts, /Sent again\s+\d parts?/);
+    assert.match(facts, /Last problem\s+Something went wrong on the server/);
+    assert.equal(await row.locator('.parts').isVisible(), false);
+    // The same after a restart.
+    await page.reload();
+    await page.locator('.destination .online').waitFor();
+    await go(page, 'activity');
+    await opener.click();
+    assert.match(await row.locator('.facts').innerText(), /Compression saved/);
+});

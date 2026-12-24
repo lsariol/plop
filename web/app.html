@@ -207,10 +207,12 @@
             <p id="selectionText" role="status"></p>
             <button type="button" id="selectionAll" class="link">Select all</button>
           </div>
+          <p id="selectionTooMuch" class="hint" hidden>This is too much to save at once. Choose less, and save it in parts.</p>
+          <p id="selectionError" class="error" role="alert" hidden></p>
           <div class="buttons">
+            <div id="selectionWays" class="more-buttons"></div>
             <button type="button" id="selectionMove" class="button small quiet">Move to a PC</button>
-            <button type="button" id="selectionShare" class="button small quiet">Share</button>
-            <button type="button" id="selectionSave" class="button small quiet">Save</button>
+            <button type="button" id="selectionTags" class="button small quiet">Add tags</button>
             <button type="button" id="selectionDelete" class="button small danger">Delete</button>
           </div>
         </div>
@@ -461,9 +463,7 @@
     <p id="fileText" class="muted"></p>
     <p id="fileError" class="error" role="alert" hidden></p>
     <div class="buttons">
-      <button type="button" id="fileShare" class="button small quiet">Share</button>
-      <button type="button" id="fileSave" class="button small quiet">Save</button>
-      <button type="button" id="fileCopy" class="button small quiet">Copy</button>
+      <div id="fileWays" class="more-buttons"></div>
       <button type="button" id="fileClose" class="button small quiet">Close</button>
     </div>
   </dialog>
@@ -471,6 +471,7 @@
   <dialog id="itemTagsDialog" aria-labelledby="itemTagsTitle">
     <form method="dialog" id="itemTagsForm">
       <h2 id="itemTagsTitle" tabindex="-1">Tags</h2>
+      <p id="itemTagsNote" class="hint" hidden></p>
       <ul id="itemTagList" class="tags" aria-label="Tags to tap"></ul>
       <div class="field">
         <label for="itemTag">Another tag</label>
@@ -538,6 +539,23 @@
       <div class="buttons">
         <button type="submit" id="moveYes" class="button" value="yes"></button>
         <button type="submit" id="moveWithout" class="button quiet" value="without" hidden></button>
+        <button type="submit" class="button quiet" value="no">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="redirectDialog" aria-labelledby="redirectTitle">
+    <form method="dialog" id="redirectForm">
+      <h2 id="redirectTitle" tabindex="-1"></h2>
+      <p id="redirectText"></p>
+      <fieldset>
+        <legend>Send to</legend>
+        <div id="redirectPlaces"></div>
+      </fieldset>
+      <p id="redirectNote" class="hint" role="status" hidden></p>
+      <p id="redirectError" class="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button type="submit" id="redirectYes" class="button" value="yes">Send there</button>
         <button type="submit" class="button quiet" value="no">Cancel</button>
       </div>
     </form>

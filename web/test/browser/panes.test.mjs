@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import * as h from './harness.mjs';
 import { as, point } from './push.mjs';
-import { item, ownId, until } from './receive.mjs';
+import { item, ownId, photos, send as sendHere, sheet, until } from './receive.mjs';
 
 const SECRET = 'a secret only for these tests, long enough';
 const { kind } = h;
@@ -365,39 +365,14 @@ test('from a notification to the Inbox', async () => {
     await inFront(page, 'inbox');
 });
 
-test('photos: small pictures, opening, copying and sharing', async () => {
+test('photos: small pictures, opening one, and copying it', async () => {
     const home = await h.household();
     const page = await h.joined(home);
-    await page.addInitScript(() => {
-        window.shared = [];
-        navigator.canShare = () => true;
-        navigator.share = async (data) => {
-            if (!navigator.userActivation?.isActive && navigator.userActivation) throw new DOMException('no tap', 'NotAllowedError');
-            window.shared.push({ text: data.text, files: data.files?.map((f) => [f.name, f.type, f.size]) });
-        };
-        window.copied = [];
-        Object.defineProperty(navigator.clipboard ?? {}, 'writeText', { value: async (t) => { window.copied.push(t); } });
-        Object.defineProperty(navigator.clipboard ?? {}, 'write', { value: async ([i]) => { window.copied.push((await i.getType('image/png')).size > 100); } });
-    });
-    await page.reload();
+    await sheet(page);
     const me = await ownId(home);
-    const pictures = await page.evaluate(async () => {
-        const all = [];
-        for (let i = 0; i < 12; i++) {
-            const c = document.createElement('canvas');
-            [c.width, c.height] = i % 2 ? [900, 600] : [600, 1100];
-            const x = c.getContext('2d');
-            const g = x.createLinearGradient(0, 0, 900, 900);
-            g.addColorStop(0, `hsl(${i * 30} 70% 60%)`); g.addColorStop(1, `hsl(${i * 30 + 60} 60% 30%)`);
-            x.fillStyle = g; x.fillRect(0, 0, 1100, 1100);
-            all.push(c.toDataURL('image/jpeg').split(',')[1]);
-        }
-        return all;
-    });
-    const files = pictures.map((data, i) => ({ name: `IMG_${i}.jpg`, type: 'image/jpeg', size: Buffer.from(data, 'base64').length }));
-    await send(home.pc, me, { text: 'From Sunday', files, contents: pictures.map((data) => ({ data })) });
-    await send(home.pc, me, { files: files.slice(0, 1), contents: [{ data: pictures[0] }] });
-    await send(home.pc, me, { text: 'https://example.com/recipe', tags: ['recipes'] });
+    const files = await photos(page, 12);
+    await sendHere(home, me, { text: 'From Sunday', files });
+    await sendHere(home, me, { files: files.slice(0, 1) });
     await h.pane(page, 'inbox');
     const row = item(page, 'From Sunday');
     await row.waitFor();
@@ -406,29 +381,15 @@ test('photos: small pictures, opening, copying and sharing', async () => {
     await h.shot(page, 'phone-inbox-photos');
     await row.locator('text=Show 3 more').click();
     await row.locator('.picture img').nth(11).waitFor();
-    await row.getByRole('button', { name: /^Share/ }).click();
-    assert.equal((await page.evaluate(() => window.shared[0].files)).length, 12);
     await row.getByRole('button', { name: /^Copy the text/ }).click();
-    await row.locator('text=Copied').waitFor();
+    await page.locator('.toast', { hasText: 'Copied' }).waitFor();
     await row.locator('.picture').first().click();
     await page.waitForFunction(() => document.querySelector('#filePreview img')?.naturalWidth === 600);
     await h.sleep(200);
     await h.shot(page, 'phone-photo', false);
-    await page.click('#fileCopy');
+    await page.locator('#fileDialog').getByRole('button', { name: 'Copy' }).click();
     await until('the copy', () => page.evaluate(() => window.copied.includes(true)));
-    await page.click('#fileShare');
-    assert.deepEqual(await page.evaluate(() => window.shared[1].files.map(([name, type]) => [name, type])), [['IMG_0.jpg', 'image/jpeg']]);
     await page.click('#fileClose');
     await page.locator('#filePreview img').waitFor({ state: 'detached' });
-    await item(page, 'example.com').getByRole('button', { name: /^Share/ }).click();
-    assert.equal(await page.evaluate(() => window.shared[2].text), 'https://example.com/recipe');
-    assert.deepEqual(await page.evaluate(() => window.copied[0]), 'From Sunday');
-    // Messages and files don't go into one share.
-    await page.click('#inboxSelect');
-    for (const words of ['From Sunday', 'example.com']) await item(page, words).locator('input').check();
-    assert.equal(await page.locator('#selectionShare').isDisabled(), true);
-    await item(page, 'example.com').locator('input').uncheck();
-    await page.getByLabel('Select IMG_0.jpg', { exact: true }).check();
-    await page.click('#selectionShare');
-    assert.equal((await page.evaluate(() => window.shared[3].files)).length, 13);
+    assert.deepEqual(await page.evaluate(() => window.copied), ['From Sunday', true]);
 });

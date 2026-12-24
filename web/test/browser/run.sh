@@ -19,6 +19,7 @@ PLAYWRIGHT=mcr.microsoft.com/playwright:v1.66.1-noble
 V040=${V040:-v0.4.0}
 V050=${V050:-v0.5.0}
 V060=${V060:-v0.6.0}
+V070=${V070:-v0.7.0}
 
 # Containers are called what they test, such as plop-test-safari-tags-1234.
 case $browser in webkit) shown=safari ;; chromium) shown=chrome ;; *) shown=$browser ;; esac
@@ -33,7 +34,7 @@ go_build() { # <source folder> <program> <package>
 }
 go_build "$here" plop ./cmd/server
 go_build "$here" pc ./$tests/pc
-for version in "v0.4.0 $V040" "v0.5.0 $V050" "v0.6.0 $V060"; do
+for version in "v0.4.0 $V040" "v0.5.0 $V050" "v0.6.0 $V060" "v0.7.0 $V070"; do
   read -r name commit <<<"$version"
   built=$(git rev-parse "$commit^{commit}")
   [ "$(cat $out/bin/$name.commit 2>/dev/null)" = "$built" ] && continue

@@ -3,10 +3,11 @@
 import { MAX_FILES, MAX_TEXT, bytesToSend } from '../engine/content.js';
 import { utf8, wellFormed } from '../engine/bytes.js';
 import { chosenDefault, defaultDestination, isUnreachable, limitsOf } from '../engine/destinations.js';
+import { renderDevices } from './devicelist.js';
 import { $, announce, el, icon, setError, setText, show, updateList } from './dom.js';
 import { local } from './storage.js';
 import { createTagField } from './tagfield.js';
-import { count, duration, presence, problem, size } from './words.js';
+import { count, duration, problem, size } from './words.js';
 
 const DRAFT = 'plop-draft';
 /** Bigger pictures would take too much memory just for a thumbnail. */
@@ -162,21 +163,11 @@ export function createComposer({ account, outbox, tags, isInFront }) {
         }
         const chosen = destination();
         show($('destinations'), devices.length > 0);
-        updateList($('destinationList'), devices, (d) => d.id,
-            (d) => el('label', { className: 'row destination' },
-                el('input', { type: 'radio', name: 'destination', value: d.id, onclick: () => { // also when it was chosen already, being the only one
-                    picked = d.id;
-                    saveDraft();
-                    render();
-                } }),
-                el('span', { className: 'row-main row-title' }), el('span')),
-            (row, d) => {
-                const [radio, name, online] = row.children;
-                radio.checked = d.id === chosen;
-                setText(name, d.name);
-                setText(online, presence(d));
-                online.className = d.online ? 'online' : 'offline';
-            });
+        renderDevices($('destinationList'), devices, chosen, (id) => {
+            picked = id;
+            saveDraft();
+            render();
+        });
         return devices.length > 0;
     }
 

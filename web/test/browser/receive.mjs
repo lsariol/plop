@@ -73,3 +73,39 @@ export const damage = (page, id, at) => page.evaluate(async ([name, place]) => {
     await file.write({ type: 'write', position: place, data: new Uint8Array([before ^ 1]) });
     await file.close();
 }, [id, at]);
+
+/** Real photos of different shapes, for `send`. */
+export const photos = async (page, n) => (await page.evaluate((many) => Array.from({ length: many }, (_, i) => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = i % 2 ? [900, 600] : [600, 1100];
+    const context = canvas.getContext('2d');
+    const colors = context.createLinearGradient(0, 0, 900, 900);
+    colors.addColorStop(0, `hsl(${i * 30} 70% 60%)`);
+    colors.addColorStop(1, `hsl(${i * 30 + 60} 60% 30%)`);
+    context.fillStyle = colors;
+    context.fillRect(0, 0, 1100, 1100);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+}), n)).map((data, i) => ({ name: `IMG_${i}.jpg`, type: 'image/jpeg', data: Buffer.from(data, 'base64') }));
+
+/**
+ * Stands in for the share sheet and the clipboard, and opens the page again with them. What went there is in
+ * `shared` (with `sizes` of files) and `copied`, and with `closeSheet` the person closes the sheet. More of `navigator` can be given.
+ */
+export async function sheet(page, more = {}) {
+    await page.addInitScript((given) => {
+        Object.assign(window, { shared: [], sizes: [], copied: [], closeSheet: false });
+        const share = async (data) => {
+            if (navigator.userActivation && !navigator.userActivation.isActive) throw new DOMException('no tap', 'NotAllowedError');
+            if (window.closeSheet) throw new DOMException('closed', 'AbortError');
+            window.sizes.push(...(data.files ?? []).map(({ size }) => size));
+            window.shared.push(data.files ? data.files.map(({ name }) => name) : data.text);
+        };
+        const canShare = ({ files }) => files.every(({ name }) => name !== 'odd.bin');
+        for (const [name, value] of Object.entries({ share, canShare, ...given })) Object.defineProperty(navigator, name, { value });
+        const clipboard = navigator.clipboard ?? {};
+        Object.defineProperty(clipboard, 'writeText', { value: async (text) => { window.copied.push(text); } });
+        Object.defineProperty(clipboard, 'write', { value: async ([picture]) => { window.copied.push((await picture.getType('image/png')).size > 100); } });
+    }, more);
+    await page.reload();
+    await page.locator('#sendView').waitFor();
+}
