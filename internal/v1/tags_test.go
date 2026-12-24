@@ -531,6 +531,66 @@ func TestForgettingTags(t *testing.T) {
 	}
 }
 
+// becomes works out from a whole list what an item's tag is now, or nil if the item loses it.
+func becomes(list storage.TagList, id protocol.ID) *protocol.ID {
+	listed := map[protocol.ID]storage.Tag{}
+	for _, tag := range list.Tags {
+		listed[tag.ID] = tag
+	}
+	if into := listed[id].MergedInto; into != nil {
+		id = *into
+	}
+	if listed[id].State != "live" {
+		return nil
+	}
+	return &id
+}
+
+// A device that was away for too long still learns of the merges the server knows.
+func TestMergesInAWholeList(t *testing.T) {
+	s := newServer(t)
+	a := s.firstDevice(s.user())
+	old, one, two, three := a.newTag("old"), a.newTag("one"), a.newTag("two"), a.newTag("three")
+	four, five := a.newTag("four"), a.newTag("five")
+	seen := a.tags("").Revision
+	a.changeTag(remove(old))
+	s.advance(goneTagTTL)
+	a.login(a.username) // its session ran out
+	a.register(nil)
+	s.v1.Cleanup(context.Background())
+
+	a.changeTags(mergeInto(one, two), mergeInto(two, three), mergeInto(four, five))
+	l := a.tagsAfter(seen)
+	if got := describe(l.Tags); !l.Complete || got != "three:live five:live two:merged>three one:merged>three four:merged>five" {
+		t.Errorf("after being away: complete %v, %s", l.Complete, got)
+	}
+	for _, tag := range []storage.Tag{one, two, three} {
+		if now := becomes(l, tag.ID); now == nil || *now != three.ID {
+			t.Errorf("%s became %v, want three", tag.Name, now)
+		}
+	}
+	if now := becomes(l, old.ID); now != nil {
+		t.Errorf("a deleted tag became %s", now)
+	}
+
+	// A merged tag whose target was deleted later stays in the list, but the target doesn't.
+	a.changeTag(remove(five))
+	for _, l := range []storage.TagList{a.tagsAfter(seen), a.tags("")} {
+		if got := describe(l.Tags, five); !l.Complete || got != "three:live two:merged>three one:merged>three four:merged>five" {
+			t.Errorf("after deleting a target: complete %v, %s", l.Complete, got)
+		}
+		for _, tag := range []storage.Tag{four, five} {
+			if now := becomes(l, tag.ID); now != nil {
+				t.Errorf("%s became %s, want nothing", tag.Name, now)
+			}
+		}
+	}
+	// One that missed nothing forgotten is told of both.
+	if got := describe(a.tagsAfter(l.Revision-1).Tags, five); got != "four:merged>five five:deleted" {
+		t.Errorf("the last changes: %s", got)
+	}
+}
+
 // A tag is forgotten with those merged into it, even if the clock was set back in between.
 func TestForgettingMergedTagsWithTheirs(t *testing.T) {
 	s := newServer(t)
@@ -775,10 +835,12 @@ func TestTagsUnderConcurrency(t *testing.T) {
 	}
 	names := map[string]bool{}
 	for _, tag := range whole.Tags {
-		names[strings.ToLower(tag.Name)] = true
+		if tag.State == "live" {
+			names[strings.ToLower(tag.Name)] = true
+		}
 	}
-	if len(names) != len(whole.Tags) || len(whole.Tags) != states["live"] {
-		t.Errorf("%d live tags with %d names", len(whole.Tags), len(names))
+	if len(names) != states["live"] || len(whole.Tags) != states["live"]+states["merged"] {
+		t.Errorf("a whole list of %d with %d live names, but there are %v", len(whole.Tags), len(names), states)
 	}
 	for i, f := range followers {
 		got := map[protocol.ID]string{}

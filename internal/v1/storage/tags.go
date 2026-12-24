@@ -57,11 +57,11 @@ func scanTag(row pgx.Row) (t Tag, err error) {
 // TagList is what a device needs to bring its list of tags up to Revision.
 type TagList struct {
 	Revision int64 `json:"revision"`
-	Complete bool  `json:"complete"` // Tags is every live tag, not what changed
+	Complete bool  `json:"complete"` // Tags is every live or merged tag, not what changed
 	Tags     []Tag `json:"tags"`
 }
 
-// Tags returns the tags that changed after a revision, or every live one without it or if some change since was forgotten.
+// Tags returns what changed after a revision. Without one, or if some change since was forgotten, it's every tag but the deleted ones.
 func (s *Store) Tags(ctx context.Context, account protocol.ID, after *int64) (list TagList, err error) {
 	// One snapshot, or tags could be forgotten between the two reads and the list wouldn't say that it lacks them.
 	snapshot := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
@@ -78,7 +78,7 @@ func (s *Store) Tags(ctx context.Context, account protocol.ID, after *int64) (li
 		list.Complete = after == nil || *after < forgotten || *after > list.Revision
 		query, args := `revision > $2`, []any{account[:], after}
 		if list.Complete {
-			query, args = `state = 'live'`, args[:1]
+			query, args = `state <> 'deleted'`, args[:1]
 		}
 		rows, err := tx.Query(ctx, `SELECT `+tagColumns+` FROM tags WHERE account_id = $1 AND `+query+` ORDER BY revision`, args...)
 		if err != nil {
