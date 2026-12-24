@@ -203,6 +203,8 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 	a.approve(b.id, b.id).ok(204, nil)
 	o := a.seal(b, someFiles()).send()
 	b.receiveAll(o.id())
+	a.newTag("Oncology")
+	a.changeTags(object{"op": "create", "id": protocol.NewID(), "name": "Oncology\x00"})
 	s.client().do("POST", "/auth/login", object{"username": a.username, "password": "hunter2hunter2", "transport": "bearer"}).refused(403, "forbidden")
 
 	mu.Lock()
@@ -214,6 +216,7 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 	joinToken, _ := q.secret.JoinToken(q.pairing).MarshalText()
 	for name, secret := range map[string]string{
 		"token": a.token, "password": password, "refused password": "hunter2hunter2", "code": q.code, "join token": string(joinToken),
+		"tag's name": "Oncology",
 	} {
 		if strings.Contains(text, secret) {
 			t.Errorf("the %s is in the log", name)

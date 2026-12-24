@@ -50,6 +50,11 @@ type presenceEvent struct {
 	Online   bool        `json:"online"`
 }
 
+type tagsEvent struct {
+	Type     string `json:"type"`
+	Revision int64  `json:"revision"`
+}
+
 type pairingRequestEvent struct {
 	Type     string      `json:"type"`
 	DeviceID protocol.ID `json:"device_id"`

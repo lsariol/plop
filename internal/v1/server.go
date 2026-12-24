@@ -48,8 +48,8 @@ type Server struct {
 	pushing *pushing
 	started time.Time
 
-	signIns, registrations, joins, newTransfers, signals *limiter
-	uploads                                              *inFlight
+	signIns, registrations, joins, newTransfers, signals, tagLists, tagChanges *limiter
+	uploads                                                                    *inFlight
 
 	noticed time.Time // when noticeResets last looked; only cleanup uses it
 }
@@ -66,6 +66,8 @@ func New(cfg Config) *Server {
 	s.joins = perAddress(10, cfg.Now)
 	s.newTransfers = perDevice(60, cfg.Now)
 	s.signals = perDevice(600, cfg.Now)
+	s.tagLists = perDevice(300, cfg.Now)
+	s.tagChanges = perDevice(60, cfg.Now)
 	s.uploads = newInFlight(maxUploads)
 
 	for _, rt := range s.routes() {
@@ -125,6 +127,9 @@ func (s *Server) routes() []route {
 		{"POST", "/transfers/{id}/cancel", sender, s.cancel, nil},
 		{"POST", "/transfers/{id}/receipt", destination, s.receipt, nil},
 
+		{"GET", "/tags", trustedDevice, s.listTags, s.tagLists},
+		{"POST", "/tags", trustedDevice, s.changeTags, s.tagChanges},
+
 		{"GET", "/account", trustedDevice, s.getAccount, nil},
 		{"PATCH", "/account", trustedDevice, s.changeAccount, nil},
 		{"DELETE", "/account", trustedDevice, s.deleteAccount, s.signIns},
@@ -168,6 +173,7 @@ func (s *Server) cleanup(parent context.Context, strays bool) {
 		{"remove finished chunks", s.storage.RemoveFinishedContent},
 		{"remove waiting devices", s.removeWaitingDevices},
 		{"delete expired records", s.storage.DeleteExpired},
+		{"forget old tags", s.storage.ForgetTags},
 		{"sweep transfer folders", s.storage.SweepFolders},
 		{"sweep stray chunks", s.storage.SweepStrays},
 	}
@@ -184,7 +190,7 @@ func (s *Server) cleanup(parent context.Context, strays bool) {
 		}
 		cancel()
 	}
-	for _, l := range []*limiter{s.signIns, s.registrations, s.joins, s.newTransfers, s.signals} {
+	for _, l := range []*limiter{s.signIns, s.registrations, s.joins, s.newTransfers, s.signals, s.tagLists, s.tagChanges} {
 		l.forgetOld()
 	}
 }

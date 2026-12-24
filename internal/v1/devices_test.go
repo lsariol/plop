@@ -395,6 +395,7 @@ func TestWhatWaitingDevicesMayNotDo(t *testing.T) {
 		{"POST", "/transfers/" + id + "/cancel"}, {"POST", "/transfers/" + id + "/receipt"},
 		{"GET", "/account"}, {"PATCH", "/account"}, {"DELETE", "/account"},
 		{"PUT", "/devices/self/push"}, {"DELETE", "/devices/self/push"},
+		{"GET", "/tags"}, {"POST", "/tags"},
 	} {
 		b.do(r[0], r[1], object{}).refused(403, "not_trusted")
 		onlySignedIn.do(r[0], r[1], object{}).refused(403, "not_trusted")
