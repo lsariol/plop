@@ -246,6 +246,44 @@ test('closed right after all of it was sent, then stopped: it is canceled', asyn
     assert.equal((await here(next)).length, 1);
 });
 
+test('stopped just as it turns out that all of it was sent: it is canceled', async () => {
+    const { home, page } = await phoneWith([{ text: 'stays', files: [FILE()] }]);
+    await home.pc.do('mode', { mode: 'hold' });
+    const context = page.context();
+    const closed = closeAtComplete(page);
+    await moveAll(page).catch(() => {});
+    await closed;
+    // Remembering what to cancel takes the browser a second, and the server's answer comes during it.
+    await context.addInitScript(() => {
+        const complete = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+        Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...complete, set(act) {
+            complete.set.call(this, this.mode === 'readwrite' && this.objectStoreNames.contains('values') ? () => setTimeout(act, 1000) : act);
+        } });
+    });
+    await slowly(context); // or else it's sent again before it can be stopped
+    let asked, stopped;
+    const isAsked = new Promise((ok) => { asked = ok; });
+    const isStopped = new Promise((ok) => { stopped = ok; });
+    h.line.onAny = async (req) => {
+        if (req.method === 'GET' && /\/transfers\/[^/?]+$/.test(req.url)) {
+            asked();
+            await isStopped;
+        }
+        return false;
+    };
+    const cancels = canceled().length;
+    const next = await open(context);
+    await isAsked;
+    await next.click('#movingStop');
+    await h.sleep(300);
+    stopped();
+    await until('canceled', () => canceled().length === cancels + 1);
+    await home.pc.do('mode', { mode: '' });
+    await h.sleep(1500);
+    assert.deepEqual(await texts(home), []);
+    assert.equal((await here(next)).length, 1);
+});
+
 test('a copy of a send that was read before it changed does not replace it', async () => {
     const { home, page } = await phoneWith([{ text: 'once', files: [FILE()] }]);
     await home.pc.do('mode', { mode: 'hold' });
