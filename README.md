@@ -8,7 +8,7 @@ Send messages, photos and files between your phone, your browser and your PC, en
 - Receive in the same web app. What arrives is kept in its Inbox on that phone or browser, where you can view, copy, share or save it.
 - Get a notification when something arrives while the web app is closed.
 - Move what a phone received to a PC. Each item is deleted from the phone only once the PC has confirmed that it has it.
-- Everything is encrypted on the sending device, and only the chosen one can open it. The server never sees messages, tags, file names or files.
+- Everything is encrypted on the sending device, and only the chosen one can open it. The server never sees messages, file names or files, nor which sends have which tags.
 - Add a phone by scanning a QR code, or any device by comparing six digits on both. Remove one in Settings, and nothing is sent to it any more. When you remove a phone or browser, you choose whether what it received is erased or stays there.
 - Send large files. After a lost connection a send goes on where it stopped, and "Delivered" shows only once the receiving device has confirmed it with its signature.
 - Tag a send, and the tags stay with it.
@@ -95,7 +95,11 @@ Everything is encrypted on the device that sends it. The server holds the encryp
 the chosen device has them or they expire, then deletes them.
 
 - What the server can see: user names, device names, which device sends to which, when, and
-  about how much. It can't see messages, tags, file names or contents.
+  about how much. It can also read the list of your tags, with their names, their colors and which
+  ones are pinned, so that every device gets the same list. It can't see messages, file names or
+  contents, nor which tags a send or a received item has.
+- A tag that's deleted, or merged into another, stays in the server's list for 180 days, so that
+  devices that were away learn about it. Then the server forgets it.
 - A record of each send, without its contents, is kept for 7 days.
 - What a phone or browser receives is stored on it, in the browser's storage for the site, until you
   delete it there. Clearing the site's data deletes it too.
@@ -106,7 +110,7 @@ the chosen device has them or they expire, then deletes them.
   whose server, but not what was sent.
 - The web app itself comes from the server, so whoever runs it could change the app. Run your
   own, or use one from somebody you trust.
-- Logs hold user names, addresses and send IDs, never contents or passwords. Passwords, session
+- Logs hold user names, addresses and send IDs, never contents, tag names or passwords. Passwords, session
   tokens and codes are stored only as hashes.
 
 ## Development
