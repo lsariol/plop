@@ -18,7 +18,7 @@ const (
 	cookieMaxAge = 400 * 24 * 60 * 60
 
 	// protocolRevision goes up with every addition to the protocol.
-	protocolRevision = 2
+	protocolRevision = 3
 )
 
 // stunServers tell a device its own public address, for the direct route.
@@ -29,11 +29,11 @@ func (s *Server) getServer(c *call) error {
 	for kind, v := range s.cfg.Oldest {
 		oldest[kind] = v.String()
 	}
+	features := []string{"direct", "keep_received", "tags"}
 	answer := map[string]any{
 		"version":  s.cfg.Version,
 		"protocol": 1,
 		"revision": protocolRevision,
-		"features": []string{"direct", "keep_received"},
 		"limits": map[string]int64{
 			"chunk_bytes":           storage.MaxChunk,
 			"request_bytes":         maxBody,
@@ -43,8 +43,10 @@ func (s *Server) getServer(c *call) error {
 		"stun":           stunServers,
 	}
 	if s.push != nil {
-		answer["features"], answer["push_key"] = []string{"direct", "keep_received", "push"}, protocol.Bytes(s.push.PublicKey())
+		features = append(features, "push")
+		answer["push_key"] = protocol.Bytes(s.push.PublicKey())
 	}
+	answer["features"] = features
 	return c.json(http.StatusOK, answer)
 }
 

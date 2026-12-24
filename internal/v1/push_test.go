@@ -99,7 +99,7 @@ func TestPushWakesAnOfflineDevice(t *testing.T) {
 		PushKey  protocol.Bytes `json:"push_key"`
 	}
 	s.client().do("GET", "/server", nil).ok(200, &server)
-	if fmt.Sprint(server.Features) != "[direct keep_received push]" || len(server.PushKey) != 65 || server.PushKey[0] != 4 {
+	if fmt.Sprint(server.Features) != "[direct keep_received tags push]" || len(server.PushKey) != 65 || server.PushKey[0] != 4 {
 		t.Errorf("GET /server = %+v", server)
 	}
 	if a.find(b.id).Push {
