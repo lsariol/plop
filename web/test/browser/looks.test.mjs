@@ -89,6 +89,7 @@ for (const scale of [100, 200]) {
         await send(home, id, { files: [{ name: `${'x'.repeat(100)}.pdf`, size: 10 }, { name: `${'y'.repeat(60)}.mp4`, type: 'video/mp4', size: 10 }], tags: names.slice(5) });
         await go(page, 'inbox');
         await until('both', async () => await page.locator('#inboxList .item').count() === 2);
+        await item(page, '.pdf').locator('.picture').scrollIntoViewIfNeeded();
         await item(page, '.pdf').locator('.picture-name').waitFor();
         await page.click('#inboxSearch');
         await page.selectOption('#searchTag', { label: names[0] });
