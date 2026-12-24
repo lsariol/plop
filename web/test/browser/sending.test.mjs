@@ -140,6 +140,7 @@ test('cancel in the middle', async () => {
     h.line.rate = 4e6;
     await send(page, { text: 'never mind', files: [file('cut.bin', 60)] });
     await state(page, /[1-9]\d*%/);
+    h.line.rate = 1e5; // so it isn't done before the tap, however long the pictures take
     await h.shot(page, 'phone-sending');
     await h.pane(page, 'activity');
     await page.getByRole('button', { name: 'Cancel' }).click();
