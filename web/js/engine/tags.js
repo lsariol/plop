@@ -28,6 +28,7 @@ export class Tags extends EventTarget {
     #later; // a timer
     #tidying = null;
     #tidyAgain = false;
+    #tidyLater = null; // a timer, after it didn't work
     #others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(CHANNEL) : null;
 
     constructor({ account, inbox, outbox }) {
@@ -165,8 +166,13 @@ export class Tags extends EventTarget {
     /** Gives things that only have names the tags of those names, and keeps the names beside the IDs right. Calls made meanwhile share one more look. */
     #tidy() {
         this.#tidyAgain = true;
+        if (this.#tidyLater) return;
         this.#tidying ??= this.#tidyUntilDone().catch((err) => {
             if (err.code !== 'signed_out') console.warn('Tags could not be looked after', err);
+            this.#tidyLater = setTimeout(() => {
+                this.#tidyLater = null;
+                this.#tidy();
+            }, TRY_AGAIN);
         }).finally(() => {
             this.#tidying = null;
             if (this.#tidyAgain) this.#tidy();
@@ -218,17 +224,21 @@ export class Tags extends EventTarget {
 
     // ─── Keeping it ───────────────────────────────────────────────────────
 
-    /** Changes what's stored in one step, so no tab undoes what another did. */
+    /** Changes what's stored in one step, so no tab undoes what another did. What stays the same is neither written nor told. */
     async #write(change) {
         const { id } = this.account;
-        const state = await database.changeValueOf(id, KEPT, (kept) => {
-            const now = kept?.account === id ? kept : emptyList(id);
-            change(now);
-            return now;
+        let state = null;
+        let isNew = false;
+        await database.changeValueOf(id, KEPT, (kept) => {
+            state = kept?.account === id ? kept : emptyList(id);
+            const before = JSON.stringify(state);
+            change(state);
+            isNew = JSON.stringify(state) !== before;
+            return isNew ? state : undefined;
         });
         if (!state || this.account.id !== id) throw new ApiError('signed_out', "You're signed out.");
-        this.#take(state);
-        this.#others?.postMessage('changed');
+        if (isNew || JSON.stringify(state) !== JSON.stringify(this.#state)) this.#take(state);
+        if (isNew) this.#others?.postMessage('changed');
     }
 
     /** Lets the person change the list, and hands that to the server when it can. */
@@ -249,7 +259,9 @@ export class Tags extends EventTarget {
         this.#state = state;
         this.#view = new TagView(state ?? emptyList(null));
         this.dispatchEvent(new Event('change'));
-        if (state) this.#tidy();
+        if (state) return this.#tidy();
+        clearTimeout(this.#tidyLater);
+        this.#tidyLater = null;
     }
 
     async start() {

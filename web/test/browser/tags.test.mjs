@@ -579,6 +579,38 @@ test('a server set back to a backup takes no tag away: it gets them again before
     assert.deepEqual(kept.tags, ['office', 'trip']);
 });
 
+test('when the Inbox can’t be written, its tags wait instead of trying without a pause', async () => {
+    const home = await h.household('Desk');
+    await make(home, { name: 'work' });
+    const page = await h.joined(home);
+    await page.addInitScript(() => {
+        Object.assign(window, { full: false, lists: 0 });
+        const { put } = IDBObjectStore.prototype;
+        IDBObjectStore.prototype.put = function (value, ...key) {
+            if (window.full && value.tagIds) throw new DOMException('Quota exceeded.', 'QuotaExceededError');
+            if (key[0] === 'tags') window.lists++;
+            return put.call(this, value, ...key);
+        };
+    });
+    await page.reload();
+    const id = await ownId(home);
+    await showsChips(page, 'work');
+    await page.evaluate(() => { window.lists = 0; });
+    await send(home, id, { text: 'a cake', tags: ['work'] });
+    await until('it has its tag', async () => (await records(page, 'received'))[0]?.tagIds?.length === 1);
+    await h.sleep(500);
+    assert.equal(await page.evaluate(() => window.lists), 1, 'only that the tag was used is written');
+    await page.evaluate(() => Object.assign(window, { full: true, lists: 0 }));
+    await send(home, id, { text: 'a plan', tags: ['work', 'ideas'] });
+    await go(page, 'inbox');
+    await hasTags(page, 'a plan', 'work', 'ideas');
+    await h.sleep(3000);
+    assert.ok(await page.evaluate(() => window.lists) <= 4, `${await page.evaluate(() => window.lists)} times`);
+    await page.evaluate(() => { window.full = false; });
+    await until('it has its tags', async () => (await records(page, 'received')).every((r) => r.tagIds), 45_000);
+    h.complaints.length = 0; // about the storage that was full
+});
+
 test('a merge that is refused takes no tag away, and is told', async () => {
     const home = await h.household('Desk');
     const [, target] = await make(home, { name: 'old' }, { name: 'new' });
