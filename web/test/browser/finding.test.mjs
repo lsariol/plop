@@ -267,3 +267,11 @@ test('before something is deleted, it says what, and what becomes of it', async 
     await page.click('#askYes');
     await until('all gone', async () => await page.locator('#inboxList .item').count() === 0);
 });
+
+test('no field is so small that an iPhone would zoom in on it', async () => {
+    const { page } = await filled();
+    await page.click('#inboxSearch');
+    const small = await page.evaluate(() => [...document.querySelectorAll('input:not([type=radio], [type=checkbox], [type=file]), select, textarea')]
+        .filter((field) => parseFloat(getComputedStyle(field).fontSize) < 16).map((field) => field.id));
+    assert.deepEqual(small, []);
+});
