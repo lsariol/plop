@@ -225,6 +225,15 @@ test('a default that names a removed device counts as none', async () => {
     h.line.onAny = null;
 });
 
+test('a device that was tapped stays chosen when another one is added', async () => {
+    const home = await h.household('Desk');
+    const page = await h.joined(home);
+    await page.locator('.destination', { hasText: 'Desk' }).click(); // it was chosen already, being the only one
+    await h.scanIn(home.pc, 'Laptop');
+    await page.locator('.destination', { hasText: 'Laptop' }).waitFor();
+    assert.equal(await chosen(page), 'Desk');
+});
+
 test('phone to phone: reachable though closed, and no file that is too big for it', async () => {
     const home = await h.household('Desk');
     const page = await h.joined(home);

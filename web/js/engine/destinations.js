@@ -13,12 +13,16 @@ export function limitsOf({ info }, device) {
 /** Under Relay nothing waits on the server, so both devices have to be there. */
 export const isUnreachable = ({ info }, device) => info?.policy.policy === 'relay' && !device.online;
 
+/** The default somebody chose for this device or else for the account, as far as it can receive. */
+export const chosenDefault = (account) =>
+    [account.own?.default_destination, account.info?.default_destination].find((id) => id && account.canSendTo(id)) ?? null;
+
 /**
  * The first of this device's default, the account's, and the only other device that can receive. An offline
  * one counts too: nothing is ever sent somewhere else because of that. Null when the person has to choose.
  */
 export function defaultDestination(account) {
-    const chosen = [account.own?.default_destination, account.info?.default_destination].find((id) => id && account.canSendTo(id));
+    const chosen = chosenDefault(account);
     if (chosen) return chosen;
     const { destinations } = account;
     return destinations.length === 1 ? destinations[0].id : null;

@@ -2,7 +2,7 @@
 
 import { MAX_FILES, MAX_TEXT, bytesToSend } from '../engine/content.js';
 import { utf8, wellFormed } from '../engine/bytes.js';
-import { defaultDestination, isUnreachable, limitsOf } from '../engine/destinations.js';
+import { chosenDefault, defaultDestination, isUnreachable, limitsOf } from '../engine/destinations.js';
 import { $, announce, el, icon, setError, setText, show, updateList } from './dom.js';
 import { local } from './storage.js';
 import { createTagField } from './tagfield.js';
@@ -18,7 +18,7 @@ export function createComposer({ account, outbox, tags, isInFront }) {
     const tagField = createTagField({ tags, chips: $('tagList'), input: $('tag'), suggestions: $('tagSuggestions'), onChange: () => saveDraft() });
     let files = []; // {key, file, thumbnail}
     let picked = null; // the device the person chose, or null for the default
-    let usual = null; // the default the last time
+    let usual = null; // the default somebody chose, as it was the last time
     let lastSent = null;
     let chosenBefore = []; // names of files that have to be chosen again
     let nextKey = 0;
@@ -156,15 +156,15 @@ export function createComposer({ account, outbox, tags, isInFront }) {
     function renderDestinations() {
         const devices = account.destinations.sort((a, b) => a.name.localeCompare(b.name));
         // Someone who just chose another default means it for what they're about to write, too.
-        if (usual !== defaultDestination(account)) {
-            usual = defaultDestination(account);
+        if (usual !== chosenDefault(account)) {
+            usual = chosenDefault(account);
             if (isEmpty()) picked = null;
         }
         const chosen = destination();
         show($('destinations'), devices.length > 0);
         updateList($('destinationList'), devices, (d) => d.id,
             (d) => el('label', { className: 'row destination' },
-                el('input', { type: 'radio', name: 'destination', value: d.id, onchange: () => {
+                el('input', { type: 'radio', name: 'destination', value: d.id, onclick: () => { // also when it was chosen already, being the only one
                     picked = d.id;
                     saveDraft();
                     render();
