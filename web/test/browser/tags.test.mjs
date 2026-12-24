@@ -623,10 +623,13 @@ test('when the Inbox can’t be written, its tags wait instead of trying without
     await make(home, { name: 'work' });
     const page = await h.joined(home);
     await page.addInitScript(() => {
-        Object.assign(window, { full: false, lists: 0 });
+        Object.assign(window, { full: false, lists: 0, tries: 0 });
         const { put } = IDBObjectStore.prototype;
         IDBObjectStore.prototype.put = function (value, ...key) {
-            if (window.full && value.tagIds) throw new DOMException('Quota exceeded.', 'QuotaExceededError');
+            if (window.full && value.text === 'a plan' && value.tagIds) {
+                window.tries++;
+                throw new DOMException('Quota exceeded.', 'QuotaExceededError');
+            }
             if (key[0] === 'tags') window.lists++;
             return put.call(this, value, ...key);
         };
@@ -643,10 +646,16 @@ test('when the Inbox can’t be written, its tags wait instead of trying without
     await send(home, id, { text: 'a plan', tags: ['work', 'ideas'] });
     await go(page, 'inbox');
     await hasTags(page, 'a plan', 'work', 'ideas');
-    await h.sleep(3000);
-    assert.ok(await page.evaluate(() => window.lists) <= 4, `${await page.evaluate(() => window.lists)} times`);
+    for (const text of ['more', 'and more', 'still more']) { // what arrives meanwhile is no reason to try again
+        await send(home, id, { text });
+        await item(page, text).waitFor();
+        await h.sleep(800);
+    }
+    const { tries, lists } = await page.evaluate(() => ({ tries: window.tries, lists: window.lists }));
+    assert.equal(tries, 2, 'once, and once more on a new connection');
+    assert.ok(lists <= 4, `${lists} times`);
     await page.evaluate(() => { window.full = false; });
-    await until('it has its tags', async () => (await records(page, 'received')).every((r) => r.tagIds), 45_000);
+    await until('it has its tags', async () => (await records(page, 'received')).find((r) => r.text === 'a plan').tagIds, 45_000);
     h.complaints.length = 0; // about the storage that was full
 });
 
