@@ -134,7 +134,7 @@ test('what the search hides is neither picked, deleted nor counted as seen', asy
     await page.locator('#selectionText', { hasText: '1 selected' }).waitFor();
     await from(laptop, { text: 'just now' });
     await page.locator('#searchNews', { hasText: '1 new thing is hidden by the search.' }).waitFor();
-    assert.equal(await page.locator('#inboxTab .count').innerText(), '1 new');
+    assert.match(await page.locator('#inboxTab .count').innerText(), /^1\s+new$/);
     await h.shot(page, 'phone-search-news');
     await page.click('#selectionDelete');
     await page.locator('#askTitle', { hasText: 'Delete this?' }).waitFor();
@@ -170,14 +170,15 @@ test('2,000 things: finding stays quick', async (t) => {
             store.getAll().onsuccess = ({ target: { result } }) => {
                 for (let i = 0; i < 2000; i++) {
                     const like = result[i % result.length];
-                    const text = like.text && `${like.text} ${'and so on, '.repeat(i % 40)} number ${i}`;
-                    store.put({ ...like, id: `${String(i).padStart(4, '0')}${like.id.slice(4)}`, text, at: like.at - i * 60_000, seen: true });
+                    const text = (like.text || i % 2 === 0) && `${like.text} ${'and so on, '.repeat(i % 40)} number ${i}`;
+                    store.put({ ...like, id: `${String(i).padStart(4, '0')}${like.id.slice(4)}`, text: text || '', at: like.at - i * 60_000, seen: true });
                 }
             };
             transaction.oncomplete = () => { request.result.close(); ok(); };
         };
     }));
     await page.reload();
+    await page.locator('.destination').first().waitFor();
     await go(page, 'inbox');
     await page.click('#inboxSearch');
     // A phone is about four times slower than this.

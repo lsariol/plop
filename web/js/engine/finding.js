@@ -8,7 +8,7 @@ import { nameKey } from './tag-list.js';
 const plain = (text) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 
 const KINDS = {
-    text: ({ text }) => text.trim() !== '',
+    text: ({ text }) => findLinks(text).some((part) => !part.link && part.text.trim() !== ''),
     link: ({ text }) => findLinks(text).some((part) => part.link),
     photo: ({ files }) => files.some(isPicture),
     video: ({ files }) => files.some(isVideo),

@@ -111,6 +111,7 @@ test('“Not now” is never asked about again, not even after signing in again.
     }
     await page.click('#settingsButton');
     await page.click('#signOut');
+    await page.click('#moveWithout');
     await page.click('#askYes');
     await page.fill('#username', home.username);
     await page.fill('#password', home.password);
@@ -123,17 +124,15 @@ test('“Not now” is never asked about again, not even after signing in again.
     assert.equal(await subscribed(page), true);
 });
 
-test('whoever had them on is offered them when signing in again', only, async () => {
+test('whoever had them on is offered them when the device is added again', only, async () => {
     const home = await h.household('Desk');
     const page = await phone();
     await scan(home, page);
     await page.click('#notifyYes');
     await inside(page);
-    await page.click('#settingsButton');
-    await page.click('#signOut');
-    await page.fill('#username', home.username);
-    await page.fill('#password', home.password);
-    await page.click('#passwordButton');
+    await home.pc.do('revoke', { device: await ownId(home) });
+    await page.locator('#signInView').waitFor();
+    await usePassword(home, page);
     await offer(page).waitFor();
 });
 

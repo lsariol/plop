@@ -365,8 +365,8 @@ test('a removed phone that keeps its Inbox goes on showing its tags, and another
     // Then somebody else signs in here.
     await page.click('#settingsButton');
     await page.click('#signOut');
-    await page.locator('#moveWithout, #askYes').locator('visible=true').first().click();
-    if (await page.locator('#askYes').isVisible()) await page.click('#askYes');
+    await page.click('#moveWithout');
+    await page.click('#askYes');
     await page.locator('#signInView').waitFor();
     assert.ok(!JSON.stringify(await records(page, 'values')).includes('office'));
     const next = await h.household('Other');
