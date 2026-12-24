@@ -779,3 +779,27 @@ test('a message that names a tag twice shows it once', async () => {
     await item(page, 'a cake').waitFor();
     await hasTags(page, 'a plan', 'work', 'home');
 });
+
+test('signing out waits only so long for the tags, and nothing of them comes back', async () => {
+    const home = await h.household('Desk');
+    const page = await h.joined(home);
+    await tagsPage(page);
+    let answer;
+    const held = new Promise((ok) => { answer = ok; });
+    h.line.onAny = async (req, res) => {
+        if (!req.url.startsWith('/api/v1/tags')) return false;
+        const body = await (await h.upstream(req)).text(); // it's still signed in here
+        await held;
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(body);
+        return true;
+    };
+    await make(home, { name: 'secret' });
+    await makeHere(page, 'secret too');
+    await page.click('#backButton');
+    await page.click('#signOut');
+    await page.locator('#signInView').waitFor({ timeout: 8000 });
+    await until('the tags are erased', async () => !JSON.stringify(await records(page, 'values')).includes('secret'));
+    answer();
+    await h.sleep(1500);
+    assert.ok(!JSON.stringify(await records(page, 'values')).includes('secret'));
+});

@@ -8,6 +8,8 @@ import { $, ask, busy, el, openDialog, refocus, setError, setText, show, updateL
 import { CANNOT_RECEIVE, deleteAll } from './inbox.js';
 import { ago, count, duration, names, presence, problem, size, thisDevice } from './words.js';
 
+const TAGS_PATIENCE = 3_000;
+
 /** What a device says it is and the part of its ID that nobody can make up. */
 export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
@@ -281,7 +283,8 @@ export function createSettings({ account, introductions, outbox, inbox, tags, pu
         if (!await moving.first('Sign out') || !await maySignOut()) return;
         await mover.stop({ letGo: true });
         await stopSending();
-        if (account.connected) await tags.sync(); // the last chance for what was changed without a connection
+        // The last chance for what was changed without a connection. It isn't worth a long wait.
+        if (account.connected) await Promise.race([tags.sync(), new Promise((done) => { setTimeout(done, TAGS_PATIENCE); })]);
         await account.signOut();
         composer.erase();
         await outbox.clear();

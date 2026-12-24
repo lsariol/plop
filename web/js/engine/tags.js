@@ -228,16 +228,18 @@ export class Tags extends EventTarget {
 
     /** Changes what's stored in one step, so no tab undoes what another did. What stays the same is neither written nor told. */
     async #write(change) {
-        const { id } = this.account;
+        const { id, phase } = this.account;
         let state = null;
         let isNew = false;
-        await database.changeValueOf(id, KEPT, (kept) => {
-            state = kept?.account === id ? kept : emptyList(id);
-            const before = JSON.stringify(state);
-            change(state);
-            isNew = JSON.stringify(state) !== before;
-            return isNew ? state : undefined;
-        });
+        if (phase === 'ready') {
+            await database.changeValueOf(id, KEPT, (kept) => {
+                state = kept?.account === id ? kept : emptyList(id);
+                const before = JSON.stringify(state);
+                change(state);
+                isNew = JSON.stringify(state) !== before;
+                return isNew ? state : undefined;
+            });
+        }
         if (!state || this.account.id !== id) throw new ApiError('signed_out', "You're signed out.");
         if (isNew || JSON.stringify(state) !== JSON.stringify(this.#state)) this.#take(state);
         if (isNew) this.#others?.postMessage('changed');
@@ -331,7 +333,7 @@ export class Tags extends EventTarget {
     async #exchange() {
         const { account } = this;
         await this.#load();
-        if (!this.#state || (!this.#due && this.#state.changes.length === 0)) return;
+        if (account.phase !== 'ready' || !this.#state || (!this.#due && this.#state.changes.length === 0)) return;
         const wait = (this.#state.notBefore ?? 0) - Date.now();
         if (wait > 0 && wait <= LONGEST_WAIT) return this.#syncIn(wait);
         await this.#ask();
