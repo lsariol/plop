@@ -603,6 +603,21 @@ test('a tap on Send takes what is typed as a tag, and is no lost tap; the same g
     await hasTags(page, 'a plan', 'reci');
 });
 
+test('a tap on a ready tag takes that one, and not what was typed to find it', async () => {
+    const home = await h.household('Desk');
+    await make(home, { name: 'recipes' }, { name: 'work' });
+    const page = await h.joined(home);
+    await showsChips(page, 'recipes', 'work');
+    await page.locator('#tag').tap();
+    await page.locator('#tag').pressSequentially('rec');
+    await page.locator('#tagList button', { hasText: 'recipes' }).tap();
+    assert.deepEqual(await pressed(page), ['recipes']);
+    assert.equal(await page.inputValue('#tag'), '');
+    assert.equal(await page.locator('#tagSuggestions').isVisible(), false);
+    await page.locator('#message').tap();
+    assert.deepEqual(await pressed(page), ['recipes']);
+});
+
 test('when the Inbox can’t be written, its tags wait instead of trying without a pause', async () => {
     const home = await h.household('Desk');
     await make(home, { name: 'work' });

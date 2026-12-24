@@ -33,6 +33,7 @@ export function createTagField({ tags, chips, input, suggestions, onChange }) {
     }
 
     function toggle(tag, chip) {
+        input.value = ''; // it was typed to find a tag, and here is one
         if (isChosen(tag)) chosen = chosen.filter(({ name }) => nameKey(name) !== nameKey(tag.name));
         else add(tag);
         render();
