@@ -518,11 +518,10 @@ export class Outbox extends EventTarget {
 
     async #tell(transfer) {
         const { account } = this;
-        const record = this.#cancels.get(transfer);
-        if (!record) return; // told or forgotten meanwhile
+        if (!this.#cancels.has(transfer)) return; // told or forgotten meanwhile
         try {
             // The person may have canceled it while it was being asked about.
-            const goesOn = await this.#goesOn(transfer) && this.#cancels.get(transfer) === record;
+            const goesOn = await this.#goesOn(transfer) && this.#cancels.get(transfer)?.cutShort;
             if (!goesOn) await account.call('POST', `/transfers/${transfer}/cancel`);
         } catch (err) {
             if (passes(err) || !(err instanceof ApiError)) throw err;
