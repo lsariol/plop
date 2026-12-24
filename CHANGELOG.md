@@ -2,6 +2,27 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
+## v0.7.0 (unreleased)
+
+Tags are the same on all your devices, and the web app's Inbox shows what's in it and can be searched. On a PC, tags take [Plop for Windows](https://github.com/lsariol/plop-desktop) v0.3.0.
+
+### Added
+
+- An account has one list of tags for all its devices. They can be made, renamed, colored, pinned, merged and deleted on any of them, also without a connection. The server knows their names and colors, but not what has them.
+- Tags can be put on what's in the Inbox and taken off again, and the ones used most are suggested when sending.
+- The Inbox can be searched by words, and narrowed down by tag, sender and kind. Videos show a small picture, as photos do.
+- Setting up a phone or browser ends with an offer to turn on notifications.
+
+### Changed
+
+- Before something is deleted from the Inbox, the question names it.
+- Going back to v0.6.0 works. The list of tags is kept for when v0.7.0 returns.
+
+### Fixed
+
+- A device that was tapped as the destination stays chosen when another one is added.
+- A device that went offline while the list of devices was loading no longer stays "Online".
+
 ## v0.6.0 (2026-12-23)
 
 Phones and browsers can now receive too, so things go both ways between your devices. Sending from a PC takes [Plop for Windows](https://github.com/lsariol/plop-desktop) v0.2.0.
