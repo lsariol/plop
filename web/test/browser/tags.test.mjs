@@ -379,6 +379,30 @@ test('a removed phone that keeps its Inbox goes on showing its tags, and another
     assert.deepEqual((await listed(next)).map(([name]) => name), ['theirs']);
 });
 
+test('a tag made without a connection stays on what has it, though the phone was removed meanwhile', async () => {
+    const home = await h.household('Desk');
+    const page = await h.joined(home);
+    const id = await ownId(home);
+    await send(home, id, { text: 'a plan' });
+    await go(page, 'inbox');
+    await item(page, 'a plan').waitFor();
+    h.cut();
+    await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).click();
+    await page.fill('#itemTag', 'ideas');
+    await page.click('#itemTagsSave');
+    await hasTags(page, 'a plan', 'ideas');
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    h.restore();
+    await wake(page);
+    await page.click('#keptShow');
+    await hasTags(page, 'a plan', 'ideas');
+    await page.click('#backButton');
+    await h.joinByPassword(home, page);
+    await until('it is in the list now', async () => (await listed(home)).map(([name]) => name).join() === 'ideas');
+    await go(page, 'inbox');
+    await hasTags(page, 'a plan', 'ideas');
+});
+
 test('a server that has no list yet: tags go on as names, and join the list once there is one', async () => {
     const home = await h.household('Desk');
     h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = body.features.filter((f) => f !== 'tags'); });

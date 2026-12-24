@@ -145,3 +145,26 @@ test('a tab of v0.6.0 beside one of this version: what either changes, the other
     await item(page, 'a photo').waitFor({ state: 'detached' });
     await until('one tag for the name', async () => (await listed(home)).filter((t) => /^work$/i.test(t.name)).length === 1);
 });
+
+test('signed out in v0.6.0, which leaves the list behind: the next account sees none of it', async () => {
+    const { home, page } = await phoneOfV060();
+    await serve(NOW);
+    await reopen(page, '0.7.0');
+    await until('the tags are known', async () => (await records(page, 'values')).some((v) => v?.live && Object.keys(v.live).length >= 3));
+    await serve(V060);
+    await reopen(page, '0.6.0');
+    await page.click('#settingsButton');
+    await page.click('#signOut');
+    await page.click('#moveWithout');
+    await page.click('#askYes');
+    await page.locator('#signInView').waitFor();
+    await serve(NOW);
+    await page.goto('about:blank');
+    await page.goto(`${h.ORIGIN}/app`);
+    const other = await h.household('Other');
+    await h.joinByPassword(other, page);
+    await page.click('#settingsButton');
+    await page.locator('#tagsSummary', { hasText: 'You have no tags yet.' }).waitFor();
+    assert.equal((await listed(other)).length, 0);
+    assert.ok((await listed(home)).length >= 3);
+});

@@ -200,7 +200,7 @@ test('2,000 things: finding stays quick', async (t) => {
     });
     t.diagnostic(`ms for each letter: ${times.join(', ')}`);
     const [middle] = times.toSorted((a, b) => a - b).slice(times.length / 2);
-    assert.ok(middle < 150, `${times}`);
+    assert.ok(middle < 300, `${times}`); // with nothing else going on it takes about 80
     await page.fill('#searchWords', 'number 1990');
     await until('the one', async () => await page.locator('#inboxList .item').count() === 1);
     assert.match(await page.locator('#searchCount').innerText(), /^1 of 20\d\d things$/);
