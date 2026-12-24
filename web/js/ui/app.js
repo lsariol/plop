@@ -3,6 +3,7 @@
 import { Account } from '../engine/account.js';
 import { Inbox } from '../engine/inbox.js';
 import { Introductions } from '../engine/introductions.js';
+import { Mover } from '../engine/mover.js';
 import { Outbox } from '../engine/outbox.js';
 import { isInstalled, isPhone, platform } from '../engine/platform.js';
 import { Push } from '../engine/push.js';
@@ -13,6 +14,7 @@ import { createComposer } from './composer.js';
 import { $, setText, show } from './dom.js';
 import { createInbox } from './inbox.js';
 import { createInvite } from './invite.js';
+import { createMoving } from './moving.js';
 import { createNotices } from './notices.js';
 import { createPanes } from './panes.js';
 import { createSettings } from './settings.js';
@@ -27,21 +29,23 @@ const introductions = new Introductions(account);
 const outbox = new Outbox(account);
 const inbox = new Inbox(account);
 const push = new Push(account);
+const mover = new Mover({ account, inbox, outbox });
 
 const removeDevice = (id) => settings.removeDevice(id);
-const signIn = createSignIn({ account });
-const waiting = createWaiting({ account, introductions });
+const signIn = createSignIn({ account, inbox, showKept });
+const waiting = createWaiting({ account, inbox, introductions });
 const compare = createCompare({ account, introductions });
 const invite = createInvite({ account, introductions, compare, removeDevice });
 const notices = createNotices({ account, introductions, inbox, push, compare, removeDevice });
 const panes = createPanes({ onShow: () => renderSoon() });
 const composer = createComposer({ account, outbox, isInFront: () => panes.isInFront('send') });
-const inboxPane = createInbox({ account, inbox, panes });
+const moving = createMoving({ account, inbox, outbox, mover });
+const inboxPane = createInbox({ account, inbox, panes, mover, moving });
 const activity = createActivity({ account, outbox, inbox, composer, panes });
 const attention = createAttention({ inbox, panes, showInbox });
-const settings = createSettings({ account, introductions, outbox, inbox, push, composer, compare, invite, tell: notices.tell });
+const settings = createSettings({ account, introductions, outbox, inbox, push, mover, moving, composer, compare, invite, tell: notices.tell });
 
-const VIEWS = ['signInView', 'waitingView', 'panes', 'settingsView'];
+const VIEWS = ['signInView', 'waitingView', 'settingsView'];
 let shown = null;
 
 /** Connecting takes a moment, which is nothing to tell. */
@@ -70,7 +74,7 @@ function renderConnection() {
 
 function currentView() {
     switch (account.phase) {
-        case 'signed-out': return 'signInView';
+        case 'signed-out': return history.state?.kept && inbox.saved.length > 0 ? 'panes' : 'signInView';
         case 'waiting': return 'waitingView';
         case 'ready': return history.state?.settings ? 'settingsView' : 'panes';
         default: return null;
@@ -78,16 +82,19 @@ function currentView() {
 }
 
 function render() {
-    if (account.phase !== 'ready' && history.state?.settings) history.replaceState(null, ''); // the next sign-in starts at Send
+    // The next sign-in starts at Send.
+    if (history.state?.settings && account.phase !== 'ready') history.replaceState(null, '');
+    if (history.state?.kept && account.phase !== 'signed-out') history.replaceState(null, '');
     const view = currentView();
+    const ready = account.phase === 'ready';
     VIEWS.forEach((id) => show($(id), id === view));
-    show($('tabs'), view === 'panes');
-    show($('settingsButton'), view === 'panes');
-    show($('backButton'), view === 'settingsView');
+    panes.show(view === 'panes', !ready);
+    show($('settingsButton'), ready && view === 'panes');
+    show($('backButton'), view === 'settingsView' || (view === 'panes' && !ready));
     show($('outdated'), account.outdated);
     renderConnection();
-    show($('notices'), account.phase === 'ready');
-    [signIn, waiting, compare, invite, notices, composer, inboxPane, activity, settings, attention].forEach((part) => part.render());
+    show($('notices'), ready);
+    [signIn, waiting, compare, invite, notices, composer, inboxPane, moving, activity, settings, attention].forEach((part) => part.render());
     if (view !== shown) {
         const before = shown;
         shown = view;
@@ -115,12 +122,17 @@ const updater = createUpdater({
         && !introductions.busy && !inbox.busy && !document.querySelector('dialog[open], input:focus, textarea:focus'),
 });
 
-[account, introductions, outbox, inbox, push].forEach((part) => part.addEventListener('change', renderSoon));
+[account, introductions, outbox, inbox, push, mover].forEach((part) => part.addEventListener('change', renderSoon));
 $('settingsButton').addEventListener('click', () => {
     history.pushState({ settings: true }, '');
     render();
     account.refresh();
 });
+/** What stayed here when this device was removed from its account. */
+function showKept() {
+    history.pushState({ kept: true }, '');
+    render();
+}
 $('backButton').addEventListener('click', () => history.back());
 window.addEventListener('popstate', render);
 $('outdatedButton').addEventListener('click', () => location.reload());
@@ -149,6 +161,7 @@ account.addEventListener('replaced', () => {
 async function wake() {
     await account.checkTabs().catch(() => {}); // the browser's storage may be asleep still
     if (replaced || account.phase === 'starting' || (account.events.resting && document.visibilityState !== 'visible')) return;
+    if (account.kept && account.phase === 'signed-out') account.askAboutKept();
     account.events.wake();
     outbox.wake();
     inbox.wake();

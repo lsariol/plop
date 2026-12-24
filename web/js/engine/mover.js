@@ -1,0 +1,266 @@
+// Moving received things to a PC: each is sent like anything else, and deleted here only once the PC's own receipt proves it's there.
+
+import { b64, randomBytes } from './bytes.js';
+import { bytesToSend } from './content.js';
+import { isUnreachable, limitsOf } from './destinations.js';
+
+/** Of several tabs, the one that holds this moves things. */
+const LOCK = 'plop-move';
+const UPLOADS_AT_ONCE = 2;
+/** So many may be on the server, waiting for the PC. The rest stays here until some have arrived. */
+const WAITING_AT_ONCE = 10;
+/** The part of the account's room they may take up, so that other sends still fit. */
+const SHARE_OF_ROOM = 1 / 2;
+const LOOK_EVERY = 20_000;
+/** What keeps things from being sent for a while, and passes. */
+const HOLDS = { quota_full: 'full', destination_offline: 'offline' };
+
+/** Whether the PC's own receipt proves that it has what was sent. */
+const isThere = (send) => send?.state === 'delivered' && !send.record.reason;
+
+/** Dispatches "change" when moving things gets on, stops or has to wait. */
+export class Mover extends EventTarget {
+    trouble = null; // why the rest isn't sent yet: "full", "offline" or "elsewhere" (another tab moves them)
+    finished = null; // the last move that worked out whole: {count, name}
+    #release = null; // gives up the lock
+    #asking = false; // for the lock
+    #looking = null;
+    #lookAgain = false;
+    #held = null; // what the server said is in the way, until it's asked again
+
+    constructor({ account, inbox, outbox }) {
+        super();
+        Object.assign(this, { account, inbox, outbox });
+        account.addEventListener('forgotten', () => { this.finished = null; });
+        [account, inbox, outbox].forEach((part) => part.addEventListener('change', () => this.#look()));
+        setInterval(() => {
+            this.#held = null;
+            if (!this.#release) return;
+            outbox.askAll(); // the event that says something arrived can get lost
+            this.#look();
+        }, LOOK_EVERY);
+    }
+
+    /** What's still to be moved. */
+    get moving() {
+        return this.inbox.saved.filter(({ move }) => move && !move.failed);
+    }
+
+    /** What couldn't be moved, and why is in `move.failed`. */
+    get stuck() {
+        return this.inbox.saved.filter(({ move }) => move?.failed);
+    }
+
+    /** How the move stands: how many there were, how many of them are gone, and where to. */
+    get progress() {
+        const left = [...this.moving, ...this.stuck];
+        const moves = new Map(left.map(({ move }) => [move.id, move.of]));
+        const total = [...moves.values()].reduce((sum, of) => sum + of, 0);
+        return { total, done: Math.max(0, total - left.length), names: [...new Set(left.map(({ move }) => move.name))] };
+    }
+
+    /** The PCs things can be moved to. */
+    get places() {
+        return this.account.destinations.filter((d) => d.kind === 'desktop');
+    }
+
+    /** The send that's moving a thing. */
+    sendOf({ id, move }) {
+        return this.outbox.sends.find(({ record }) => record.item === id && record.move === move?.id);
+    }
+
+    /** What the PC turned out to have, though the move was given up here. */
+    get #late() {
+        return this.stuck.filter((item) => isThere(this.sendOf(item)));
+    }
+
+    /** Where a thing that isn't being moved has arrived already, because its move was stopped too late. */
+    arrivedAt({ id }) {
+        return this.outbox.sends.find((send) => send.record.item === id && isThere(send))?.record.destinationName;
+    }
+
+    /** Moves things to a PC, or tries again with those that couldn't be. */
+    async start(items, { id: to, name }) {
+        const move = { id: b64(randomBytes(9)), to, name, of: items.length, at: Date.now() };
+        this.finished = null;
+        this.#held = null;
+        await this.#cancel(items);
+        await this.inbox.setMove(items.map(({ id }) => id), move);
+    }
+
+    /** Leaves everything where it is. What the server has already still goes to the PC if `letGo`. */
+    async stop({ letGo = false } = {}) {
+        this.finished = null;
+        const items = [...this.moving, ...this.stuck];
+        await this.inbox.setMove(items.map(({ id }) => id), undefined);
+        await this.#cancel(items, letGo ? ['sending'] : undefined);
+    }
+
+    async #cancel(items, states = ['sending', 'ready', 'failed']) {
+        for (const send of items.map((item) => this.sendOf(item))) {
+            if (states.includes(send?.state)) await this.outbox.cancel(send);
+        }
+    }
+
+    dismissFinished() {
+        this.finished = null;
+        this.#changed();
+    }
+
+    #changed() {
+        this.dispatchEvent(new Event('change'));
+    }
+
+    // ─── Working ──────────────────────────────────────────────────────────
+
+    /** Looks what there is to do. Calls made meanwhile share one more look. */
+    #look() {
+        if (this.moving.length + this.#late.length === 0 && !this.#release) return;
+        this.#lookAgain = true;
+        this.#looking ??= this.#lookUntilCurrent().catch((err) => console.error(err)).finally(() => {
+            this.#looking = null;
+            if (this.#lookAgain) this.#look();
+        });
+    }
+
+    async #lookUntilCurrent() {
+        while (this.#lookAgain) {
+            this.#lookAgain = false;
+            if (this.#release) await this.#cancelDeleted();
+            if (this.moving.length + this.#late.length === 0) return this.#rest();
+            if (this.account.phase !== 'ready') return;
+            if (!this.#release) return this.#askForLock();
+            await this.#step();
+        }
+    }
+
+    /** What was deleted here while it was being sent isn't meant to arrive any more. */
+    async #cancelDeleted() {
+        for (const send of this.outbox.sends) {
+            const { item, move } = send.record;
+            if (item && send.state === 'sending' && !this.moving.some((i) => i.id === item && i.move.id === move)) await this.outbox.cancel(send);
+        }
+    }
+
+    #rest() {
+        this.trouble = null;
+        this.#release?.();
+        this.#release = null;
+        this.#changed();
+    }
+
+    /** Only one tab moves things, and it goes on for as long as it's open. Another takes over what it left. */
+    #askForLock() {
+        if (this.#asking) return;
+        this.#asking = true;
+        const patience = setTimeout(() => {
+            this.trouble = 'elsewhere';
+            this.#changed();
+        }, 1_000);
+        navigator.locks.request(LOCK, async () => {
+            clearTimeout(patience);
+            this.trouble = null;
+            await Promise.all([this.inbox.load(), this.outbox.load()]);
+            this.#asking = false;
+            await new Promise((resolve) => {
+                this.#release = resolve;
+                this.#look();
+            });
+        }).catch((err) => {
+            this.#asking = false;
+            console.error(err);
+        });
+    }
+
+    async #step() {
+        const queued = [];
+        const underway = [];
+        for (const item of this.#late) await this.#arrived(item, this.sendOf(item));
+        for (const item of this.moving) {
+            this.#adoptProof(item);
+            const send = this.sendOf(item);
+            if (!send) queued.push(item);
+            else if (send.unfinished) underway.push(send);
+            else if (isThere(send)) await this.#arrived(item, send);
+            else if (send.record.reason === 'closed') queued.push(item);
+            else if (HOLDS[send.record.reason]) {
+                this.#held = HOLDS[send.record.reason];
+                await this.outbox.dismiss(send); // the server never took it
+                queued.push(item);
+            } else await this.#fail(item, send.record.reason ?? send.state);
+        }
+        await this.#sendMore(queued, underway);
+        this.#changed();
+    }
+
+    /** The send that an earlier move to the same PC left behind. */
+    #earlier(item) {
+        return this.outbox.sends.find(({ record }) => record.item === item.id && record.destination === item.move.to);
+    }
+
+    /** An earlier move's proof counts if it came after this move began. Before that, the PC's copy may have been deleted. */
+    #adoptProof(item) {
+        const earlier = this.#earlier(item);
+        if (isThere(earlier) && earlier.record.changedAt > item.move.at) earlier.record.move = item.move.id;
+    }
+
+    /** The one place where moving deletes something. The outbox has checked the PC's signature. */
+    async #arrived(item, send) {
+        const { of, name, id } = item.move;
+        this.#held = null;
+        if (!await this.inbox.release(item.id, send.record.move)) return;
+        const hasMore = [...this.moving, ...this.stuck].some(({ move }) => move.id === id);
+        if (!hasMore) this.finished = { count: of, name };
+    }
+
+    async #fail(item, reason) {
+        const send = this.sendOf(item);
+        if (send) send.content = null; // its files are here, not in the send
+        await this.inbox.setMove([item.id], { ...item.move, failed: reason });
+    }
+
+    async #sendMore(queued, underway) {
+        const { account } = this;
+        this.trouble = this.#held;
+        let uploads = underway.filter((send) => send.state === 'sending').length;
+        let waiting = underway.length;
+        let bytes = underway.reduce((sum, send) => sum + send.size, 0);
+        for (const item of queued) {
+            const device = account.device(item.move.to);
+            const { most, mostPerFile } = limitsOf(account, device);
+            if (!account.canSendTo(item.move.to)) await this.#fail(item, 'destination_gone');
+            else if (item.files.some((f) => f.size > mostPerFile)) await this.#fail(item, 'too_large_there');
+            else if (bytesToSend(item.files) > most) await this.#fail(item, 'too_large');
+            else if (isUnreachable(account, device)) this.trouble = 'offline';
+            else if (!this.#held && uploads < UPLOADS_AT_ONCE && waiting < WAITING_AT_ONCE && (waiting === 0 || bytes + item.size <= most * SHARE_OF_ROOM)) {
+                if (!await this.#send(item, device)) continue;
+                uploads++;
+                waiting++;
+                bytes += item.size;
+            }
+        }
+    }
+
+    async #send(item, device) {
+        const content = await this.inbox.contentOf(item);
+        // Meanwhile it may have been stopped, or its earlier transfer turned out to go on or to have arrived.
+        this.#adoptProof(item);
+        if (!this.moving.some((i) => i.id === item.id && i.move.id === item.move.id) || !['failed', undefined].includes(this.sendOf(item)?.state)) return false;
+        if (!content) {
+            await this.#fail(item, 'unreadable');
+            return false;
+        }
+        const earlier = this.#earlier(item);
+        try {
+            // The same send again: it first makes sure that its earlier transfer won't arrive, or already has.
+            if (earlier) {
+                earlier.record.move = item.move.id;
+                await this.outbox.retry(Object.assign(earlier, { content }));
+            } else await this.outbox.send(device, content, { item: item.id, move: item.move.id, text: '' });
+        } catch (err) {
+            await this.#fail(item, err.code ?? 'internal');
+            return false;
+        }
+        return true;
+    }
+}

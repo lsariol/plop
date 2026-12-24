@@ -11,7 +11,7 @@ const OFFLINE = 'No connection. It goes on by itself.';
 const HELD_UP = 'Something is holding it up. Plop keeps trying.';
 const OUTDATED = 'Plop on that device is too old. Update it there, then send it again.';
 
-const FAILED = {
+export const FAILED = {
     changed: 'A file changed or moved. Choose it again.',
     unreadable: "A file can't be read any more. Choose it again.",
     closed: 'Plop was closed before everything was sent.',
@@ -63,6 +63,7 @@ export function describeSent(send, account, outbox) {
             if (outbox.isCanceling(send)) return ['Canceling', `This needs a connection. Until then ${name} may still get it.`, 'doubtful'];
             return reason === 'declined' ? ['Turned down', `${name} didn't take it.`] : ['Canceled', route];
         case 'expired':
+            if (reason === 'forgotten') return ['Not confirmed', `Whether ${name} has it couldn't be checked.`, 'doubtful'];
             return ["Didn't send", `${name} didn't come online in time.`, 'failed'];
         default:
             return ["Didn't send", FAILED[reason] ?? `Something went wrong on ${name} or on the way.`, 'failed'];
@@ -101,7 +102,7 @@ function actionsOf({ send, item }) {
     if (item) return item.state === 'receiving' ? ['decline'] : [];
     const { state, reason } = send.record;
     if (send.unfinished) return ['cancel'];
-    if (state === 'delivered' && !reason) return [];
+    if ((state === 'delivered' && !reason) || send.record.item) return []; // a move is tried again in the Inbox
     return send.canRetry && !LASTING.includes(reason) ? ['retry', 'edit'] : ['edit'];
 }
 

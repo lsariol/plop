@@ -21,9 +21,9 @@ const TEMPORARY = ['unreachable', 'unavailable', 'internal', 'rate_limited', 'bu
 
 /** A refusal by the server, or a request that didn't get through. `code` says which. */
 export class ApiError extends Error {
-    constructor(code, message, { status = 0, retryAfter = 0, missing } = {}) {
+    constructor(code, message, { status = 0, retryAfter = 0, missing, keepsReceived = false } = {}) {
         super(message);
-        Object.assign(this, { code, status, retryAfter, missing });
+        Object.assign(this, { code, status, retryAfter, missing, keepsReceived });
     }
 
     /** Whether the same request may work later. */
@@ -41,7 +41,7 @@ function errorFrom(status, retryAfter, text) {
     } catch { /* a page from something in between, such as Cloudflare */ }
     const wait = Math.max(0, Number(retryAfter) || 0) * 1000;
     if (!error?.code) return new ApiError('unavailable', 'The server is unavailable.', { status, retryAfter: wait });
-    return new ApiError(error.code, error.message, { status, retryAfter: wait, missing: error.missing });
+    return new ApiError(error.code, error.message, { status, retryAfter: wait, missing: error.missing, keepsReceived: error.keep_received === true });
 }
 
 /** Sends a JSON request and returns the answer, or null when there's none. */

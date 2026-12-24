@@ -189,20 +189,24 @@ export function watch(page) {
     page.on('pageerror', (e) => complaints.push(`error: ${e.message}`));
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/Failed to load resource|WebSocket connection/.test(m.text())) complaints.push(`${m.type()}: ${m.text()}`); });
 }
+/** Signs in with the household's password and has the PC approve that. */
+export async function joinByPassword(home, page) {
+    await page.fill('#username', home.username);
+    await page.fill('#password', home.password);
+    await page.click('#passwordButton');
+    await page.locator('#waitingView').waitFor();
+    const { id } = (await home.pc.do('devices')).find((d) => d.state === 'pending');
+    await home.pc.do('compare', { device: id });
+    await page.click('#waitingMatch');
+    await home.pc.do('approve', { device: id });
+    await page.locator('.destination').first().waitFor();
+}
 /** Opens Plop in a fresh browser that joins the household by QR code. */
 export async function joined(home, options) {
     const page = await phone(options);
     if (options?.desktop) {
         await page.goto(ORIGIN + '/app');
-        await page.fill('#username', home.username);
-        await page.fill('#password', home.password);
-        await page.click('#passwordButton');
-        await page.locator('#waitingView').waitFor();
-        const { id } = (await home.pc.do('devices')).find((d) => d.state === 'pending');
-        await home.pc.do('compare', { device: id });
-        await page.click('#waitingMatch');
-        await home.pc.do('approve', { device: id });
-        await page.locator('.destination').first().waitFor();
+        await joinByPassword(home, page);
         return page;
     }
     const { link } = await home.pc.do('invite');

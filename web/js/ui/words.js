@@ -54,7 +54,7 @@ const PROBLEMS = {
     no_keys: "This browser can't keep this device's keys, which Plop needs. Private windows often can't. Try a normal window, or a newer browser.",
     storage_full: "This device's storage is full. Free some space, then try again.",
     other_tab: 'Plop was set up again in another tab.',
-    start_over: 'This device was removed from the account earlier, so it needs a new code.',
+    start_over: 'This device has to be added to the account again, so it needs a new code.',
     wrong_state: 'That took too long or was stopped. Start again.',
     too_many_tries: 'These two devices were compared three times already. Turn this one away and let it sign in again.',
     not_found: "That device isn't there any more.",

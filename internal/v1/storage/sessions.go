@@ -158,7 +158,7 @@ func lockAsTrusted(ctx context.Context, tx pgx.Tx, c Caller) error {
 	case err != nil:
 		return err
 	case d.State != Trusted:
-		return Refuse(DeviceRevoked, "This device was removed from the account.")
+		return refuseUntrusted(ctx, tx, c.Account, d, "This device is waiting for approval.")
 	}
 	return nil
 }

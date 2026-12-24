@@ -67,6 +67,8 @@ type Refusal struct {
 	Message    string
 	RetryAfter time.Duration
 	Missing    []Range // with MissingChunks
+	// KeepReceived, with DeviceRevoked, asks the device to keep what it received.
+	KeepReceived bool
 }
 
 func (r *Refusal) Error() string { return string(r.Code) + ": " + r.Message }

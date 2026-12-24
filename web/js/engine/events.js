@@ -105,6 +105,12 @@ export class EventStream {
         }, SILENCE);
     }
 
+    /** Connects again after a while, although the server had refused it. */
+    tryAgain() {
+        this.running = true;
+        this.reconnectLater();
+    }
+
     reconnectLater() {
         this.retry = setTimeout(() => this.connect(), this.wait * (1 + Math.random() / 2));
         this.wait = Math.min(this.wait * 2, LONGEST_WAIT);

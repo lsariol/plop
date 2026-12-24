@@ -3,6 +3,16 @@
 /** Whether the server knows default destinations. */
 export const hasDefaults = (account) => account.own?.default_destination !== undefined && account.info?.default_destination !== undefined;
 
+/** The most an account and a device take at once: of everything, and of one file. */
+export function limitsOf({ info }, device) {
+    const policy = info?.policy;
+    const most = policy ? Math.min(policy.max_transfer_bytes, policy.policy === 'relay' ? Infinity : policy.pending_bytes) : Infinity;
+    return { most, mostPerFile: device?.capabilities?.max_file_bytes ?? Infinity };
+}
+
+/** Under Relay nothing waits on the server, so both devices have to be there. */
+export const isUnreachable = ({ info }, device) => info?.policy.policy === 'relay' && !device.online;
+
 /**
  * The first of this device's default, the account's, and the only other device that can receive. An offline
  * one counts too: nothing is ever sent somewhere else because of that. Null when the person has to choose.

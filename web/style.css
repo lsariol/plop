@@ -1158,7 +1158,24 @@ dialog[open], dialog form, #inviteCode, #waitingDigits, #removeLost {
   color: var(--text);
 }
 
+#removeInbox {
+  margin-top: 16px;
+}
+
+#removeInbox label {
+  display: flex;
+  align-items: flex-start;
+  clear: both;
+  padding-top: 10px;
+}
+
+#removeInbox .optional {
+  display: block;
+  color: var(--muted);
+}
+
 .choice input {
+  flex: none;
   width: 20px;
   height: 20px;
   accent-color: var(--primary);

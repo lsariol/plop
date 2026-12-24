@@ -199,7 +199,7 @@ func (s *Store) AddPairingStep(ctx context.Context, c Caller, device protocol.ID
 		}
 		isDevice := caller.ID == device
 		if caller.State != Trusted && !(isDevice && caller.State == Pending) {
-			return Refuse(NotTrusted, "This device is waiting for approval.")
+			return refuseUntrusted(ctx, tx, c.Account, caller, "This device is waiting for approval.")
 		}
 		subject, err := getDevice(ctx, tx, c.Account, device)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -254,7 +254,7 @@ func (s *Store) AddPairingStep(ctx context.Context, c Caller, device protocol.ID
 			if step.Approval.Kind != protocol.Approval || step.Approval.Subject != other {
 				return Refuse(InvalidRequest, "The approval must be for the other device.")
 			}
-			if _, err := s.addStatement(ctx, tx, c.Account, caller.ID, *step.Approval); err != nil {
+			if _, err := s.addStatement(ctx, tx, c.Account, caller.ID, *step.Approval, false); err != nil {
 				return err
 			}
 			out.Changed = true

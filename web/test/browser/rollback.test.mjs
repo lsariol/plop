@@ -2,6 +2,7 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from './harness.mjs';
+import { kept, own, ownId, records, send as sendTo, until } from './receive.mjs';
 
 const V050 = { exe: 'plop-v0.5.0', version: 'v0.5.0' };
 const V060 = { version: 'v0.6.0' };
@@ -69,4 +70,86 @@ test('a tab of v0.5.0 goes on sending after a newer one was opened beside it', a
     await old.click('#sendButton');
     await arrived(home.pc, 'from the old tab', 1);
     assert.equal(await old.getByText("can't keep this device's keys").count(), 0);
+});
+
+const reload = async (page) => {
+    await page.goto('about:blank');
+    await page.goto(`${h.ORIGIN}/app`);
+};
+const files = async (page) => Object.keys(own(await kept(page))).length;
+
+async function phoneWithOne() {
+    await serve(V060);
+    const home = await h.household();
+    const page = await h.joined(home);
+    const id = await ownId(home);
+    await sendTo(home, id, { text: 'kept for later', files: [{ name: 'a.bin', size: 1000 }] });
+    await until('the PC was told', async () => (await records(page, 'received'))[0]?.answered);
+    return { home, page, id };
+}
+
+test("a removed phone that kept its Inbox asks a server that doesn't know about that: nothing is erased", async () => {
+    const { home, page, id } = await phoneWithOne();
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await page.locator('#keptText', { hasText: '1 thing' }).waitFor();
+    await serve(V050);
+    const asked = h.line.requests.length;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await until('it asked', async () => h.line.requests.slice(asked).includes('GET /api/v1/devices'));
+    await h.sleep(1000);
+    assert.equal(await files(page), 1);
+    await serve(V060);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await h.sleep(1000);
+    assert.equal(await files(page), 1);
+    await home.pc.do('revoke', { device: id });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await until('nothing left', async () => await files(page) === 0);
+});
+
+/** A phone whose removal only v0.5.0 heard of. It forgets the account, but doesn't know that there's an Inbox. */
+async function forgottenByV050() {
+    const { home, page, id } = await phoneWithOne();
+    await page.goto('about:blank');
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await serve(V050);
+    await reload(page);
+    await page.getByText('This device was removed from the account.').waitFor();
+    assert.equal(await release(page), '0.5.0');
+    await serve(V060);
+    await reload(page);
+    await page.locator('#signInView').waitFor();
+    assert.equal(await release(page), '0.6.0');
+    await h.sleep(1000);
+    assert.equal(await page.getByText('kept for later').count(), 0, 'nobody is signed in');
+    assert.equal(await page.locator('#keptHere').isVisible(), false);
+    return { home, page };
+}
+
+test('removed with its Inbox kept, and v0.5.0 opened first: the Inbox is back with the account', async () => {
+    const { home, page } = await forgottenByV050();
+    assert.equal(await files(page), 1);
+    await h.joinByPassword(home, page);
+    await h.pane(page, 'inbox');
+    await page.locator('#inboxList .item', { hasText: 'kept for later' }).waitFor();
+});
+
+test('the same, but somebody else signs in: they are asked, and see nothing of it', async () => {
+    const { page } = await forgottenByV050();
+    const other = await h.household();
+    await page.fill('#username', other.username);
+    await page.fill('#password', other.password);
+    await page.click('#passwordButton');
+    await page.locator('#askText', { hasText: 'still has 1 thing from another account' }).waitFor();
+    await page.click('#askYes');
+    await page.locator('#waitingView').waitFor();
+    assert.equal(await files(page), 0);
+    const { id } = (await other.pc.do('devices')).find((d) => d.state === 'pending');
+    await other.pc.do('compare', { device: id });
+    await page.click('#waitingMatch');
+    await other.pc.do('approve', { device: id });
+    await page.locator('.destination').first().waitFor();
+    await h.pane(page, 'inbox');
+    await page.locator('#inboxEmpty').waitFor();
+    assert.equal(await page.getByText('kept for later').count(), 0);
 });

@@ -33,7 +33,7 @@ func (s *Server) getServer(c *call) error {
 		"version":  s.cfg.Version,
 		"protocol": 1,
 		"revision": protocolRevision,
-		"features": []string{"direct"},
+		"features": []string{"direct", "keep_received"},
 		"limits": map[string]int64{
 			"chunk_bytes":           storage.MaxChunk,
 			"request_bytes":         maxBody,
@@ -43,7 +43,7 @@ func (s *Server) getServer(c *call) error {
 		"stun":           stunServers,
 	}
 	if s.push != nil {
-		answer["features"], answer["push_key"] = []string{"direct", "push"}, protocol.Bytes(s.push.PublicKey())
+		answer["features"], answer["push_key"] = []string{"direct", "keep_received", "push"}, protocol.Bytes(s.push.PublicKey())
 	}
 	return c.json(http.StatusOK, answer)
 }

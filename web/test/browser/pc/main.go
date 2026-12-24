@@ -64,7 +64,7 @@ type pc struct {
 	received              []got
 	problems              []string
 	done                  map[protocol.ID]bool
-	mode                  string // "", "decline", "forge" or "hold"
+	mode                  string // "", "decline", "fail", "damaged", "hold" or "slow"
 	ws                    *websocket.Conn
 	nonces                map[protocol.ID][]byte
 	online                bool
@@ -478,6 +478,9 @@ func (d *pc) receive(id protocol.ID) {
 			g.Files = append(g.Files, gotFile{f.Name, f.Size, hex.EncodeToString(whole[i].Sum(nil)), f.Type})
 		}
 		d.received = append(d.received, g)
+		if d.mode == "slow" { // everything is here, but the server doesn't know yet
+			time.Sleep(3 * time.Second)
+		}
 	}
 	d.do("POST", "/transfers/"+id.String()+"/receipt", object{"result": result, "reason": reason, "receipt": d.SignReceipt(r, t.SealedMan, result)}, nil)
 }
@@ -582,7 +585,7 @@ func (d *pc) act(what string, in map[string]string) any {
 		d.find(a)
 		d.do("POST", messages(d.id), object{"step": "qr", "pairing_id": pairing, "mac": secret.MAC(d.account, pairing, a, d.id), "approval": d.say(protocol.Approval, a)}, nil)
 	case "revoke":
-		d.do("POST", "/devices/statements", object{"statements": []protocol.Statement{d.say(protocol.Revocation, id())}}, nil)
+		d.do("POST", "/devices/statements", object{"statements": []protocol.Statement{d.say(protocol.Revocation, id())}, "keep_received": in["keep"] == "yes"}, nil)
 	case "password":
 		d.do("PUT", "/auth/password", object{"new": in["password"]}, nil)
 	case "mode":

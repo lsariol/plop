@@ -321,7 +321,7 @@ test('trusted before, and now it joins with a code: asks for another code', asyn
     const pc = await h.newPC('reset', { username: home.username, code, password: 'after the reset', name: 'New PC' });
     await page.fill('#shortCode', (await pc.do('invite')).code);
     await page.click('#codeButton');
-    await page.getByText('This device was removed from the account earlier, so it needs a new code.').waitFor();
+    await page.getByText('This device has to be added to the account again, so it needs a new code.').waitFor();
     await page.fill('#shortCode', (await pc.do('invite')).code);
     await page.click('#codeButton');
     await page.locator('#waitingView').waitFor();

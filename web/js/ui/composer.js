@@ -2,7 +2,7 @@
 
 import { MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT, bytesToSend } from '../engine/content.js';
 import { utf8, wellFormed } from '../engine/bytes.js';
-import { defaultDestination } from '../engine/destinations.js';
+import { defaultDestination, isUnreachable, limitsOf } from '../engine/destinations.js';
 import { $, announce, el, icon, setError, setText, show, updateList } from './dom.js';
 import { local } from './storage.js';
 import { count, duration, presence, problem, size } from './words.js';
@@ -104,32 +104,22 @@ export function createComposer({ account, outbox, isInFront }) {
 
     const total = () => files.reduce((sum, f) => sum + f.file.size, 0);
 
-    /** The most this account and the chosen device take at once. */
-    function limits() {
-        const policy = account.info?.policy;
-        const most = policy ? Math.min(policy.max_transfer_bytes, policy.policy === 'relay' ? Infinity : policy.pending_bytes) : Infinity;
-        return { most, mostPerFile: account.device(destination())?.capabilities?.max_file_bytes ?? Infinity };
-    }
-
     /** What's wrong with sending this now, if anything. */
     function objection(text) {
         const device = account.device(destination());
         if (!account.canSendTo(device?.id)) return 'Choose where to send this.';
         if (!text.trim() && files.length === 0) return 'Type a message or add a file first.';
         if (utf8(text).length > MAX_TEXT) return 'This message is too long. Save it as a file and send that.';
-        const { most, mostPerFile } = limits();
+        const { most, mostPerFile } = limitsOf(account, device);
         if (bytesToSend(files.map((f) => f.file)) > most) {
             const these = files.length === 1 ? `“${files[0].file.name}” is` : 'Together these files are';
             return `${these} ${size(total())}. ${total() > most ? 'Up to' : 'A little less than'} ${size(most)} can be sent at once.`;
         }
         const tooBig = files.find((f) => f.file.size > mostPerFile);
         if (tooBig) return `“${device.name}” takes files up to ${size(mostPerFile)}, and “${tooBig.file.name}” is ${size(tooBig.file.size)}.`;
-        if (isUnreachable(device)) return `“${device.name}” is offline. Open Plop there first.`;
+        if (isUnreachable(account, device)) return `“${device.name}” is offline. Open Plop there first.`;
         return null;
     }
-
-    /** Under Relay nothing waits on the server, so both devices have to be there. */
-    const isUnreachable = (device) => account.info?.policy.policy === 'relay' && !device.online;
 
     async function send() {
         addTag();
@@ -208,7 +198,7 @@ export function createComposer({ account, outbox, isInFront }) {
         if (!device) return 'Choose where to send this.';
         if (device.online || !account.connected) return '';
         const { name } = device;
-        if (isUnreachable(device)) return `“${name}” is offline, so this can't be sent yet. Open Plop there first.`;
+        if (isUnreachable(account, device)) return `“${name}” is offline, so this can't be sent yet. Open Plop there first.`;
         const hold = account.info?.policy.hold_seconds;
         const within = hold ? `, within ${duration(hold)}` : '';
         return device.push ? `“${name}” gets a notification, and this once Plop is opened there${within}.` : `“${name}” is offline. This waits, and arrives when it's back${within}.`;

@@ -2,6 +2,7 @@ package v1_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/lsariol/plop/internal/protocol"
 	v1 "github.com/lsariol/plop/internal/v1"
+	"github.com/lsariol/plop/internal/v1/storage"
 )
 
 // Two devices that register at the same moment can't both be the first.
@@ -685,4 +687,113 @@ func TestClientVersions(t *testing.T) {
 	}
 	c.do("GET", "/nothing", nil).refused(404, "not_found")
 	c.do("DELETE", "/server", nil).refused(404, "not_found")
+}
+
+// keeps checks an answer to a removed device: whether it should keep what it received.
+func (r *reply) keeps(want bool) {
+	r.t.Helper()
+	r.refused(403, "device_revoked")
+	var body struct{ Error map[string]any }
+	r.ok(403, &body)
+	if got, given := body.Error["keep_received"]; given != want || (want && got != true) {
+		r.t.Fatalf("%s: keep_received is %v, want it %t", r.what, got, want)
+	}
+}
+
+func (d *device) remove(keep any, subjects ...protocol.ID) {
+	d.t.Helper()
+	body := object{}
+	if keep != nil {
+		body["keep_received"] = keep
+	}
+	var all []protocol.Statement
+	for _, id := range subjects {
+		all = append(all, d.state(protocol.Revocation, id))
+	}
+	body["statements"] = all
+	d.do("POST", "/devices/statements", body).ok(204, nil)
+}
+
+func TestKeepingWhatARemovedDeviceReceived(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	c, d := s.addByQR(b), s.addByQR(a)
+	erased, last := s.addByQR(a), s.addByQR(a)
+	onB := b.connect()
+
+	// For every device the request removes, in every answer.
+	a.remove(true, b.id, c.id)
+	onB.closesWith(4001)
+	for _, removed := range []*device{b, c} {
+		removed.do("GET", "/devices", nil).keeps(true)
+		removed.do("GET", "/account", nil).keeps(true)
+		removed.do("POST", "/auth/logout", nil).keeps(true)
+		removed.do("POST", "/devices/statements", object{"statements": []protocol.Statement{removed.state(protocol.Revocation, a.id)}}).keeps(true)
+		again := &device{client: s.client(), Identity: removed.Identity, id: removed.id}
+		again.login(a.username)
+		again.do("POST", "/devices", again.registration()).keeps(true)
+	}
+
+	// Without the field, or with false, it erases.
+	a.remove(nil, erased.id)
+	erased.do("GET", "/devices", nil).keeps(false)
+	a.remove(false, d.id)
+	d.do("GET", "/devices", nil).keeps(false)
+
+	// The same again, as after a lost answer, or by another device, leaves both choices as they are.
+	a.remove(true, b.id, c.id)
+	last.remove(true, c.id, d.id, erased.id)
+	for removed, want := range map[*device]bool{b: true, c: true, d: false, erased: false} {
+		removed.do("GET", "/devices", nil).keeps(want)
+	}
+
+	// Neither its leaving nor the server forgetting it changes what its keys are told.
+	b.do("DELETE", "/devices/self", nil).ok(204, nil)
+	b.do("GET", "/devices", nil).refused(401, "signed_out")
+	s.exec(`DELETE FROM plop.devices WHERE id = $1`, c.id[:])
+	for _, gone := range []*device{b, c} {
+		again := &device{client: s.client(), Identity: gone.Identity, id: gone.id}
+		again.login(a.username)
+		again.do("POST", "/devices", again.registration()).keeps(true)
+	}
+
+	// Whoever removes it again without the field, or with false, has it erase, and nothing takes that back.
+	a.remove(nil, b.id)
+	last.remove(false, c.id)
+	for _, gone := range []*device{b, c} {
+		a.remove(true, gone.id)
+		last.remove(true, gone.id)
+		again := &device{client: s.client(), Identity: gone.Identity, id: gone.id}
+		again.login(a.username)
+		again.do("POST", "/devices", again.registration()).keeps(false)
+	}
+
+	// The choice of somebody else isn't for a device that removes itself.
+	last.remove(true, last.id)
+	last.do("GET", "/devices", nil).keeps(false)
+	a.remove(true, last.id)
+	last.do("GET", "/devices", nil).keeps(false)
+
+	a.do("POST", "/devices/statements", object{"statements": []protocol.Statement{a.state(protocol.Revocation, b.id)}, "keep_received": "yes"}).
+		refused(400, "invalid_request")
+}
+
+// A request that was let in before its device was removed is told the same as later ones.
+func TestRemovedDuringARequest(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	caller, err := s.storage.Authenticate(t.Context(), storage.HashToken(b.token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.remove(true, b.id)
+	_, statements := s.storage.AddStatements(t.Context(), caller, []protocol.Statement{b.state(protocol.Revocation, a.id)}, false)
+	_, change := s.storage.ChangeDevice(t.Context(), caller, a.id, storage.DeviceChange{})
+	_, step := s.storage.AddPairingStep(t.Context(), caller, a.id, storage.PairingStep{Step: storage.StepReject})
+	for what, err := range map[string]error{"statements": statements, "change": change, "pairing": step} {
+		var refused *storage.Refusal
+		if !errors.As(err, &refused) || refused.Code != storage.DeviceRevoked || !refused.KeepReceived {
+			t.Errorf("%s: %v, want device_revoked with keep_received", what, err)
+		}
+	}
 }

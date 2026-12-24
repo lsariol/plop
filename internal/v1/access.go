@@ -99,7 +99,7 @@ func (s *Server) authorize(c *call, who access) error {
 	case who == evenRevoked:
 		return nil
 	case caller.Device.State == storage.Revoked:
-		return storage.Refuse(storage.DeviceRevoked, "This device was removed from the account.")
+		return s.storage.RefuseRevoked(c.r.Context(), caller)
 	case who == session || who == anyDevice || who == eventStream:
 		return nil
 	case caller.Device.State != storage.Trusted:

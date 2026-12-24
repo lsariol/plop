@@ -226,7 +226,7 @@ func (s *Store) checkEnds(ctx context.Context, tx pgx.Tx, c Caller, n NewTransfe
 		return err
 	}
 	if sender.State != Trusted {
-		return Refuse(NotTrusted, "This device can't send.")
+		return refuseUntrusted(ctx, tx, c.Account, sender, "This device can't send.")
 	}
 	destination, err := destinationDevice(ctx, tx, c.Account, n.Destination)
 	if err != nil {

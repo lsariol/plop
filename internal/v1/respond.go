@@ -71,9 +71,10 @@ func (c *call) noContent() error {
 }
 
 type errorBody struct {
-	Code    storage.Code    `json:"code"`
-	Message string          `json:"message"`
-	Missing []storage.Range `json:"missing,omitempty"`
+	Code         storage.Code    `json:"code"`
+	Message      string          `json:"message"`
+	Missing      []storage.Range `json:"missing,omitempty"`
+	KeepReceived bool            `json:"keep_received,omitempty"`
 }
 
 // writeError answers with a refusal, or logs what broke and answers "internal".
@@ -90,5 +91,5 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Retry-After", strconv.Itoa(int((refused.RetryAfter+time.Second-1)/time.Second)))
 	}
 	c := call{w: w, r: r}
-	c.json(statuses[refused.Code], map[string]errorBody{"error": {refused.Code, refused.Message, refused.Missing}})
+	c.json(statuses[refused.Code], map[string]errorBody{"error": {refused.Code, refused.Message, refused.Missing, refused.KeepReceived}})
 }

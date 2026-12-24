@@ -5,13 +5,13 @@ import { shortId } from '../engine/account.js';
 import { hasDefaults } from '../engine/destinations.js';
 import { platformName } from '../engine/platform.js';
 import { $, ask, busy, el, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
-import { CANNOT_RECEIVE } from './inbox.js';
+import { CANNOT_RECEIVE, deleteAll } from './inbox.js';
 import { ago, count, duration, names, presence, problem, size, thisDevice } from './words.js';
 
 /** What a device says it is and the part of its ID that nobody can make up. */
 export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
-export function createSettings({ account, introductions, outbox, inbox, push, composer, compare, invite, tell }) {
+export function createSettings({ account, introductions, outbox, inbox, push, mover, moving, composer, compare, invite, tell }) {
     let removing = null;
     let renaming = null;
 
@@ -59,29 +59,45 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
 
     const chosen = () => [...$('removeChoices').querySelectorAll('input:checked')];
 
+    const chosenTo = (what) => chosen().filter((c) => c.value === what).map((c) => c.name);
+
     const openRemove = form('remove', async () => {
         const lost = [...$('removeChoices').children].length;
         if (chosen().length < lost) {
             setError($('removeError'), 'Choose for each device whether to keep it.');
             return false;
         }
-        await account.removeDevice(removing, new Set(chosen().filter((c) => c.value === 'keep').map((c) => c.name)));
+        const keepsReceived = !$('removeInbox').hidden && $('removeForm').elements.inbox.value === 'keep';
+        await account.removeDevice(removing, { keep: new Set(chosenTo('keep')), others: chosenTo('remove'), keepsReceived });
     }, { next: () => ($('settingsView').hidden ? $('sendTitle') : $('devicesTitle')) });
+
+    /** What becomes of the Inbox is asked only about phones and browsers. A PC's files are its owner's. */
+    function renderInboxChoice() {
+        const withInbox = [removing, ...chosenTo('remove')].filter((id) => account.device(id)?.kind === 'web');
+        const canChoose = account.features.includes('keep_received');
+        show($('removeInbox'), canChoose && withInbox.length > 0);
+        setText($('removeReceived'), account.device(removing)?.kind !== 'web' ? 'What it received stays on it.'
+            : canChoose ? 'Files saved outside of Plop on it stay.'
+                : "What's still in Plop's Inbox there is erased when Plop next opens there with a connection. Files saved outside of Plop on it stay.");
+        if (withInbox.length === 0) return;
+        setText($('removeInboxTitle'), withInbox.length > 1 ? 'What should happen to the Inbox of each phone and browser you remove here?'
+            : withInbox[0] === removing ? 'What should happen to its Inbox?' : `What should happen to the Inbox of “${account.nameOf(withInbox[0])}”?`);
+    }
+    $('removeChoices').addEventListener('change', renderInboxChoice);
 
     /** Asks before removing a device, and what to do with those only it approved. */
     function removeDevice(id) {
         const lost = account.lostWith(id);
         removing = id;
         setText($('removeTitle'), `Remove “${account.nameOf(id)}”?`);
-        setText($('removeReceived'), account.device(id)?.kind === 'web'
-            ? "What's still in Plop's Inbox there is erased when Plop next opens on it. Files saved elsewhere on it stay."
-            : 'What it received stays on it.');
         show($('removeLost'), lost.length > 0);
         $('removeChoices').replaceChildren(...lost.map((d) => el('fieldset', { className: 'choice' },
             el('legend', {}, el('strong', {}, d.name), el('br'), el('span', { className: 'muted' }, `${deviceText(d)}, approved by ${names(account.approversOf(d.id))}`)),
             el('div', { className: 'options' },
                 el('label', {}, el('input', { type: 'radio', name: d.id, value: 'keep' }), 'Keep'),
                 el('label', {}, el('input', { type: 'radio', name: d.id, value: 'remove' }), 'Remove too')))));
+        $('removeForm').elements.inbox.value = 'erase';
+        renderInboxChoice();
         openRemove();
         $('removeTitle').focus();
     }
@@ -201,14 +217,15 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
         const most = account.own?.capabilities?.max_file_bytes;
         const about = saved.length === 0 ? 'Nothing right now.' : `${count(saved.length, 'thing', 'things')}, ${size(held)} on this device.`;
         setText($('receivedText'), inbox.canReceive === false ? CANNOT_RECEIVE : `${about}${most ? ` It takes files up to ${size(most)}.` : ''}`);
+        show($('moveReceived'), mover.places.length > 0 && saved.some(moving.canMove));
         show($('deleteReceived'), saved.length > 0);
     }
 
+    $('moveReceived').addEventListener('click', () => run($('moveReceived'), async () => {
+        if (await moving.move(inbox.saved.filter(moving.canMove)) === 'yes') tell(`They're being moved. Your Inbox shows how far it is.`);
+    }));
     $('deleteReceived').addEventListener('click', () => run($('deleteReceived'), async () => {
-        const all = inbox.saved.map((item) => item.id);
-        if (!await ask('Delete everything received here?', `Your Inbox on this device is emptied for good: ${count(all.length, 'thing', 'things')}. Your other devices keep what they have.`, 'Delete all', true)) return;
-        await inbox.delete(all);
-        refocus($('receivedTitle'));
+        if (await deleteAll(inbox)) refocus($('receivedTitle'));
     }));
 
     // ─── Account ──────────────────────────────────────────────────────────
@@ -257,7 +274,8 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
     });
     $('deleteAccount').addEventListener('click', openDelete);
     $('signOut').addEventListener('click', () => run($('signOut'), async () => {
-        if (!await maySignOut()) return;
+        if (!await moving.first('Sign out') || !await maySignOut()) return;
+        await mover.stop({ letGo: true });
         await stopSending();
         await account.signOut();
         composer.erase();
@@ -265,10 +283,12 @@ export function createSettings({ account, introductions, outbox, inbox, push, co
         await inbox.clear();
     }));
     $('leave').addEventListener('click', () => run($('leave'), async () => {
+        if (!await moving.first('Remove')) return;
         const dependents = account.dependents().map((d) => `“${d.name}”`);
-        const text = `Plop forgets everything here. What's still in Plop's Inbox on this device is erased. Files you saved elsewhere stay.${beingSent().length > 0 ? " What's still being sent is canceled." : ''} To use it again, this device has to be added like a new one.`
+        const text = `Plop forgets everything here. What's still in Plop's Inbox on this device is erased. Files you saved elsewhere stay.${outbox.sends.some((s) => s.unfinished) ? " What's still on its way to your other devices is canceled." : ''} To use it again, this device has to be added like a new one.`
             + (dependents.length > 0 ? ` ${names(dependents)} know each other only through this device: afterwards they can't send to each other until you compare a number there.` : '');
         if (!await ask('Remove this device from your account?', text, 'Remove', true)) return;
+        await mover.stop({ letGo: true });
         await stopSending();
         await account.leave();
     }));

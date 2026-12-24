@@ -147,6 +147,8 @@ export class Inbox extends EventTarget {
     #release = null; // gives up the lock
     #asking = null; // for the lock
     #receiving = false;
+    #marking = false; // things as seen
+    #owner; // the account whose things were loaded
     #displaced = false; // another tab has the server's attention
     #trusted; // the set of trusted devices the last time it changed
     #others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(CHANNEL) : null;
@@ -165,6 +167,7 @@ export class Inbox extends EventTarget {
             this.#stop();
             this.items = [];
             this.changed();
+            this.load().catch((err) => console.error(err)); // some may have stayed
         });
         this.#worker.addEventListener('progress', ({ detail: { id, chunk, bytes } }) => {
             const run = this.#runs.get(id);
@@ -211,20 +214,28 @@ export class Inbox extends EventTarget {
     // ─── Starting and stopping ────────────────────────────────────────────
 
     async start() {
-        const isKept = (r) => !r.gone && (r.state === 'saved' || r.state === 'receiving' || Date.now() - r.at < KEEP_LISTED);
-        for (const record of await database.allReceived()) {
-            // A version from before there was an Inbox leaves these when somebody else signs in with it.
-            if (record.account !== this.account.id) {
-                await database.changeReceived(record.id, () => null);
-                await files.removeFiles(record.id);
-            } else if (isKept(record)) this.items.push(record);
-            else if (!record.gone) await database.changeReceived(record.id, remembered);
-        }
-        this.items.sort((a, b) => b.at - a.at);
-        this.changed();
+        await this.load();
         this.canReceive = (await capabilities()).receive;
         this.changed();
         if (this.account.connected) this.#connected();
+    }
+
+    /** Takes over what's stored. */
+    async load() {
+        const owner = this.account.inboxOwner;
+        this.#owner = owner;
+        const isKept = (r) => !r.gone && (r.state === 'saved' || r.state === 'receiving' || Date.now() - r.at < KEEP_LISTED);
+        const all = await database.allReceived();
+        this.items = all.filter((r) => r.account === owner && isKept(r)).sort((a, b) => b.at - a.at);
+        this.changed();
+        for (const record of all) {
+            // A version from before there was an Inbox leaves these behind. Until somebody signs in, nobody knows whether they may go.
+            if (record.account !== owner) {
+                if (!owner) continue;
+                await database.changeReceived(record.id, () => null);
+                await files.removeFiles(record.id);
+            } else if (!record.gone && !isKept(record)) await database.changeReceived(record.id, remembered);
+        }
     }
 
     #connected() {
@@ -333,6 +344,7 @@ export class Inbox extends EventTarget {
     #onAccount() {
         const { phase, events } = this.account;
         if ((this.#receiving || this.#asking) && (phase !== 'ready' || events.resting)) return this.#stop();
+        if (this.account.inboxOwner !== this.#owner) this.load().catch((err) => console.error(err));
         if (this.#trusted === this.account.trusted) return;
         this.#trusted = this.account.trusted;
         this.wake();
@@ -346,6 +358,14 @@ export class Inbox extends EventTarget {
         this.#take(id, record);
         this.#others?.postMessage(id);
         return record;
+    }
+
+    /** Sets the same values for several saved things at once. */
+    async #set(ids, values) {
+        for (const record of await database.setReceived(ids, values)) {
+            this.#take(record.id, record);
+            this.#others?.postMessage(record.id);
+        }
     }
 
     #take(id, record) {
@@ -521,7 +541,7 @@ export class Inbox extends EventTarget {
         return {
             id: transfer.id, account: this.account.id, state: 'receiving', reason: null, answered: false, seen: false, listed: true, at: Date.now(),
             sender: sender.id, senderName: sender.name, keyNo: transfer.key_no, manifestHash, text, tags: tags.map(plainText),
-            files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type })), size: list.reduce((sum, f) => sum + f.size, 0), chunkSize,
+            files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type, modifiedAt: f.modified_at })), size: list.reduce((sum, f) => sum + f.size, 0), chunkSize,
         };
     }
 
@@ -705,6 +725,30 @@ export class Inbox extends EventTarget {
         this.wake(); // something may have waited for the room
     }
 
+    /** Notes where things are being moved to, or with undefined that they stay. */
+    async setMove(ids, move) {
+        await this.#set(ids, { move });
+    }
+
+    /** Deletes something once it was moved, unless that was stopped or another move began meanwhile. */
+    async release(id, move) {
+        const left = await this.#change(id, (r) => (r?.state === 'saved' && !r.gone && r.move?.id === move ? remembered(r) : undefined));
+        if (!left?.gone) return false;
+        await files.removeFiles(id);
+        this.wake();
+        return true;
+    }
+
+    /** Something received as the outbox takes it, or null if its files aren't all here. They're read only as they're sent. */
+    async contentOf({ id, text, tags, files: list, at }) {
+        const isWhole = await Promise.all(list.map((f, i) => files.fileOf(id, i).then((file) => file.size === f.size, () => false)));
+        if (isWhole.includes(false)) return null;
+        return { text, tags, files: list.map(({ name, size, type, modifiedAt }, i) => ({
+            name, size, type, lastModified: modifiedAt ? modifiedAt * 1000 : at,
+            slice: (from, to) => ({ arrayBuffer: async () => (await files.fileOf(id, i)).slice(from, to).arrayBuffer() }),
+        })) };
+    }
+
     /** Takes a transfer that's over off the list of what happened. What was received stays. */
     async unlist(id) {
         await this.#change(id, (r) => {
@@ -714,9 +758,15 @@ export class Inbox extends EventTarget {
     }
 
     async markSeen() {
-        for (const { id, seen } of this.saved) {
-            if (!seen) await this.#change(id, (r) => (r?.state === 'saved' && !r.seen ? { ...r, seen: true } : undefined));
+        if (this.#marking) return;
+        this.#marking = true;
+        const ids = this.saved.filter((item) => !item.seen).map(({ id }) => id);
+        try {
+            await this.#set(ids, { seen: true });
+        } finally {
+            this.#marking = false;
         }
+        if (this.saved.some((item) => !item.seen && !ids.includes(item.id))) this.changed(); // something came in meanwhile
     }
 
     /** Leaves nothing to read here, but remembers what this device had. What isn't here yet comes again later. */

@@ -88,11 +88,14 @@ func (s *Server) setKey(c *call) error {
 }
 
 func (s *Server) addStatements(c *call) error {
-	var body struct{ Statements []protocol.Statement }
+	var body struct {
+		Statements   []protocol.Statement
+		KeepReceived bool `json:"keep_received"`
+	}
 	if err := c.decode(&body); err != nil {
 		return err
 	}
-	out, err := s.storage.AddStatements(c.r.Context(), c.caller, body.Statements)
+	out, err := s.storage.AddStatements(c.r.Context(), c.caller, body.Statements, body.KeepReceived)
 	if err != nil {
 		return err
 	}

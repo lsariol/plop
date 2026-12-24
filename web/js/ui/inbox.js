@@ -21,7 +21,7 @@ function whatWentWrong(err) {
     return err instanceof DOMException || err.code ? problem(err) : err.message;
 }
 
-export function createInbox({ inbox, panes, account }) {
+export function createInbox({ inbox, panes, account, mover, moving }) {
     const pictures = createPictures({ inbox });
     const handing = createHanding({ onReady: () => render() });
     const fresh = new Set(); // what wasn't seen before the Inbox came to the front
@@ -164,6 +164,7 @@ export function createInbox({ inbox, panes, account }) {
             ...makeFiles(item),
             item.tags.length > 0 && el('ul', { className: 'item-tags', 'aria-label': 'Tags' }, ...item.tags.map((tag) => el('li', { dir: 'auto' }, tag))),
             el('p', { className: 'hint gone', hidden: true }, 'The browser removed the files of this, so only what you see here is left.'),
+            el('p', { className: 'hint moves', hidden: true }),
             el('p', { className: 'error', role: 'alert', hidden: true }),
             el('div', { className: 'buttons' },
                 button('Share', `Share${about}`, () => handing.share(whatToShare([item]))),
@@ -194,6 +195,9 @@ export function createInbox({ inbox, panes, account }) {
         row.querySelector('.pick input').checked = selected.has(item.id);
         row.classList.toggle('picked', selected.has(item.id));
         show(row.querySelector(':scope > .buttons'), !selecting);
+        const moves = moving.about(item);
+        setText(row.querySelector('.moves'), moves);
+        show(row.querySelector('.moves'), Boolean(moves));
         const [shareButton, saveButton] = row.querySelectorAll(':scope > .buttons .button');
         show(shareButton, Boolean(whatToShare([item])));
         if (item.files.length === 0) return;
@@ -249,10 +253,10 @@ export function createInbox({ inbox, panes, account }) {
         render();
     }
 
-    function select(on) {
+    function select(on, isNews = true) {
         selecting = on;
         selected.clear();
-        render();
+        if (isNews) render();
     }
 
     const picked = () => inbox.saved.filter((item) => selected.has(item.id));
@@ -260,19 +264,37 @@ export function createInbox({ inbox, panes, account }) {
     $('inboxSelect').addEventListener('click', () => select(!selecting));
     $('selectionShare').addEventListener('click', () => run($('selectionShare'), () => handing.share(whatToShare(picked()))));
     $('selectionSave').addEventListener('click', () => run($('selectionSave'), () => handing.save(whatToSave(picked()))));
+    const canMove = () => account.phase === 'ready' && mover.places.length > 0;
+    $('selectionAll').addEventListener('click', () => {
+        const all = inbox.saved;
+        const isAll = selected.size === all.length;
+        selected.clear();
+        if (!isAll) all.forEach((item) => selected.add(item.id));
+        render();
+    });
+    $('selectionMove').addEventListener('click', () => run($('selectionMove'), async () => {
+        if (await moving.move(picked().filter(moving.canMove)) !== 'yes') return;
+        select(false);
+        $('inboxTitle').focus();
+    }));
     $('selectionDelete').addEventListener('click', () => run($('selectionDelete'), () => remove(picked(), () => {
         select(false);
         $('inboxTitle').focus();
     })));
 
+    $('keptErase').addEventListener('click', () => run($('keptErase'), () => deleteAll(inbox)));
+
     function renderSelection() {
-        show($('inboxSelect'), selecting || inbox.saved.length > 1);
+        show($('inboxSelect'), selecting || inbox.saved.length > (canMove() ? 0 : 1));
         setText($('inboxSelect'), selecting ? 'Done' : 'Select');
         show($('selection'), selecting);
         if (!selecting) return;
         const items = picked();
-        setText($('selectionText'), items.length === 0 ? `Choose what to share${handing.sharesInstead ? '' : ', save'} or delete.` : `${items.length} selected`);
+        setText($('selectionText'), items.length === 0 ? `Choose what to share${handing.sharesInstead ? '' : ', save'}${canMove() ? ', move' : ''} or delete.` : `${items.length} selected`);
         show($('selectionSave'), !handing.sharesInstead);
+        setText($('selectionAll'), items.length === inbox.saved.length ? 'Select none' : 'Select all');
+        show($('selectionMove'), canMove());
+        $('selectionMove').disabled = !items.some(moving.canMove);
         $('selectionShare').disabled = !whatToShare(items);
         $('selectionSave').disabled = !whatToSave(items);
         $('selectionDelete').disabled = items.length === 0;
@@ -307,8 +329,9 @@ export function createInbox({ inbox, panes, account }) {
     }
 
     function render() {
-        if (account.phase !== 'ready') {
+        if (account.phase !== 'ready' && !panes.shown) {
             fresh.clear();
+            select(false, false);
             pictures.keepOnly(new Set());
             handing.keepOnly(new Set());
             return;
@@ -321,7 +344,8 @@ export function createInbox({ inbox, panes, account }) {
         updateList($('inboxList'), items, (item) => item.id, make, update);
         pictures.keepOnly(ids);
         handing.keepOnly(ids);
-        const cannot = inbox.canReceive === false;
+        show($('keptIntro'), account.phase === 'signed-out');
+        const cannot = inbox.canReceive === false && account.phase === 'ready';
         show($('inboxWhy'), cannot);
         setText($('inboxWhy'), cannot ? CANNOT_RECEIVE : '');
         show($('inboxEmpty'), items.length === 0 && !cannot);
@@ -334,6 +358,14 @@ export function createInbox({ inbox, panes, account }) {
     inbox.addEventListener('progress', renderComing);
 
     return { render };
+}
+
+/** Empties the Inbox, if that's what the person wants. */
+export async function deleteAll(inbox) {
+    const all = inbox.saved.map((item) => item.id);
+    if (!await ask('Delete everything received here?', `Your Inbox on this device is emptied for good: ${count(all.length, 'thing', 'things')}. Your other devices keep what they have.`, 'Delete all', true)) return false;
+    await inbox.delete(all);
+    return true;
 }
 
 export const CANNOT_RECEIVE = "This browser can't keep files for Plop, so nothing can be sent here. Private windows and older browsers can't. Sending works.";

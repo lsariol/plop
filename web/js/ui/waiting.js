@@ -2,14 +2,14 @@
 
 import { $, ask, busy, setError, setText, show } from './dom.js';
 import { deviceText } from './settings.js';
-import { problem } from './words.js';
+import { count, problem } from './words.js';
 
 const ENDED = {
     refused: "The number wasn't confirmed, so this device wasn't added.",
     failed: "That didn't work: the two devices couldn't check each other. Choose “Approve” again on your other device.",
 };
 
-export function createWaiting({ account, introductions }) {
+export function createWaiting({ account, inbox, introductions }) {
     const run = (button, act) => busy(button, async () => {
         setError($('waitingError'), null);
         try {
@@ -43,6 +43,9 @@ export function createWaiting({ account, introductions }) {
             const { comparison } = introductions;
             setText($('waitingText'), text(account.own?.name));
             setText($('waitingId'), account.own ? deviceText(account.own) : '');
+            const { length } = account.kept ? inbox.saved : [];
+            show($('waitingKept'), length > 0);
+            setText($('waitingKept'), `${count(length, 'thing', 'things')} this device received ${length === 1 ? 'comes' : 'come'} back to the Inbox once it's approved.`);
             const digits = !comparison?.ended && comparison?.digits;
             show($('waitingDigits'), Boolean(digits));
             setText($('waitingNumber'), digits || '');
