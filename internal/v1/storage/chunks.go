@@ -74,7 +74,7 @@ func (s *Store) PutChunk(ctx context.Context, t Transfer, n int64, body io.Reade
 		}
 		t, err = scanTransfer(tx.QueryRow(ctx,
 			`UPDATE transfers SET stored_chunks = stored_chunks + 1, stored_bytes = stored_bytes + $3,
-                    uploaded_bytes = uploaded_bytes + $3, reserved_bytes = $4, expires_at = $5
+                    uploaded_chunks = uploaded_chunks + 1, uploaded_bytes = uploaded_bytes + $3, reserved_bytes = $4, expires_at = $5
               WHERE account_id = $1 AND id = $2 RETURNING `+transferColumns,
 			t.Account[:], t.ID[:], size, reserved, s.now().Add(idleTime(t.policy))))
 		if err != nil {
