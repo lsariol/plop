@@ -346,6 +346,10 @@ export class Outbox extends EventTarget {
                     await account.refresh();
                     continue;
                 }
+                if (err.code === 'wrong_state' && send.transfer?.created) {
+                    await this.#ask(send); // it ended on the server, which knows why
+                    if (send.state !== 'sending') return;
+                }
                 if (!passes(err)) {
                     if (!(err instanceof ApiError)) console.error(err);
                     return this.#fail(send, err.code ?? 'internal');
