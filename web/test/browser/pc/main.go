@@ -598,6 +598,14 @@ func (d *pc) act(what string, in map[string]string) any {
 		}
 	case "send":
 		return d.send(id(), in)
+	case "tags":
+		var t object
+		d.do("GET", "/tags", nil, &t)
+		return t
+	case "change-tags":
+		var t object
+		d.do("POST", "/tags", json.RawMessage(in["body"]), &t)
+		return t
 	case "finish": // what "send" with "until" left open
 		d.finish(in["transfer"], in["break"])
 	case "hashes": // of each piece of each file that was sent

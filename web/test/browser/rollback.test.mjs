@@ -5,7 +5,7 @@ import * as h from './harness.mjs';
 import { kept, own, ownId, records, send as sendTo, until } from './receive.mjs';
 
 const V050 = { exe: 'plop-v0.5.0', version: 'v0.5.0' };
-const V060 = { version: 'v0.6.0' };
+const NOW = { version: 'v0.7.0' };
 before(() => h.setup({ serve: V050 }));
 after(h.teardown);
 afterEach(async () => {
@@ -30,7 +30,7 @@ const send = async (page, text) => {
 const arrived = async (pc, text, n) => assert.equal((await h.received(pc, n)).at(-1).text, text);
 
 test('back to v0.5.0: it still opens and sends, and what was received is there after the next update', async () => {
-    await serve(V060);
+    await serve(NOW);
     const home = await h.household();
     const page = await h.joined(home);
     await upgraded(page);
@@ -46,11 +46,11 @@ test('back to v0.5.0: it still opens and sends, and what was received is there a
     await send(page, 'from the older one');
     await arrived(home.pc, 'from the older one', 1);
 
-    await serve(V060);
+    await serve(NOW);
     await page.goto('about:blank');
     await page.goto(`${h.ORIGIN}/app`);
     await page.locator('.destination').first().waitFor();
-    assert.equal(await release(page), '0.6.0');
+    assert.equal(await release(page), '0.7.0');
     await h.pane(page, 'inbox');
     await page.locator('#inboxList .item', { hasText: 'kept for later' }).waitFor();
 });
@@ -60,11 +60,11 @@ test('a tab of v0.5.0 goes on sending after a newer one was opened beside it', a
     const home = await h.household();
     const old = await h.joined(home);
     await old.fill('#message', 'from the old tab');
-    await serve(V060);
+    await serve(NOW);
     const page = await old.context().newPage();
     await page.goto(`${h.ORIGIN}/app`);
     await page.locator('.destination').first().waitFor();
-    assert.equal(await release(page), '0.6.0');
+    assert.equal(await release(page), '0.7.0');
     await upgraded(page);
     assert.equal(await release(old), '0.5.0');
     await old.click('#sendButton');
@@ -79,7 +79,7 @@ const reload = async (page) => {
 const files = async (page) => Object.keys(own(await kept(page))).length;
 
 async function phoneWithOne() {
-    await serve(V060);
+    await serve(NOW);
     const home = await h.household();
     const page = await h.joined(home);
     const id = await ownId(home);
@@ -98,7 +98,7 @@ test("a removed phone that kept its Inbox asks a server that doesn't know about 
     await until('it asked', async () => h.line.requests.slice(asked).includes('GET /api/v1/devices'));
     await h.sleep(1000);
     assert.equal(await files(page), 1);
-    await serve(V060);
+    await serve(NOW);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await h.sleep(1000);
     assert.equal(await files(page), 1);
@@ -116,10 +116,10 @@ async function forgottenByV050() {
     await reload(page);
     await page.getByText('This device was removed from the account.').waitFor();
     assert.equal(await release(page), '0.5.0');
-    await serve(V060);
+    await serve(NOW);
     await reload(page);
     await page.locator('#signInView').waitFor();
-    assert.equal(await release(page), '0.6.0');
+    assert.equal(await release(page), '0.7.0');
     await h.sleep(1000);
     assert.equal(await page.getByText('kept for later').count(), 0, 'nobody is signed in');
     assert.equal(await page.locator('#keptHere').isVisible(), false);
