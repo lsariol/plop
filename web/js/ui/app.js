@@ -17,6 +17,7 @@ import { createInbox } from './inbox.js';
 import { createInvite } from './invite.js';
 import { createMoving } from './moving.js';
 import { createNotices } from './notices.js';
+import { createNotifying } from './notifying.js';
 import { createPanes } from './panes.js';
 import { createSettings } from './settings.js';
 import * as setup from './setup.js';
@@ -40,16 +41,17 @@ const waiting = createWaiting({ account, inbox, introductions });
 const compare = createCompare({ account, introductions });
 const invite = createInvite({ account, introductions, compare, removeDevice });
 const tagsPage = createTags({ account, inbox, tags });
-const notices = createNotices({ account, introductions, inbox, push, tagsPage, compare, removeDevice });
+const notifying = createNotifying({ inbox, push, onDone: () => render() });
+const notices = createNotices({ account, introductions, tagsPage, notifying, compare, removeDevice });
 const panes = createPanes({ onShow: () => renderSoon() });
 const composer = createComposer({ account, outbox, tags, isInFront: () => panes.isInFront('send') });
 const moving = createMoving({ account, inbox, outbox, mover });
 const inboxPane = createInbox({ account, inbox, tags, panes, mover, moving });
 const activity = createActivity({ account, outbox, inbox, composer, panes });
 const attention = createAttention({ inbox, panes, showInbox });
-const settings = createSettings({ account, introductions, outbox, inbox, tags, push, mover, moving, composer, compare, invite, tell: notices.tell });
+const settings = createSettings({ account, introductions, outbox, inbox, tags, push, notifying, mover, moving, composer, compare, invite, tell: notices.tell });
 
-const VIEWS = ['signInView', 'waitingView', 'settingsView', 'tagsView'];
+const VIEWS = ['signInView', 'waitingView', 'notifyView', 'settingsView', 'tagsView'];
 const TITLES = { settingsView: 'Settings - Plop', tagsView: 'Tags - Plop' };
 let shown = null;
 
@@ -82,6 +84,7 @@ function currentView() {
         case 'signed-out': return history.state?.kept && inbox.saved.length > 0 ? 'panes' : 'signInView';
         case 'waiting': return 'waitingView';
         case 'ready':
+            if (notifying.isDue) return 'notifyView';
             return history.state?.tags ? 'tagsView' : history.state?.settings ? 'settingsView' : 'panes';
         default: return null;
     }
@@ -91,6 +94,7 @@ function render() {
     // The next sign-in starts at Send.
     if (history.state?.settings && account.phase !== 'ready') history.replaceState(null, '');
     if (history.state?.kept && account.phase !== 'signed-out') history.replaceState(null, '');
+    if (['waitingView', 'signInView'].includes(shown) && account.phase === 'ready') notifying.begin();
     const view = currentView();
     const ready = account.phase === 'ready';
     VIEWS.forEach((id) => show($(id), id === view));
@@ -99,14 +103,13 @@ function render() {
     show($('backButton'), ['settingsView', 'tagsView'].includes(view) || (view === 'panes' && !ready));
     show($('outdated'), account.outdated);
     renderConnection();
-    show($('notices'), ready);
-    [signIn, waiting, compare, invite, notices, composer, inboxPane, moving, activity, settings, tagsPage, attention].forEach((part) => part.render());
+    show($('notices'), ready && view !== 'notifyView');
+    [signIn, waiting, compare, invite, notifying, notices, composer, inboxPane, moving, activity, settings, tagsPage, attention].forEach((part) => part.render());
     if (view !== shown) {
         const before = shown;
         shown = view;
         document.title = TITLES[view] ?? 'Plop';
         window.scrollTo(0, 0);
-        if (before === 'waitingView' || before === 'signInView') notices.offerSoon();
         if (before === 'tagsView' && view === 'settingsView') $('showTags').focus();
         else if (before) (view === 'panes' ? $(`${panes.current}Title`) : $(view)?.querySelector('h1'))?.focus();
     }
@@ -125,7 +128,7 @@ function renderSoon() {
 }
 
 const updater = createUpdater({
-    canReload: () => !outbox.busy && !outbox.holdsFiles && !composer.holdsFiles && !signIn.inUse && account.phase !== 'starting'
+    canReload: () => !outbox.busy && !outbox.holdsFiles && !composer.holdsFiles && !signIn.inUse && !notifying.isDue && account.phase !== 'starting'
         && !introductions.busy && !inbox.busy && !document.querySelector('dialog[open], input:focus, textarea:focus'),
 });
 

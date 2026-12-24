@@ -136,6 +136,19 @@
       <button type="button" id="waitingStop" class="link">Stop and sign out</button>
     </section>
 
+    <!-- The last step of setting up -->
+    <section id="notifyView" class="view narrow" aria-labelledby="notifyTitle" hidden>
+      <h1 id="notifyTitle" tabindex="-1"></h1>
+      <p id="notifyWait" class="muted" role="status">One moment.</p>
+      <div id="notifyAsk" class="card" hidden>
+        <h2>Hear about it when something arrives</h2>
+        <p>Plop can show a notification while it isn't open, so you don't have to look. You can change that in Settings at any time.</p>
+        <p id="notifyError" class="error" role="alert" hidden></p>
+        <button type="button" id="notifyYes" class="button">Turn on notifications</button>
+        <button type="button" id="notifyNo" class="button quiet">Not now</button>
+      </div>
+    </section>
+
     <!-- What arrived, sending, and how everything stands: side by side, or one at a time -->
     <div id="panes" class="panes" hidden>
       <section id="inboxView" class="pane" aria-labelledby="inboxTitle">

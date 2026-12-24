@@ -21,7 +21,10 @@ export class Push extends EventTarget {
         super();
         this.account = account;
         account.addEventListener('connected', () => this.#look());
-        account.addEventListener('forgotten', () => this.#unsubscribe().catch(() => {}));
+        account.addEventListener('forgotten', () => {
+            if (isSupported()) this.#settle('unknown');
+            this.#unsubscribe().catch(() => {});
+        });
     }
 
     async start() {

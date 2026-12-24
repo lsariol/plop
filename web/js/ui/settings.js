@@ -11,7 +11,7 @@ import { ago, count, duration, names, presence, problem, size, thisDevice } from
 /** What a device says it is and the part of its ID that nobody can make up. */
 export const deviceText = (d) => [d.platform === 'windows' ? 'Windows PC' : platformName(d.platform), `code ${shortId(d.id)}`].filter(Boolean).join(', ');
 
-export function createSettings({ account, introductions, outbox, inbox, tags, push, mover, moving, composer, compare, invite, tell }) {
+export function createSettings({ account, introductions, outbox, inbox, tags, push, notifying, mover, moving, composer, compare, invite, tell }) {
     let removing = null;
     let renaming = null;
 
@@ -206,7 +206,11 @@ export function createSettings({ account, introductions, outbox, inbox, tags, pu
         $('showsWhat').checked = push.showsWhat;
     }
 
-    $('notificationsButton').addEventListener('click', () => run($('notificationsButton'), () => (push.state === 'on' ? push.turnOff() : push.turnOn())));
+    $('notificationsButton').addEventListener('click', () => run($('notificationsButton'), async () => {
+        if (push.state !== 'on') return notifying.turnOn();
+        await push.turnOff();
+        notifying.decline();
+    }));
     $('showsWhat').addEventListener('change', () => push.showWhat($('showsWhat').checked));
 
     // ─── What's kept here ─────────────────────────────────────────────────

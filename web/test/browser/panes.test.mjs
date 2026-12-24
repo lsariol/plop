@@ -2,16 +2,10 @@ import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import * as h from './harness.mjs';
+import { as, point } from './push.mjs';
 import { item, ownId, until } from './receive.mjs';
 
 const SECRET = 'a secret only for these tests, long enough';
-const as = (page, method, path, body) => page.evaluate(async ([m, p, b]) => {
-    const r = await fetch(`/api/v1${p}`, { method: m, headers: { 'Plop-Client': 'web/0.6.0', 'Content-Type': 'application/json' }, body: b && JSON.stringify(b) });
-    return r.status === 204 ? null : r.json();
-}, [method, path, body]);
-const subscribed = async (page, name = 'iPhone') => (await as(page, 'GET', '/devices')).devices.find((d) => d.name === name).push;
-const point = () => { const e = crypto.createECDH('prime256v1'); return e.generateKeys(); };
-
 const { kind } = h;
 const isChromium = kind === 'chromium';
 before(() => h.setup({ serve: { push: SECRET }, whole: isChromium }));
@@ -260,75 +254,6 @@ test('phone to phone: reachable though closed, and no file that is too big for i
     });
     await page.click('#sendButton');
     await page.locator('#composerError', { hasText: '“Android phone” takes files up to 500 MB, and “film.mp4” is 501 MB.' }).waitFor();
-});
-
-/** Chromium has no push service here, so the browser's part is played by the page. */
-const playPush = (publicPoint) => {
-    const key = (what) => Uint8Array.from(what === 'p256dh' ? publicPoint : Array(16).fill(7)).buffer;
-    let current = JSON.parse(localStorage.getItem('test-push') ?? 'null');
-    const make = (s) => s && { ...s, getKey: key, unsubscribe: async () => { current = null; localStorage.removeItem('test-push'); return true; } };
-    const manager = {
-        getSubscription: async () => make(current),
-        subscribe: async ({ applicationServerKey }) => {
-            current = { endpoint: `https://fcm.googleapis.com/fcm/send/${Math.random()}`, key: [...applicationServerKey].join() };
-            localStorage.setItem('test-push', JSON.stringify(current));
-            return make(current);
-        },
-    };
-    Object.defineProperty(ServiceWorkerRegistration.prototype, 'pushManager', { get: () => manager });
-};
-test('notifications: offered after joining, on, off, and subscribed again when needed', { skip: !isChromium }, async () => {
-    const home = await h.household('Desk');
-    const page = await h.phone();
-    await page.context().grantPermissions(['notifications'], { origin: h.ORIGIN });
-    await page.addInitScript(playPush, [...point()]);
-    const sent = [];
-    h.line.onAny = (req) => { if (req.url.endsWith('/self/push')) sent.push(req.method); return false; };
-    const { link } = await home.pc.do('invite');
-    await page.goto(h.ORIGIN + link);
-    await page.locator('#iphoneHere').click();
-    const offer = page.locator('#notices', { hasText: 'Hear about it' });
-    await offer.waitFor();
-    await h.shot(page, 'phone-offer-notifications');
-    assert.equal(await subscribed(page), false);
-    await offer.getByRole('button', { name: 'Turn on' }).click();
-    await offer.waitFor({ state: 'hidden' });
-    await until('the subscription', () => subscribed(page));
-    const current = () => page.evaluate(() => JSON.parse(localStorage.getItem('test-push')));
-    const first = await current();
-    assert.deepEqual(sent, ['PUT']);
-    await page.reload();
-    await page.click('#settingsButton');
-    await page.locator('#notificationsText', { hasText: 'tells you when something arrives' }).waitFor();
-    await h.shot(page, 'phone-settings-notifications');
-    assert.deepEqual(sent, ['PUT']);
-    // The browser lost it, then the server forgot it, then the server has another key.
-    await page.evaluate(() => localStorage.removeItem('test-push'));
-    await page.reload();
-    await until('a new one', async () => sent.length === 2 && await subscribed(page));
-    const second = await current();
-    assert.notEqual(second.endpoint, first.endpoint);
-    await as(page, 'DELETE', '/devices/self/push');
-    await page.reload();
-    await until('the same one again', async () => await subscribed(page));
-    assert.equal((await current()).endpoint, second.endpoint);
-    await h.stopServer();
-    await h.startServer({ push: `another ${SECRET}` });
-    await page.reload();
-    await until('one for the new key', async () => await subscribed(page) && (await current()).key !== second.key);
-    await page.locator('#notificationsButton', { hasText: 'Turn off' }).click();
-    await page.locator('#notificationsButton', { hasText: 'Turn on' }).waitFor();
-    assert.equal(await subscribed(page), false);
-    await page.reload();
-    await page.locator('#notificationsButton', { hasText: 'Turn on' }).waitFor();
-    assert.equal(await subscribed(page), false);
-    // A server that can't.
-    await h.stopServer();
-    await h.startServer();
-    await page.reload();
-    await page.locator('#notificationsText', { hasText: "Your server can't send notifications" }).waitFor();
-    await h.stopServer();
-    await h.startServer({ push: SECRET });
 });
 
 test('a push is shown with what arrived, and only looks', { skip: !isChromium }, async () => {
