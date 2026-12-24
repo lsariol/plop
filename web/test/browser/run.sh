@@ -17,7 +17,7 @@ POSTGRES=postgres:16-alpine
 PLAYWRIGHT=mcr.microsoft.com/playwright:v1.66.1-noble
 # The servers an installed app is updated from.
 V040=${V040:-v0.4.0}
-V050=${V050:-8f74efc}
+V050=${V050:-v0.5.0}
 
 run=plop-browser-$$
 mkdir -p $out/bin $out/logs $out/shots
