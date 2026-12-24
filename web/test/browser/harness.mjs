@@ -27,7 +27,7 @@ export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 let server = null;
 /** `exe` is one that run.sh built, and `push` the secret the server's key for notifications comes from. */
-export async function startServer({ exe = 'plop', version = 'v0.5.0', push = '' } = {}) {
+export async function startServer({ exe = 'plop', version = 'v0.6.0', push = '' } = {}) {
     Object.assign(settings, { WEBPUSH_SECRET: push, PLOP_VERSION: version });
     fs.mkdirSync(payloads, { recursive: true });
     server = spawn(path.join(BIN, exe), [], { env: { ...process.env, ...settings }, stdio: ['ignore', 'ignore', fs.openSync('/tmp/server.log', 'a')] });
@@ -189,6 +189,12 @@ export function watch(page) {
     page.on('pageerror', (e) => complaints.push(`error: ${e.message}`));
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/Failed to load resource|WebSocket connection/.test(m.text())) complaints.push(`${m.type()}: ${m.text()}`); });
 }
+/** Waits until a device that was just set up is ready, past the offer of notifications. */
+async function inside(page) {
+    await page.locator('#notifyNo:visible, .destination:visible').first().waitFor();
+    if (await page.locator('#notifyNo').isVisible()) await page.click('#notifyNo');
+    await page.locator('.destination').first().waitFor();
+}
 /** Signs in with the household's password and has the PC approve that. */
 export async function joinByPassword(home, page) {
     await page.fill('#username', home.username);
@@ -199,7 +205,7 @@ export async function joinByPassword(home, page) {
     await home.pc.do('compare', { device: id });
     await page.click('#waitingMatch');
     await home.pc.do('approve', { device: id });
-    await page.locator('.destination').first().waitFor();
+    await inside(page);
 }
 /** Opens Plop in a fresh browser that joins the household by QR code. */
 export async function joined(home, options) {
@@ -213,8 +219,7 @@ export async function joined(home, options) {
     await page.goto(ORIGIN + link);
     const here = page.locator('#iphoneHere');
     if ((options?.agent ?? IPHONE) === IPHONE) await here.click();
-    await page.locator('#sendView').waitFor();
-    await page.locator('.destination').first().waitFor();
+    await inside(page);
     return page;
 }
 /** Brings a pane to the front, on a screen that shows one at a time. */
@@ -274,7 +279,7 @@ export async function setup({ serve = {}, whole = false } = {}) {
         throw err;
     });
     pcs = spawn(path.join(BIN, 'pc'), [`http://127.0.0.1:${SERVER}`, String(PCS)], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, GOMAXPROCS: '2' } });
-    await sleep(500);
+    for (let i = 0; i < 200 && !await fetch(`http://127.0.0.1:${PCS}/`).then(() => true, () => false); i++) await sleep(50);
     browser = kind === 'webkit' ? webkitWithStorage() : await chromium.launch({ args: ['--enable-precise-memory-info'], ...(whole ? { channel: 'chromium' } : {}) });
 }
 /** WebKit keeps files only in a real profile, so every context gets one of its own. */

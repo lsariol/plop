@@ -1,10 +1,11 @@
 // Writing a message and choosing files, and where they go.
 
-import { MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT, bytesToSend } from '../engine/content.js';
+import { MAX_FILES, MAX_TEXT, bytesToSend } from '../engine/content.js';
 import { utf8, wellFormed } from '../engine/bytes.js';
-import { defaultDestination, isUnreachable, limitsOf } from '../engine/destinations.js';
+import { chosenDefault, defaultDestination, isUnreachable, limitsOf } from '../engine/destinations.js';
 import { $, announce, el, icon, setError, setText, show, updateList } from './dom.js';
 import { local } from './storage.js';
+import { createTagField } from './tagfield.js';
 import { count, duration, presence, problem, size } from './words.js';
 
 const DRAFT = 'plop-draft';
@@ -13,11 +14,11 @@ const MAX_THUMBNAIL = 25e6;
 
 const fileIcon = (file) => (/^(image|video)\//.test(file.type) ? 'picture' : 'file');
 
-export function createComposer({ account, outbox, isInFront }) {
+export function createComposer({ account, outbox, tags, isInFront }) {
+    const tagField = createTagField({ tags, chips: $('tagList'), input: $('tag'), suggestions: $('tagSuggestions'), onChange: () => saveDraft() });
     let files = []; // {key, file, thumbnail}
-    let tags = [];
     let picked = null; // the device the person chose, or null for the default
-    let usual = null; // the default the last time
+    let usual = null; // the default somebody chose, as it was the last time
     let lastSent = null;
     let chosenBefore = []; // names of files that have to be chosen again
     let nextKey = 0;
@@ -27,7 +28,8 @@ export function createComposer({ account, outbox, isInFront }) {
     /** Keeps what was typed for when Plop is closed. Files can't be kept, only their names. */
     function saveDraft() {
         const names = [...files.map((f) => f.file.name), ...chosenBefore];
-        const draft = { text: $('message').value, tags, destination: picked, files: names };
+        const chosen = tagField.value;
+        const draft = { text: $('message').value, tags: chosen.map((tag) => tag.name), tagIds: chosen.map((tag) => tag.id), destination: picked, files: names };
         local.set(DRAFT, JSON.stringify(draft));
     }
 
@@ -36,7 +38,8 @@ export function createComposer({ account, outbox, isInFront }) {
             const draft = JSON.parse(local.get(DRAFT));
             if (!draft) return;
             $('message').value = draft.text;
-            ({ tags, destination: picked } = draft);
+            tagField.value = draft.tags.map((name, i) => ({ id: draft.tagIds?.[i] ?? null, name }));
+            picked = draft.destination;
             chosenBefore = draft.files;
         } catch {
             local.remove(DRAFT);
@@ -48,14 +51,13 @@ export function createComposer({ account, outbox, isInFront }) {
     function clear() {
         files.forEach((f) => f.thumbnail && URL.revokeObjectURL(f.thumbnail));
         files = [];
-        tags = [];
+        tagField.value = [];
         chosenBefore = [];
         $('message').value = '';
-        $('tag').value = '';
         saveDraft();
     }
 
-    // ─── Files and tags ───────────────────────────────────────────────────
+    // ─── Files ────────────────────────────────────────────────────────────
 
     function addFiles(list) {
         const room = MAX_FILES - files.length;
@@ -75,23 +77,6 @@ export function createComposer({ account, outbox, isInFront }) {
         saveDraft();
         render();
         $('addFiles').focus();
-    }
-
-    function addTag() {
-        for (const typed of $('tag').value.split(',')) {
-            const tag = [...typed.trim()].slice(0, MAX_TAG_LENGTH).join('');
-            if (tag && !tags.includes(tag) && tags.length < MAX_TAGS) tags = [...tags, tag];
-        }
-        $('tag').value = '';
-        saveDraft();
-        render();
-    }
-
-    function removeTag(tag) {
-        tags = tags.filter((t) => t !== tag);
-        saveDraft();
-        render();
-        $('tag').focus();
     }
 
     // ─── Sending ──────────────────────────────────────────────────────────
@@ -122,12 +107,13 @@ export function createComposer({ account, outbox, isInFront }) {
     }
 
     async function send() {
-        addTag();
+        tagField.commit();
         const text = wellFormed($('message').value);
         const wrong = objection(text);
         setError($('composerError'), wrong);
         if (wrong) return;
-        const content = { text: text.trim() ? text : '', tags, files: files.map((f) => f.file) };
+        const chosen = tagField.value;
+        const content = { text: text.trim() ? text : '', tags: chosen.map((tag) => tag.name), files: files.map((f) => f.file) };
         const to = destination();
         // The next one goes to the default again. Without one, the choice stands.
         picked = defaultDestination(account) ? null : to;
@@ -137,17 +123,19 @@ export function createComposer({ account, outbox, isInFront }) {
             lastSent = await outbox.send(account.device(to), content);
         } catch (err) {
             picked = to;
-            fill(content);
+            fill({ ...content, tags: chosen });
             return setError($('composerError'), problem(err));
         }
         announce(`Sending to ${account.nameOf(to)}`);
         render();
+        // It goes out with its tags in any case. This is about the list of tags.
+        tags.use(outbox.sends.find((s) => s.key === lastSent)).catch((err) => console.warn('The tags of a send could not be noted', err));
     }
 
     function fill(content) {
         clear();
         $('message').value = content.text;
-        tags = [...content.tags];
+        tagField.value = content.tags;
         addFiles(content.files);
     }
 
@@ -156,7 +144,7 @@ export function createComposer({ account, outbox, isInFront }) {
         const { record, content } = send;
         const { readable, lost } = await send.sortFiles();
         if (account.canSendTo(record.destination)) picked = record.destination;
-        fill({ text: record.text, tags: record.tags, files: readable });
+        fill({ text: record.text, tags: tags.of(record), files: readable });
         chosenBefore = content || record.files === 0 ? lost.map((f) => f.name) : [record.title];
         saveDraft();
         render();
@@ -168,15 +156,15 @@ export function createComposer({ account, outbox, isInFront }) {
     function renderDestinations() {
         const devices = account.destinations.sort((a, b) => a.name.localeCompare(b.name));
         // Someone who just chose another default means it for what they're about to write, too.
-        if (usual !== defaultDestination(account)) {
-            usual = defaultDestination(account);
+        if (usual !== chosenDefault(account)) {
+            usual = chosenDefault(account);
             if (isEmpty()) picked = null;
         }
         const chosen = destination();
         show($('destinations'), devices.length > 0);
         updateList($('destinationList'), devices, (d) => d.id,
             (d) => el('label', { className: 'row destination' },
-                el('input', { type: 'radio', name: 'destination', value: d.id, onchange: () => {
+                el('input', { type: 'radio', name: 'destination', value: d.id, onclick: () => { // also when it was chosen already, being the only one
                     picked = d.id;
                     saveDraft();
                     render();
@@ -218,9 +206,7 @@ export function createComposer({ account, outbox, isInFront }) {
         const again = chosenBefore.length > 0;
         show($('filesAgain'), again);
         setText($('filesAgain'), again ? `Choose your files again: ${chosenBefore.slice(0, 3).join(', ')}${chosenBefore.length > 3 ? ` and ${chosenBefore.length - 3} more` : ''}` : '');
-        updateList($('tagList'), tags, (tag) => tag,
-            (tag) => el('li', {}, el('button', { type: 'button', className: 'tag', 'aria-label': `Remove tag ${tag}`, onclick: () => removeTag(tag) }, tag, icon('close'))),
-            () => {});
+        tagField.render();
         setText($('composerHint'), hint(canSend));
         $('sendButton').disabled = !canSend;
     }
@@ -235,12 +221,6 @@ export function createComposer({ account, outbox, isInFront }) {
     $('message').addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) $('composer').requestSubmit();
     });
-    $('tag').addEventListener('keydown', (event) => {
-        if ((event.key !== 'Enter' && event.key !== ',') || event.isComposing) return;
-        event.preventDefault();
-        addTag();
-    });
-    $('tag').addEventListener('blur', addTag);
     $('addFiles').addEventListener('click', () => $('fileInput').click());
     $('fileInput').addEventListener('change', () => {
         addFiles($('fileInput').files);

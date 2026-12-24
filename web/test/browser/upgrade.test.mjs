@@ -17,10 +17,10 @@ test('from v0.5.0: by itself, with its draft, its worker, and receiving from the
     await page.fill('#message', 'a draft');
     await page.locator('#message').blur();
     await h.stopServer();
-    await h.startServer({ exe: 'plop', version: 'v0.6.0' });
+    await h.startServer({ exe: 'plop', version: 'v0.7.0' });
     await Promise.all([page.waitForEvent('load'), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
     await page.locator('.destination').first().waitFor();
-    assert.equal(await release(page), '0.6.0');
+    assert.equal(await release(page), '0.7.0');
     assert.equal(await page.inputValue('#message'), 'a draft');
     for (let i = 0; ; i++) {
         const now = await page.evaluate(() => caches.keys());
@@ -37,7 +37,7 @@ test('from v0.5.0: by itself, with its draft, its worker, and receiving from the
     h.cut();
     await page.reload();
     await page.locator('.destination').first().waitFor();
-    assert.equal(await release(page), '0.6.0');
+    assert.equal(await release(page), '0.7.0');
     assert.equal(await page.inputValue('#message'), 'a draft');
     h.restore();
 });

@@ -360,12 +360,15 @@ export class Inbox extends EventTarget {
         return record;
     }
 
-    /** Sets the same values for several saved things at once. */
-    async #set(ids, values) {
-        for (const record of await database.setReceived(ids, values)) {
-            this.#take(record.id, record);
-            this.#others?.postMessage(record.id);
-        }
+    /** Changes several saved things at once. `change` gets each record and returns the new one, or undefined to leave it. Returns those that changed. */
+    async changeSaved(ids, change) {
+        const changed = await database.changeSaved(ids, change);
+        if (changed.length === 0) return changed;
+        const now = new Map(changed.map((record) => [record.id, record]));
+        this.items = this.items.map((item) => now.get(item.id) ?? item);
+        this.changed();
+        for (const id of now.keys()) this.#others?.postMessage(id);
+        return changed;
     }
 
     #take(id, record) {
@@ -727,7 +730,7 @@ export class Inbox extends EventTarget {
 
     /** Notes where things are being moved to, or with undefined that they stay. */
     async setMove(ids, move) {
-        await this.#set(ids, { move });
+        await this.changeSaved(ids, (r) => ({ ...r, move }));
     }
 
     /** Deletes something once it was moved, unless that was stopped or another move began meanwhile. */
@@ -757,16 +760,16 @@ export class Inbox extends EventTarget {
         });
     }
 
-    async markSeen() {
+    async markSeen(ids) {
         if (this.#marking) return;
         this.#marking = true;
-        const ids = this.saved.filter((item) => !item.seen).map(({ id }) => id);
+        const before = new Set(this.saved.map(({ id }) => id));
         try {
-            await this.#set(ids, { seen: true });
+            await this.changeSaved(ids, (r) => ({ ...r, seen: true }));
         } finally {
             this.#marking = false;
         }
-        if (this.saved.some((item) => !item.seen && !ids.includes(item.id))) this.changed(); // something came in meanwhile
+        if (this.saved.some((item) => !before.has(item.id))) this.changed(); // something came in meanwhile
     }
 
     /** Leaves nothing to read here, but remembers what this device had. What isn't here yet comes again later. */

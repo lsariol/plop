@@ -97,8 +97,40 @@ export const remove = (...keys) => run(VALUES, 'readwrite', (t) => {
     keys.forEach((key) => t.objectStore(VALUES).delete(key));
 });
 
+/**
+ * Changes one of an account's values in a single step, so two tabs can't undo each other's changes, and only
+ * while this browser belongs to that account. `change` gets the value and returns the new one, or undefined
+ * to leave it. Returns what it returned.
+ */
+export async function changeValueOf(account, key, change) {
+    let next;
+    let problem;
+    await run(VALUES, 'readwrite', (t) => {
+        next = problem = undefined; // it may run twice
+        const values = t.objectStore(VALUES);
+        values.get('account').onsuccess = ({ target }) => {
+            if (target.result?.id !== account) return;
+            values.get(key).onsuccess = ({ target: { result } }) => {
+                try {
+                    next = change(result);
+                } catch (err) {
+                    problem = err;
+                }
+                if (next !== undefined) values.put(next, key);
+            };
+        };
+    });
+    if (problem) throw problem;
+    return next;
+}
+
 export const allSends = () => run(SENDS, 'readonly', (t) => t.objectStore(SENDS).getAll());
 export const saveSend = (record) => run(SENDS, 'readwrite', (t) => t.objectStore(SENDS).put(record));
+/** Notes something with a send, whatever else another tab changed in it. */
+export const noteInSend = (key, values) => run(SENDS, 'readwrite', (t) => {
+    const records = t.objectStore(SENDS);
+    records.get(key).onsuccess = ({ target: { result } }) => { if (result) records.put({ ...result, ...values }); };
+});
 export const removeSend = (key) => run(SENDS, 'readwrite', (t) => t.objectStore(SENDS).delete(key));
 
 /** The records of sends whose transfers the server must still be told to cancel. */
@@ -133,17 +165,18 @@ export async function changeReceived(id, change) {
     return now;
 }
 
-/** Sets the same values for several things in the Inbox in a single step. Returns their records. */
-export async function setReceived(ids, values) {
+/** Changes several things in the Inbox in a single step. `change` returns the new record, or undefined to leave it. Returns those that changed. */
+export async function changeSaved(ids, change) {
     const changed = [];
     await run(RECEIVED, 'readwrite', (t) => {
         changed.length = 0; // it may run twice
         const records = t.objectStore(RECEIVED);
         for (const id of ids) {
             records.get(id).onsuccess = ({ target: { result: record } }) => {
-                if (record?.state !== 'saved' || record.gone) return;
-                changed.push({ ...record, ...values });
-                records.put(changed.at(-1));
+                const next = record?.state === 'saved' && !record.gone ? change(record) : undefined;
+                if (!next) return;
+                changed.push(next);
+                records.put(next);
             };
         }
     }, SAFELY);

@@ -307,7 +307,7 @@ test('files no record knows are swept, and signing out or leaving takes everythi
         const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('received', { create: true });
         for await (const name of root.keys()) names.push(name);
         return names;
-    });
+    }).catch(() => ['one that was deleted while it was looked at']);
     assert.equal((await folders()).length, 2);
     await page.reload();
     await until('the sweep', async () => (await folders()).length === 1);

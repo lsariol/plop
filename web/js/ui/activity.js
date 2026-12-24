@@ -108,7 +108,7 @@ function actionsOf({ send, item }) {
 
 const ACTIONS = { cancel: 'Cancel', retry: 'Send again', edit: 'Edit', decline: 'Decline' };
 
-export function createActivity({ account, outbox, inbox, composer, panes }) {
+export function createActivity({ account, outbox, inbox, tags, composer, panes }) {
     /** Everything that happened here, newest first. */
     const entries = () => [
         ...outbox.sends.map((send) => ({ key: send.key, at: send.record.at, title: send.record.title, send, isOver: !send.unfinished })),
@@ -119,7 +119,7 @@ export function createActivity({ account, outbox, inbox, composer, panes }) {
 
     const DO = {
         cancel: ({ send }) => outbox.cancel(send),
-        retry: ({ send }) => outbox.retry(send),
+        retry: ({ send }) => outbox.retry(send, tags.namesOf(send.record)),
         decline: ({ item }) => inbox.decline(item.id),
         async edit({ send }) {
             if (!composer.isEmpty && !await ask('Replace what you were writing?', 'Your unsent message and files make room for this one.', 'Replace')) return;

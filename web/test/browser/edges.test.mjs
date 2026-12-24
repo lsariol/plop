@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as h from './harness.mjs';
+import { records } from './receive.mjs';
 
 before(() => h.setup());
 after(h.teardown);
@@ -289,9 +290,13 @@ const full = () => {
     };
 };
 
+/** The first list of tags is stored soon after joining, which the storage has to have room for. */
+const tagsAreHere = (page) => until(async () => (await records(page, 'values')).some((value) => value?.changes && value.revision !== null), 'the tags are here');
+
 test('storage full: said so, and the draft stays', async () => {
     const home = await h.household();
     const page = await h.joined(home);
+    await tagsAreHere(page);
     await page.addInitScript(full);
     await page.reload();
     await page.locator('.destination .online').waitFor();
@@ -311,6 +316,7 @@ test('storage full: a removed device is no longer trusted all the same', async (
     const home = await h.household();
     const laptop = await h.scanIn(home.pc, 'Laptop');
     const page = await h.joined(home);
+    await tagsAreHere(page);
     await page.addInitScript(full);
     await page.reload();
     await page.locator('.destination .online').nth(1).waitFor();

@@ -11,7 +11,8 @@ Send messages, photos and files between your phone, your browser and your PC, en
 - Everything is encrypted on the sending device, and only the chosen one can open it. The server never sees messages, file names or files, nor which sends have which tags.
 - Add a phone by scanning a QR code, or any device by comparing six digits on both. Remove one in Settings, and nothing is sent to it any more. When you remove a phone or browser, you choose whether what it received is erased or stays there.
 - Send large files. After a lost connection a send goes on where it stopped, and "Delivered" shows only once the receiving device has confirmed it with its signature.
-- Tag a send, and the tags stay with it.
+- Tag what you send and what you received. Your tags are the same on all your devices, and a tag stays with what has it.
+- Find things in the web app's Inbox by their words, tag, sender or kind.
 - A forgotten password can be replaced from any device you've added.
 
 This repository is the server and the web app. The Windows app is

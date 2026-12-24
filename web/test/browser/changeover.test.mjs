@@ -23,7 +23,7 @@ test('from the version on main to this one, with the account it had', async () =
 
     await page.goto('about:blank');
     await h.stopServer();
-    await h.startServer({ version: 'v0.6.0' });
+    await h.startServer({ version: 'v0.7.0' });
     await page.goto(h.ORIGIN + '/app');
     await page.locator('#signInView').waitFor();
     await page.fill('#username', username);
