@@ -122,6 +122,7 @@ export function createMoving({ account, inbox, outbox, mover }) {
         const to = names([...new Set(mover.moving.map((item) => item.move.name))]);
         if (mover.trouble === 'elsewhere') return 'Plop is open in another tab, which moves them.';
         if (sends.some((s) => s.trouble === 'unreachable')) return 'No connection. It goes on by itself.';
+        if (sends.some((s) => s.waitsForDirect)) return `Something is too large for your server, so it waits for a direct connection to ${to}. Keep Plop open here and there.`;
         if (sends.some((s) => s.state === 'sending')) return 'Keep Plop open until everything is moved.';
         if (mover.trouble === 'offline') return `${to} is offline. It goes on once Plop is open there.`;
         if (sends.some((s) => s.state === 'ready')) return `Waiting for ${to} to confirm. Nothing is deleted here before that.`;

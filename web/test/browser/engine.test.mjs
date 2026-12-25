@@ -170,6 +170,19 @@ for (const way of ['up', 'down']) {
     });
 }
 
+test('more than the server keeps goes to the PC directly', async () => {
+    const { pc, phone } = await pcAndPhone();
+    h.plop('limits', pc.username, '--waiting', '30MB');
+    await phone.reload();
+    await isOnline(phone, 2);
+    const film = fileOf('film.bin', 60 * MB);
+    h.line.requests = [];
+    await sendTo(phone, 'Desk PC', [film]);
+    await go(phone, 'activity');
+    assert.equal((await arrives('up', { pc, phone, film })).route, 'direct');
+    assert.equal(h.line.requests.some((r) => /^PUT .*chunks/.test(r)), false);
+});
+
 test('several large things both ways at once all arrive', async () => {
     const { pc, phone, me } = await pcAndPhone();
     const up = Array.from({ length: 3 }, (_, i) => fileOf(`up${i}.bin`, 40 * MB));
@@ -181,13 +194,16 @@ test('several large things both ways at once all arrive', async () => {
     for (const film of down) await arrives('down', { pc, phone, film });
 });
 
-test('what is moved from the Inbox to the PC goes directly, and is deleted here once the PC has it', async () => {
+for (const room of ['1GB', '30MB']) test(`what is moved from the Inbox to the PC goes directly, and is deleted here once the PC has it (the server keeps ${room})`, async () => {
     const { pc, phone, me } = await pcAndPhone();
     const film = fileOf('film.bin', 60 * MB);
     await pc.send(me, film);
     await go(phone, 'activity');
     await arrives('down', { pc, phone, film });
     await allClosed(phone);
+    h.plop('limits', pc.username, '--waiting', room);
+    await phone.reload();
+    await isOnline(phone, 2);
     await go(phone, 'inbox');
     await phone.click('#inboxSelect');
     await item(phone, 'film.bin').locator('.pick').click();

@@ -16,7 +16,7 @@ const running = new Set();
 export async function enginePC(name = 'Desk PC') {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-'));
     const program = spawn(PROGRAM, [folder], { stdio: ['pipe', 'pipe', fs.openSync('/tmp/engine.log', 'a')] });
-    const pc = { program, folder };
+    const pc = { program, folder, username: `engine${Date.now().toString(36)}` };
     running.add(pc);
     const answers = [];
     createInterface(program.stdout).on('line', (text) => answers.shift().ok(JSON.parse(text)));
@@ -41,7 +41,7 @@ export async function enginePC(name = 'Desk PC') {
         return last;
     };
     Object.assign(pc, { run, look, transfer, sees });
-    await run({ register: { server: h.ORIGIN, invite: h.inviteCode(), username: `engine${Date.now().toString(36)}`, password: 'correct horse battery', device_name: name } });
+    await run({ register: { server: h.ORIGIN, invite: h.inviteCode(), username: pc.username, password: 'correct horse battery', device_name: name } });
     await until('the PC to be connected', async () => (await look()).connection === 'online');
     pc.do = async (what) => {
         if (what !== 'invite') throw new Error(`the PC can't ${what}`);

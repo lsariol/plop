@@ -252,21 +252,23 @@ export class Mover extends EventTarget {
     async #sendMore(queued, underway) {
         const { account } = this;
         this.trouble = this.#held;
-        let uploads = underway.filter((send) => send.state === 'sending').length;
+        let uploads = underway.filter((send) => send.state === 'sending' && !send.waitsForDirect).length;
         let waiting = underway.length;
-        let bytes = underway.reduce((sum, send) => sum + send.size, 0);
+        let bytes = underway.reduce((sum, send) => sum + (send.needsDirect ? 0 : send.size), 0); // on the server
         for (const item of queued) {
             const device = account.device(item.move.to);
             const { most, kept, mostPerFile } = limitsOf(account, device);
+            const sealed = bytesToSend(item.files);
+            const fits = bytes === 0 || sealed > kept || bytes + item.size <= kept * SHARE_OF_ROOM;
             if (!account.canSendTo(item.move.to)) await this.#fail(item, 'destination_gone');
             else if (item.files.some((f) => f.size > mostPerFile)) await this.#fail(item, 'too_large_there');
-            else if (bytesToSend(item.files) > most) await this.#fail(item, 'too_large');
+            else if (sealed > most) await this.#fail(item, 'too_large');
             else if (isUnreachable(account, device)) this.trouble = 'offline';
-            else if (!this.#held && uploads < UPLOADS_AT_ONCE && waiting < WAITING_AT_ONCE && (waiting === 0 || bytes + item.size <= kept * SHARE_OF_ROOM)) {
+            else if (!this.#held && uploads < UPLOADS_AT_ONCE && waiting < WAITING_AT_ONCE && fits) {
                 if (!await this.#send(item, device)) continue;
                 uploads++;
                 waiting++;
-                bytes += item.size;
+                if (sealed <= kept) bytes += item.size;
             }
         }
     }

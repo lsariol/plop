@@ -3,7 +3,7 @@ import { after, afterEach, before, beforeEach, test as nodeTest } from 'node:tes
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as h from './harness.mjs';
-import { fileOf, hashesOf, holds, linksOf, processOf, routeOf, sendTo, shows, twoBrowsers } from './direct-app.mjs';
+import { fileOf, hashesOf, holds, isOnline, linksOf, processOf, routeOf, sendTo, shows, twoBrowsers } from './direct-app.mjs';
 import { activity, go, own, kept, records, until } from './receive.mjs';
 
 const MB = 1e6;
@@ -246,6 +246,77 @@ test('what the server has no room for goes directly', async () => {
     assert.ok(await holds(laptop, film));
     assert.equal(await routeOf(phone, 'film.bin'), 'Directly to Laptop');
     assert.equal(await routeOf(laptop, 'film.bin'), 'Directly from iPhone');
+});
+
+/** Two browsers whose server keeps 30 MB for them. */
+async function littleRoom() {
+    const { home, phone, laptop } = await twoBrowsers();
+    h.plop('limits', home.username, '--waiting', '30MB');
+    for (const page of [phone, laptop]) await page.reload();
+    await isOnline(phone, 2);
+    return { home, phone, laptop };
+}
+
+test('more than the server keeps waits for a direct connection, and the app says so before', async () => {
+    const { phone, laptop } = await littleRoom();
+    const film = fileOf('film.bin', 60 * MB);
+    await laptop.goto('about:blank');
+    await go(phone, 'send');
+    await phone.locator('#destinationList .destination', { hasText: 'Desk PC' }).click();
+    await phone.setInputFiles('#fileInput', film.file);
+    await phone.click('#sendButton'); // that PC can't connect directly
+    await phone.locator('#composerError', { hasText: 'Up to 30 MB can be sent at once.' }).waitFor();
+    await phone.locator('#destinationList .destination', { hasText: 'Laptop' }).click();
+    await phone.locator('#composerHint', { hasText: 'Your server can keep 30 MB. This is larger, so it goes straight to “Laptop”, once both devices are connected.' }).waitFor();
+    await h.shot(phone, 'phone-direct-only', false);
+    await phone.click('#sendButton');
+    await go(phone, 'activity');
+    await shows(phone, 'film.bin', /Waits for a direct connection to Laptop/);
+    await h.shot(phone, 'phone-direct-waits', false);
+    await laptop.goto(`${h.ORIGIN}/app`);
+    await shows(phone, 'film.bin', /Delivered/);
+    assert.ok(await holds(laptop, film));
+    assert.equal(await routeOf(phone, 'film.bin'), 'Directly to Laptop');
+    assert.deepEqual(uploads(), []);
+});
+
+test('more than the server keeps comes only once there is room for it here', async () => {
+    const { phone, laptop } = await littleRoom();
+    await phone.evaluate(() => {
+        window.estimate = navigator.storage.estimate;
+        navigator.storage.estimate = async () => ({ quota: 100e6, usage: 40e6 });
+    });
+    const film = fileOf('film.bin', 60 * MB);
+    await sendTo(laptop, 'iPhone', [film]);
+    await go(phone, 'activity');
+    await shows(phone, 'film.bin', /No room/);
+    await shows(laptop, 'film.bin', /Waits for a direct connection to iPhone/);
+    assert.deepEqual(own(await kept(phone)), {});
+    await phone.evaluate(() => { navigator.storage.estimate = window.estimate; });
+    await activity(phone, 'film.bin').getByRole('button', { name: 'Try now' }).dispatchEvent('click');
+    await shows(phone, 'film.bin', /Received/);
+    assert.ok(await holds(phone, film));
+    assert.deepEqual(uploads(), []);
+});
+
+test('while it waits, turning direct connections off or on is said and heeded', async () => {
+    const { phone, laptop } = await littleRoom();
+    const film = fileOf('film.bin', 60 * MB);
+    await laptop.evaluate(() => { window.storeDelay = 400; });
+    await sendTo(phone, 'Laptop', [film]);
+    await go(phone, 'activity');
+    await isDirect(phone);
+    await laptop.click('#settingsButton');
+    await laptop.locator('#allowsDirect').uncheck();
+    await shows(phone, 'film.bin', /Laptop doesn't take direct connections now/);
+    await laptop.click('#backButton');
+    await shows(laptop, 'film.bin', /Turn on direct connections in Settings to get it/);
+    await laptop.click('#settingsButton');
+    await laptop.locator('#allowsDirect').check();
+    await hurry(laptop);
+    await shows(phone, 'film.bin', /Delivered/);
+    assert.ok(await holds(laptop, film));
+    assert.deepEqual(uploads(), []);
 });
 
 test('several large things at once: one goes directly, the others through the server, and all arrive', async () => {
