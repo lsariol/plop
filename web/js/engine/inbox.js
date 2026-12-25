@@ -11,7 +11,8 @@ import { Lane } from './lane.js';
 import { Unfit, checkTrailer, countChunks, openTransfer } from './opening.js';
 import { Pace } from './pace.js';
 import { asItem, isMoving, present, without } from './parts.js';
-import { Slots, rankOf } from './slots.js';
+import { routeOf } from './route-choice.js';
+import { SMALL, Slots, rankOf } from './slots.js';
 
 /** Of several tabs, the one that holds this receives. */
 const LOCK = 'plop-receive';
@@ -30,6 +31,12 @@ const MEMORY_FOR_SMALL = 8;
 /** What arrived is flushed and reported after this much, or this long. */
 const CHECKPOINT_BYTES = 32 * MEGABYTE;
 const CHECKPOINT_TIME = 2_000;
+/** Chunks that came directly and are opened and written at once. The others wait in memory, sealed. */
+const STORED_AT_ONCE = 2;
+/** The server hears this long after a chunk came directly that it's here. */
+const REPORT_AFTER = 2_000;
+/** How long the sender waits for the last confirmation, so that the server knows of everything before. */
+const REPORT_PATIENCE = 5_000;
 /** Left free, so the browser never has to clean up because of Plop. */
 const SPARE_SPACE = 64 * MEGABYTE;
 
@@ -114,6 +121,16 @@ class Run {
     repeated = 0; // chunks that had to be asked for again
     problem = null; // the last one that held it up
     received = 0; // bytes that came over the network, also in vain
+    directBytes = 0; // of what's here, how many bytes came directly
+    links = new Set(); // direct connections, and those being opened
+    here = null; // as long as this fetches something, the hashes of what's here by chunk
+    answer = null; // answers the sender's offer of a connection meanwhile
+    arriving = new Map(); // by chunk on its way directly, the same as in "underway"
+    toKeep = new Map(); // hashes by chunk that came directly, but aren't recorded yet
+    keeping = null; // a promise, while those are recorded
+    untold = new Set(); // chunks that came directly, which the server hasn't heard of
+    telling = null; // a timer for that
+    fault = null; // why nothing more can be stored here
     pace = new Pace();
     damaged = new Map(); // by chunk that came in damaged, how long it rests and until when
     moved = 0; // when some last came in
@@ -123,21 +140,46 @@ class Run {
     #wake = null;
 
     get bytes() {
-        return [...this.underway.values()].reduce((sum, { done }) => sum + done, this.progress);
+        return [...this.underway.values(), ...this.arriving.values()].reduce((sum, { done }) => sum + done, this.progress);
+    }
+
+    /** Whether there's a direct connection right now. */
+    get isDirect() {
+        return [...this.links].some((link) => link.isOpen && !link.isLeaving);
     }
 
     /** How it got here, for when it's over. */
     get how() {
-        const { pieces, saved, repeated, problem } = this;
-        return { route: pieces.length > 0 ? 'server' : null, saved, repeated, problem };
+        const { pieces, directBytes, isDirect, saved, repeated, problem } = this;
+        return { ...routeOf({ pieces, directBytes, serverBytes: Math.max(0, this.progress - directBytes), isDirect }), saved, repeated, problem };
     }
 
     /** Takes note of how much of a chunk came in, of its piece and sealed. */
-    note(chunk, done, sealed) {
-        this.received += sealed - (this.underway.get(chunk)?.sealed ?? 0);
-        this.underway.set(chunk, { done, sealed });
+    note(chunk, done, sealed, onItsWay = this.underway) {
+        this.received += sealed - (onItsWay.get(chunk)?.sealed ?? 0);
+        onItsWay.set(chunk, { done, sealed });
         this.moved = Date.now();
         this.pace.note(this.received, this.bytes);
+    }
+
+    /** A chunk is about to come in. */
+    expect(chunk) {
+        if (this.fetched.has(chunk)) this.repeated++;
+        this.fetched.add(chunk);
+    }
+
+    /** A piece is in its file, though perhaps not safely yet. */
+    arrived({ chunk, length }, sealed) {
+        if (this.fetchedHere.has(chunk)) return;
+        this.fetchedHere.add(chunk);
+        this.progress += length;
+        this.saved += mostSealed(this.pieces[chunk]) - sealed;
+    }
+
+    /** Closes the direct connection, if there is one. */
+    disconnect() {
+        for (const link of this.links) link.close();
+        this.arriving.clear();
     }
 
     /** Leaves a chunk that keeps coming in damaged alone, for longer each time. */
@@ -155,6 +197,7 @@ class Run {
     /** Starts over at once with a look at how things stand. */
     interrupt() {
         this.attempt.abort();
+        this.disconnect();
         this.tell();
     }
 
@@ -188,6 +231,7 @@ export class Inbox extends EventTarget {
     #worker = new files.FileWorker();
     #looks = new Slots(TRANSFERS_AT_ONCE); // at what a transfer is, before it gets its place
     #transfers = new Slots(TRANSFERS_AT_ONCE, { kept: MORE_SMALL });
+    #direct = new Slots(STORED_AT_ONCE); // for chunks that came directly
     #lane = new Lane(CHUNK_MEMORY, { kept: MEMORY_FOR_SMALL, step: CHUNK_MEMORY / CHUNKS_AT_ONCE });
     #release = null; // gives up the lock
     #asking = null; // for the lock
@@ -198,9 +242,10 @@ export class Inbox extends EventTarget {
     #trusted; // the set of trusted devices the last time it changed
     #others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(CHANNEL) : null;
 
-    constructor(account) {
+    constructor(account, connections) {
         super();
-        this.account = account;
+        Object.assign(this, { account, connections });
+        connections.addEventListener('offer', ({ detail }) => this.#runs.get(detail.transfer)?.answer?.());
         account.addEventListener('connected', () => this.#connected());
         account.addEventListener('displaced', () => {
             this.#displaced = true;
@@ -254,7 +299,7 @@ export class Inbox extends EventTarget {
         const isMoving = stage === 'moving' && run.pieces.length > 0;
         return {
             part: run && size > 0 ? Math.min(1, run.bytes / size) : 0,
-            trouble, stage, details: run?.details ?? {}, how: run?.how ?? null, isSlow: isMoving && this.#lane.isSlow, keptUntil: run?.keptUntil ?? null,
+            trouble, stage, details: run?.details ?? {}, how: run?.how ?? null, isSlow: isMoving && !run.isDirect && this.#lane.isSlow, keptUntil: run?.keptUntil ?? null,
             pace: isMoving ? run.pace.look(size - run.bytes) : { speed: null, secondsLeft: null },
         };
     }
@@ -263,7 +308,7 @@ export class Inbox extends EventTarget {
     filesDone({ id, files: list }) {
         const run = this.#runs.get(id);
         const done = list.map(() => 0);
-        for (const { chunk, file, length } of run?.pieces ?? []) done[file] += run.fetchedHere.has(chunk) ? length : run.underway.get(chunk)?.done ?? 0;
+        for (const { chunk, file, length } of run?.pieces ?? []) done[file] += run.fetchedHere.has(chunk) ? length : (run.underway.get(chunk) ?? run.arriving.get(chunk))?.done ?? 0;
         return done;
     }
 
@@ -352,7 +397,7 @@ export class Inbox extends EventTarget {
     /** Stops a transfer's downloads, and has it look again at how things stand. */
     #interrupt(id, run) {
         run.interrupt();
-        if (run.underway.size > 0) this.#worker.call('close', { id }).catch(() => {});
+        if (run.here) this.#worker.call('close', { id }).catch(() => {});
     }
 
     /** Goes on with what isn't finished, and asks what else there is. */
@@ -399,7 +444,7 @@ export class Inbox extends EventTarget {
     /** The person or the network is back. */
     wake() {
         for (const [id, run] of this.#runs) {
-            if (run.underway.size > 0 && Date.now() - run.moved > STUCK) this.#interrupt(id, run);
+            if (run.underway.size + run.arriving.size > 0 && Date.now() - run.moved > STUCK) this.#interrupt(id, run);
             else run.tell();
         }
     }
@@ -499,6 +544,7 @@ export class Inbox extends EventTarget {
                 run.slot = null;
                 run.waiting = false;
                 run.underway.clear();
+                run.arriving.clear();
             }
             this.changed();
             const told = await run.news(Math.max(wait, run.retryAfter));
@@ -530,7 +576,7 @@ export class Inbox extends EventTarget {
         await this.#takeSlot(run);
 
         await this.#prepare(id, run, content);
-        const hashes = await this.#fetch(id, run, manifest);
+        const hashes = await this.#bringIn(id, run, manifest, sender);
         const sealedTrailer = await this.#trailer(id, run);
         run.step = 'finishing';
         this.changed();
@@ -674,24 +720,54 @@ export class Inbox extends EventTarget {
         }
     }
 
-    /** Fetches every chunk that isn't here yet, also while the sender is still uploading. Returns the hash of each. */
-    async #fetch(id, run, manifest) {
+    /** Fetches every chunk that isn't here yet, and takes in those the sender sends directly meanwhile. Returns the hash of each. */
+    async #bringIn(id, run, manifest, sender) {
         const here = await this.#count(run, id, manifest);
-        const { pieces } = run;
         const total = manifest.files.reduce((sum, f) => sum + f.size, 0);
         await this.#makeRoom(total - run.progress);
+        run.toKeep.clear();
+        Object.assign(run, { here, fault: null, answer: total > SMALL ? () => this.#connect(id, run, here, sender) : null });
+        run.answer?.();
+        try {
+            while (!await this.#fetchFromServer(id, run, here));
+        } finally {
+            run.here = run.answer = null;
+            run.disconnect();
+            await run.keeping;
+            clearTimeout(run.telling); // the next look at what the server knows does it
+            run.telling = null;
+        }
+        return run.pieces.map((p) => here.get(p.chunk));
+    }
+
+    /** Fetches what the server has, also while the sender is still uploading. Its trouble is no reason to stop what comes directly. */
+    async #fetchFromServer(id, run, here) {
+        try {
+            await this.#fetch(id, run, here);
+            return true;
+        } catch (err) {
+            if (run.attempt.signal.aborted || !run.isDirect || !(err.temporary || err instanceof Waiting)) throw err;
+            await run.news(Math.max(FIRST_WAIT, err.retryAfter));
+            return false;
+        }
+    }
+
+    async #fetch(id, run, here) {
+        const { pieces } = run;
         while (pieces.length > 0) {
             run.attempt.signal.throwIfAborted();
+            if (run.fault) throw run.fault;
             const { stored, received } = await this.account.call('GET', `/transfers/${id}/chunks`);
             const onServer = inRanges(stored);
             const reported = inRanges(received);
             const missing = pieces.filter((p) => !here.has(p.chunk));
             // The server may have deleted these, believing they were safe here.
             if (missing.some((p) => reported.has(p.chunk) && !onServer.has(p.chunk))) throw new Unfit('chunks_lost');
-            const unreported = [...here.keys()].filter((chunk) => onServer.has(chunk) && !reported.has(chunk));
+            const isNews = (chunk) => !reported.has(chunk) && (onServer.has(chunk) || this.account.features.includes('direct'));
+            const unreported = [...here.keys()].filter(isNews);
             if (unreported.length > 0) await this.#report(id, unreported);
             if (missing.length === 0) break;
-            const there = missing.filter((p) => onServer.has(p.chunk));
+            const there = missing.filter(({ chunk }) => onServer.has(chunk) && !run.arriving.has(chunk) && !run.fetchedHere.has(chunk));
             const ready = there.filter((p) => !(run.damaged.get(p.chunk)?.until > Date.now()));
             if (ready.length === 0 && there.length > 0) {
                 throw new Waiting('digest_mismatch', {}, Math.min(...there.map((p) => run.damaged.get(p.chunk).until)) - Date.now());
@@ -706,14 +782,14 @@ export class Inbox extends EventTarget {
             run.pace.note(run.received, run.bytes);
             await this.#fetchAll(id, run, ready, here);
         }
-        return pieces.map((p) => here.get(p.chunk));
     }
 
     /** Notes how much of a transfer is here. Returns the hashes of its pieces that are. */
     async #count(run, id, manifest) {
         const pieces = piecesOf(manifest);
         const here = new Map(await database.piecesHere(id));
-        Object.assign(run, { pieces, fetchedHere: new Set(here.keys()) });
+        const { directBytes = 0 } = await database.oneReceived(id) ?? {};
+        Object.assign(run, { pieces, fetchedHere: new Set(here.keys()), directBytes });
         run.progress = [...here.keys()].reduce((sum, chunk) => sum + pieces[chunk].length, 0);
         return here;
     }
@@ -732,7 +808,7 @@ export class Inbox extends EventTarget {
         const save = () => {
             const { chunks } = batch;
             Object.assign(batch, { chunks: new Map(), bytes: 0, since: Date.now() });
-            batch.saving = batch.saving.then(() => (chunks.size > 0 ? this.#checkpoint(id, chunks, here) : null));
+            batch.saving = batch.saving.then(() => (chunks.size > 0 ? this.#checkpoint(id, run, chunks, here) : null));
             return batch.saving;
         };
         const weight = Math.max(CHUNK_MEMORY / CHUNKS_AT_ONCE, Math.ceil(ready[0].length / MEGABYTE));
@@ -745,17 +821,14 @@ export class Inbox extends EventTarget {
                 let rests = 0;
                 try {
                     if (!piece || problem) return;
-                    if (run.fetched.has(piece.chunk)) run.repeated++;
-                    run.fetched.add(piece.chunk);
+                    run.expect(piece.chunk);
                     run.note(piece.chunk, 0, 0);
                     const { hash, sealed } = await this.#worker.call('fetch', { id, chunk: piece.chunk });
                     this.#lane.arrived(sealed, Date.now() - since);
                     run.note(piece.chunk, piece.length, sealed);
                     batch.chunks.set(piece.chunk, hash);
                     batch.bytes += piece.length;
-                    run.progress += piece.length;
-                    run.fetchedHere.add(piece.chunk);
-                    run.saved += mostSealed(piece) - sealed;
+                    run.arrived(piece, sealed);
                 } catch (err) {
                     if (!signal.aborted && ['unreachable', 'cut_short'].includes(err.code)) this.#lane.failed({ isTooSlow: err.code === 'cut_short' });
                     if (err.code === 'digest_mismatch') run.rest(piece.chunk);
@@ -778,16 +851,127 @@ export class Inbox extends EventTarget {
     }
 
     /** Pieces are recorded only once they're safely in a file, and reported only once they're recorded. */
-    async #checkpoint(id, chunks, here) {
-        await this.#worker.call('flush', { id });
-        await database.savePieces(id, chunks);
-        for (const [chunk, hash] of chunks) here.set(chunk, hash);
+    async #checkpoint(id, run, chunks, here) {
+        await this.#keepSafe(id, chunks, here);
+        this.#confirm(run, chunks.keys());
         await this.#report(id, chunks.keys());
+    }
+
+    async #keepSafe(id, chunks, here, directBytes) {
+        await this.#worker.call('flush', { id });
+        await database.savePieces(id, chunks, directBytes);
+        for (const [chunk, hash] of chunks) here.set(chunk, hash);
     }
 
     async #report(id, chunks) {
         await this.account.call('POST', `/transfers/${id}/received`, { ranges: toRanges(chunks) });
     }
+
+    // ─── Straight from the sender ─────────────────────────────────────────
+
+    /** Answers the sender's offer of a direct connection, if one waits. */
+    #connect(id, run, here, sender) {
+        const link = this.connections.answer({
+            transfer: id, sender, pieces: run.pieces, have: [...here.keys()],
+            claimSession: (session) => this.#claimSession(id, session),
+            onProgress: (chunk, bytes, total) => {
+                if (run.fetchedHere.has(chunk)) return;
+                if (!run.arriving.has(chunk)) run.expect(chunk);
+                run.note(chunk, bytes / total * run.pieces[chunk].length, bytes, run.arriving);
+                this.dispatchEvent(new Event('progress'));
+            },
+            onChunk: (chunk, sealed) => this.#takeIn(id, run, here, link, chunk, sealed),
+        });
+        if (!link) return;
+        run.links.add(link);
+        link.opened.then((isOpen) => {
+            if (!isOpen) return;
+            run.pace.reset();
+            run.tell();
+        });
+        link.over.then(() => {
+            run.links.delete(link);
+            if (!run.isDirect) run.arriving.clear();
+            run.tell(); // the rest comes through the server, which has to know what's here
+        });
+    }
+
+    /** Notes for good that an offer was used, so a server can't have this device answer it again. Returns false if it was before. */
+    async #claimSession(id, session) {
+        let isNew = false;
+        await database.changeReceived(id, (r) => {
+            isNew = r?.state === 'receiving' && !r.sessions?.includes(session);
+            return isNew ? { ...r, sessions: [...r.sessions ?? [], session] } : undefined;
+        });
+        return isNew;
+    }
+
+    /** Opens and writes a chunk that came directly. */
+    async #takeIn(id, run, here, link, chunk, sealed) {
+        if (run.fetchedHere.has(chunk)) return; // it's confirmed once it's safe
+        const give = await this.#direct.take();
+        try {
+            if (run.here !== here) return;
+            const { hash, sealed: length } = await this.#worker.call('store', { id, chunk, sealed }, [sealed.buffer]);
+            if (run.here !== here) return;
+            run.arrived(run.pieces[chunk], length);
+            run.toKeep.set(chunk, hash);
+            run.keeping ??= this.#keepAll(id, run, here).finally(() => { run.keeping = null; });
+        } catch (err) {
+            if (run.here !== here) return;
+            // If the sender sealed it wrong, the server's copy tells.
+            if (err instanceof Unfit) console.warn('direct: a chunk that came directly is of no use', err);
+            else run.fault = err;
+            link.close();
+        } finally {
+            run.arriving.delete(chunk);
+            give();
+        }
+    }
+
+    /** Records what came directly and confirms it, as quickly as the storage takes it. */
+    async #keepAll(id, run, here) {
+        const { pieces } = run;
+        try {
+            while (run.toKeep.size > 0) {
+                const chunks = run.toKeep;
+                run.toKeep = new Map();
+                const bytes = [...chunks.keys()].reduce((sum, chunk) => sum + (here.has(chunk) ? 0 : pieces[chunk].length), 0);
+                await this.#keepSafe(id, chunks, here, bytes);
+                run.directBytes += bytes;
+                for (const chunk of chunks.keys()) run.untold.add(chunk);
+                if (here.size === pieces.length) await Promise.race([this.#tellServer(id, run), pause(REPORT_PATIENCE, run.attempt.signal)]);
+                else run.telling ??= setTimeout(() => this.#tellServer(id, run), REPORT_AFTER);
+                this.#confirm(run, chunks.keys());
+            }
+            if (here.size === pieces.length) run.tell();
+        } catch (err) {
+            if (run.over) return; // the worker is gone
+            run.fault = err;
+            run.disconnect();
+        }
+    }
+
+    /** Tells the server what came directly. If that fails, the next look at what it knows does it. */
+    async #tellServer(id, run) {
+        clearTimeout(run.telling);
+        run.telling = null;
+        const chunks = [...run.untold];
+        if (chunks.length === 0 || run.over) return;
+        try {
+            await this.#report(id, chunks);
+            chunks.forEach((chunk) => run.untold.delete(chunk));
+        } catch (err) {
+            if (!(err instanceof ApiError)) throw err;
+        }
+    }
+
+    /** Tells the sender that chunks are safe here, whichever way they came. */
+    #confirm(run, chunks) {
+        for (const chunk of chunks) run.links.forEach((link) => link.got(chunk));
+    }
+
+    // ─── The rest of it ───────────────────────────────────────────────────
 
     /** Waits for the sender to finish. */
     async #trailer(id, run) {
@@ -808,6 +992,12 @@ export class Inbox extends EventTarget {
     /** Waits for the sender's next step, and lets other transfers go on meanwhile. */
     async #forNews(run) {
         this.#isGoingOn(run);
+        if (run.isDirect) {
+            run.step = 'moving';
+            this.changed();
+            await run.news(ASK_EVERY);
+            return run.attempt.signal.throwIfAborted();
+        }
         run.waiting = true;
         this.changed();
         run.slot();

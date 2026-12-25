@@ -31,12 +31,13 @@ export class FileWorker extends EventTarget {
         };
     }
 
-    call(operation, values = {}) {
+    /** What's in `moved` is handed over instead of copied. */
+    call(operation, values = {}, moved = []) {
         if (!this.#worker) this.#start();
         const call = this.#next++;
         return new Promise((resolve, reject) => {
             this.#calls.set(call, { resolve, reject });
-            this.#worker.postMessage({ call, operation, values });
+            this.#worker.postMessage({ call, operation, values }, moved);
         });
     }
 

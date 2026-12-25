@@ -199,8 +199,14 @@ export async function piecesHere(id) {
     return keys.map(([, chunk], i) => [chunk, hashes[i]]);
 }
 
-export const savePieces = (id, pieces) => run(PIECES, 'readwrite', (t) => {
-    for (const [chunk, hash] of pieces) t.objectStore(PIECES).put(hash, [id, chunk]);
+/** Records pieces of something that's being received by their hashes, and how many of their bytes came directly. */
+export const savePieces = (id, pieces, directBytes = 0) => run([RECEIVED, PIECES], 'readwrite', (t) => {
+    const records = t.objectStore(RECEIVED);
+    records.get(id).onsuccess = ({ target: { result } }) => {
+        if (result?.state !== 'receiving') return; // it was declined just now, or removed
+        for (const [chunk, hash] of pieces) t.objectStore(PIECES).put(hash, [id, chunk]);
+        if (directBytes > 0) records.put({ ...result, directBytes: (result.directBytes ?? 0) + directBytes });
+    };
 }, SAFELY);
 
 export const removePieces = (id, chunks) => run(PIECES, 'readwrite', (t) => {
