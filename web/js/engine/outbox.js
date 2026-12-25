@@ -79,6 +79,11 @@ class Send {
     /** Whether it can go to another device instead. What's moved can't: it's deleted here once it arrived where it was meant to. */
     get canRedirect() { return this.canRetry && !this.record.item && this.state !== 'delivered'; }
 
+    /** The devices that turned out to have it besides the one it went to last. */
+    get alsoReceivedBy() {
+        return (this.record.alsoReceivedBy ?? []).filter(({ id }) => id !== this.record.destination).map(({ name }) => name);
+    }
+
     /** What it's at: "preparing", "waiting", "connecting", "moving", "finishing", "waiting_for_device" or "paused", or null once it's over. */
     get stage() {
         if (this.state === 'ready') return 'waiting_for_device';
@@ -157,6 +162,7 @@ class Send {
         Object.assign(this.record, {
             transfer: id, keyNo: destination.key_no, destSignPub: destination.sign_pub, manifestHash,
         });
+        this.transfer.address = addressOf(this.record);
     }
 
     #count() {
@@ -275,10 +281,8 @@ export class Outbox extends EventTarget {
         account.addEventListener('transfer', ({ detail }) => this.#onEvent(detail));
         account.addEventListener('change', () => this.#checkDestinations());
         account.addEventListener('forgotten', () => {
-            this.sends.forEach((send) => send.attempt?.abort());
-            this.sends = [];
             this.#cancels.clear();
-            this.changed();
+            this.#letGo();
         });
         setInterval(() => this.askAll(), ASK_EVERY);
     }
@@ -335,6 +339,10 @@ export class Outbox extends EventTarget {
             if (mine) mine.record = record;
             else this.sends.push(send);
             if (record.state === 'sending') {
+                if (this.#isGivenUp(record.transfer)) { // Plop was closed just as the person canceled it
+                    await this.#finish(send, 'canceled', null);
+                    continue;
+                }
                 await this.#noteCancel(send, { cutShort: true });
                 await this.#finish(send, 'failed', 'closed');
             }
@@ -347,6 +355,7 @@ export class Outbox extends EventTarget {
     #catchUp() {
         if (this.account.phase !== 'ready') return;
         this.#tellCancels();
+        this.#askTakenBack().catch((err) => console.error(err));
         this.#asked = 0;
         this.wake();
     }
@@ -395,7 +404,7 @@ export class Outbox extends EventTarget {
         send.transfer = null;
         send.renewed = false;
         send.content = { ...send.content, tags };
-        Object.assign(send.record, { tags, state: 'sending', reason: null, at: Date.now(), transfer: undefined, notSentTo: undefined });
+        Object.assign(send.record, { tags, state: 'sending', reason: null, at: Date.now(), ...takenBack(send.record), notSentTo: undefined });
         this.changed();
         this.#start(send);
     }
@@ -406,17 +415,17 @@ export class Outbox extends EventTarget {
      */
     async redirect(send, { id, name }, tags = send.content?.tags) {
         if (!send.canRedirect) return;
-        const noted = this.#noteCancel(send);
+        const cancel = this.#cancelOf(send);
         const isRunning = send.state === 'sending';
         send.transfer = null;
         send.renewed = false;
         send.content = { ...send.content, tags };
         Object.assign(send.record, {
-            tags, destination: id, destinationName: name, state: 'sending', reason: null, transfer: undefined, notSentTo: undefined, changedAt: Date.now(),
+            tags, ...takenBack(send.record), destination: id, destinationName: name, state: 'sending', reason: null, notSentTo: undefined, changedAt: Date.now(),
         });
         send.attempt?.abort(AGAIN);
-        this.changed();
-        await noted;
+        await this.#save(send, cancel).catch((err) => console.warn("Where a send goes now couldn't be kept", err));
+        if (send.isPaused) this.#tellCancels(); // else it does that before it goes on
         if (isRunning) this.wake();
         else this.#start(send);
     }
@@ -520,7 +529,7 @@ export class Outbox extends EventTarget {
             transfer.created = true;
             // Canceled before the server knew of it, so it has to be told now.
             if (send.state !== 'sending' || send.transfer !== transfer) {
-                await this.#noteCancel(send, { transfer: transfer.id });
+                await this.#noteCancel(send, transfer.address);
                 await this.#tellCancels();
             }
         }
@@ -624,15 +633,13 @@ export class Outbox extends EventTarget {
 
     async cancel(send) {
         if (!send.unfinished && !this.#cancels.get(send.record.transfer)?.cutShort) return;
-        await this.#noteCancel(send);
-        await this.#finish(send, 'canceled', null);
+        await this.#finish(send, 'canceled', null, this.#cancelOf(send));
         this.wake(); // if it was waiting for a connection, it's over now
         await this.#tellCancels();
     }
 
     async #fail(send, reason) {
-        if (send.transfer?.created) await this.#noteCancel(send);
-        await this.#finish(send, 'failed', reason);
+        await this.#finish(send, 'failed', reason, send.transfer?.created ? this.#cancelOf(send) : null);
         this.#tellCancels();
     }
 
@@ -645,17 +652,40 @@ export class Outbox extends EventTarget {
 
     /** Takes everything off the list and out of the browser. What the server has still arrives. */
     async clear() {
-        this.sends = [];
-        this.changed();
+        this.#letGo();
         await database.clearSends();
+    }
+
+    /** Whatever is still at work for a send stops, since nobody sees it any more. */
+    #letGo() {
+        const { sends } = this;
+        this.sends = [];
+        for (const send of sends) {
+            if (send.state === 'sending') send.record.state = 'canceled';
+            send.attempt?.abort();
+            send.goOn?.();
+        }
+        this.changed();
     }
 
     /** Remembers that the server has to cancel a send's transfer, whatever becomes of the send. `cutShort` if only closing Plop ended it. */
     async #noteCancel(send, more = {}) {
+        const record = this.#cancelOf(send, more);
+        if (record) await database.saveCancel(record).catch((err) => console.warn('A cancel could not be kept', err));
+    }
+
+    /** The same, but leaves it to the caller to store what's returned. */
+    #cancelOf(send, more = {}) {
         const record = { ...send.record, ...more, text: '' };
-        if (!record.transfer) return;
+        if (!record.transfer) return null;
         this.#cancels.set(record.transfer, record);
-        await database.saveCancel(record).catch((err) => console.warn('A cancel could not be kept', err));
+        return record;
+    }
+
+    /** Whether the person took a transfer back, and not only closing Plop ended it. */
+    #isGivenUp(transfer) {
+        const cancel = this.#cancels.get(transfer);
+        return Boolean(cancel) && !cancel.cutShort;
     }
 
     /** Tells the server what to cancel. What can't be told now is tried again later. */
@@ -716,7 +746,8 @@ export class Outbox extends EventTarget {
     /** Has a send stand for an earlier transfer of it again, perhaps to the device it went to before. */
     #takeOver({ record }, { transfer, keyNo, destSignPub, manifestHash, destination, destinationName }) {
         if (destination !== record.destination) record.notSentTo = record.destinationName;
-        Object.assign(record, { transfer, keyNo, destSignPub, manifestHash, destination, destinationName });
+        const earlier = record.takenBack?.filter((address) => address.transfer !== transfer);
+        Object.assign(record, { transfer, keyNo, destSignPub, manifestHash, destination, destinationName, takenBack: earlier });
     }
 
     /** A transfer had ended before it could be canceled. If it was delivered, its row says so, even one taken off the list. */
@@ -733,7 +764,44 @@ export class Outbox extends EventTarget {
         await this.#apply(send, answer);
     }
 
+    /** Asks about what was taken back from a device: it may have had it all already, and its receipt came later. */
+    async #askTakenBack() {
+        try {
+            for (const send of this.sends) {
+                const { state, reason, transfer } = send.record;
+                const isUnsure = (['canceled', 'expired'].includes(state) && !['declined', 'forgotten'].includes(reason)) || reason === 'closed';
+                if (isUnsure && transfer && !this.#cancels.has(transfer)) await this.#ask(send);
+                for (const address of send.record.takenBack ?? []) {
+                    if (!this.#cancels.has(address.transfer)) await this.#askWhetherReceived(send, address);
+                }
+            }
+        } catch (err) {
+            if (!passes(err)) throw err; // else it asks again once it's connected
+        }
+    }
+
+    /** Looks whether a device received something that was taken back from it, and then notes that with the send. */
+    async #askWhetherReceived(send, address) {
+        let hasIt = false;
+        try {
+            const { state, receipt } = await this.account.call('GET', `/transfers/${address.transfer}`);
+            if (state !== 'delivered') return;
+            hasIt = await this.#isProven(address, receipt);
+        } catch (err) {
+            if (err.code !== 'not_found') throw err;
+        }
+        const { record } = send;
+        if (!record.takenBack?.some(({ transfer }) => transfer === address.transfer)) return; // told or taken over meanwhile
+        record.takenBack = record.takenBack.filter(({ transfer }) => transfer !== address.transfer);
+        if (hasIt) record.alsoReceivedBy = [...record.alsoReceivedBy ?? [], { id: address.destination, name: address.destinationName }];
+        await this.#save(send);
+    }
+
     async #onEvent({ id, state }) {
+        for (const send of state === 'delivered' ? this.sends : []) {
+            const address = send.record.takenBack?.find(({ transfer }) => transfer === id);
+            if (address) return this.#askWhetherReceived(send, address).catch((err) => { if (!passes(err)) throw err; });
+        }
         const send = this.sends.find((s) => s.record.transfer === id);
         if (!send || state === send.state || !(ENDED.includes(state) || state === 'ready')) return;
         await this.#ask(send);
@@ -746,7 +814,11 @@ export class Outbox extends EventTarget {
             if (send.record.transfer === transfer) await this.#apply(send, answer);
         } catch (err) {
             if (!(err instanceof ApiError)) throw err;
-            if (err.code !== 'not_found' || !send.unfinished || send.record.transfer !== transfer) return;
+            if (err.code !== 'not_found' || send.record.transfer !== transfer) return;
+            if (!send.unfinished) {
+                send.record.transfer = undefined; // the server knows no more of it, so there's nothing to ask about
+                return this.#save(send);
+            }
             if (send.state === 'sending') this.#startOver(send);
             else await this.#finish(send, 'expired', 'forgotten');
         }
@@ -769,6 +841,7 @@ export class Outbox extends EventTarget {
         }
         if (transfer.state === 'ready' && record.state === 'sending') {
             Object.assign(record, { state: 'ready', paused: false });
+            send.goOn?.(); // nothing is left to send, so it doesn't stay in the way of other tabs
             return this.#save(send);
         }
         if (!send.unfinished || !ENDED.includes(transfer.state)) return;
@@ -788,7 +861,8 @@ export class Outbox extends EventTarget {
         }
     }
 
-    async #finish(send, state, reason) {
+    /** With `cancel`, that the server must be told is stored in the same step. */
+    async #finish(send, state, reason, cancel = null) {
         Object.assign(send.record, { state, reason, paused: false, changedAt: Date.now() });
         if (state === 'delivered' && !reason) {
             send.content = null;
@@ -797,14 +871,17 @@ export class Outbox extends EventTarget {
         send.trouble = null;
         send.attempt?.abort();
         send.goOn?.();
-        await this.#save(send).catch((err) => console.warn("How a send ended couldn't be kept", err));
+        await this.#save(send, cancel).catch((err) => console.warn("How a send ended couldn't be kept", err));
     }
 
-    async #save(send) {
+    async #save(send, cancel = null) {
         this.changed();
         send.record.how = send.how;
         send.record.saves = (send.record.saves ?? 0) + 1; // tells which of two tabs' copies is newer
-        if (this.sends.includes(send)) await database.saveSend({ ...send.record });
+        const isListed = this.sends.includes(send);
+        if (isListed && cancel) await database.saveSendAndCancel({ ...send.record }, cancel);
+        else if (isListed) await database.saveSend({ ...send.record });
+        else if (cancel) await database.saveCancel(cancel);
     }
 
     /** Stops sending to a device this one no longer trusts. */
@@ -813,10 +890,15 @@ export class Outbox extends EventTarget {
         if (account.phase !== 'ready' || account.devices.length === 0) return;
         for (const send of this.sends) {
             if (!send.unfinished || account.trusted.has(send.record.destination)) continue;
-            this.#noteCancel(send);
-            this.#finish(send, 'failed', 'destination_revoked').then(() => this.#tellCancels());
+            this.#finish(send, 'failed', 'destination_revoked', this.#cancelOf(send)).then(() => this.#tellCancels());
         }
     }
+}
+
+/** What a record keeps of a transfer that another takes the place of, for as long as its device may still say that it has it. */
+function takenBack(record) {
+    const { transfer, takenBack: earlier = [] } = record;
+    return { transfer: undefined, takenBack: transfer ? [...earlier, addressOf(record)] : earlier };
 }
 
 /** Whether no tab is sending this any more. */

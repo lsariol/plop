@@ -178,11 +178,131 @@ test('to another device when the first already has it: nothing is sent twice', a
     await home.pc.do('mode', { mode: '' });
     await h.received(home.pc);
     await elsewhere(page, 'too late', 'Laptop');
-    await shows(page, 'too late', /Desk PC had it already, so it wasn't sent to Laptop/);
+    await shows(page, 'too late', /Desk PC received it already, so it didn't go to Laptop/);
     await h.shot(page, 'phone-had-it-already');
     assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 1);
     assert.equal((await laptop.do('received')).received?.length ?? 0, 0);
     h.line.quiet = false;
+});
+
+for (const isClosed of [false, true]) test(`to another device, and the first turns out to have it as well${isClosed ? ', while Plop was closed' : ''}: the list says so`, async () => {
+    const home = await h.household();
+    const laptop = await h.scanIn(home.pc, 'Laptop');
+    const page = await h.joined(home);
+    await home.pc.do('mode', { mode: 'late' });
+    await send(page, { text: 'for one', to: 'Desk PC' });
+    await has(home.pc, 1); // but the server doesn't know yet
+    await go(page, 'activity');
+    await elsewhere(page, 'for one', 'Laptop');
+    await has(laptop, 1);
+    await shows(page, 'for one', /Delivered/);
+    assert.doesNotMatch(await activity(page, 'for one').innerText(), /Desk PC/);
+    if (isClosed) await close(page);
+    await home.pc.do('confirm');
+    if (isClosed) await reopen(page);
+    await shows(page, 'for one', /To Laptop\. Desk PC received it too\.\s+Delivered/);
+    if (!isClosed) await h.shot(page, 'phone-both-have-it');
+    await close(page);
+    await reopen(page);
+    await shows(page, 'for one', /Desk PC received it too/);
+});
+
+test('canceled, and it turns out that the device has it while Plop is closed: the list says so', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    await home.pc.do('mode', { mode: 'late' });
+    await send(page, { text: 'never mind' });
+    await has(home.pc, 1);
+    await go(page, 'activity');
+    await press(page, 'never mind', 'Cancel');
+    await shows(page, 'never mind', /Canceled/);
+    await close(page);
+    await home.pc.do('confirm');
+    await reopen(page);
+    await shows(page, 'never mind', /Delivered/);
+});
+
+test('to another device, and then Plop is closed: it never goes to the first', async () => {
+    const home = await h.household();
+    await h.scanIn(home.pc, 'Laptop');
+    const page = await h.joined(home);
+    await home.pc.do('mode', { mode: 'hold' });
+    // The server has all of it, but the page never hears that.
+    h.line.quiet = true;
+    h.hangUp();
+    let isComplete = false;
+    h.line.onAny = async (req, res) => {
+        if (isComplete && req.url.includes('/transfers/')) return refuse(res, 503, 'unavailable');
+        if (!req.url.endsWith('/complete')) return false;
+        await new Promise((ok, no) => {
+            req.pipe(http.request({ port: h.PORT + 1, method: 'POST', path: req.url, headers: { ...req.headers, 'cf-connecting-ip': '10.1.2.3' } }, (taken) => { taken.resume().on('end', ok); }).on('error', no));
+        });
+        isComplete = true;
+        return refuse(res, 503, 'unavailable');
+    };
+    await send(page, { text: 'for the laptop', to: 'Desk PC' });
+    await go(page, 'activity');
+    await shows(page, 'for the laptop', /Plop keeps trying/);
+    const [{ transfer: first }] = await records(page, 'sends');
+    await elsewhere(page, 'for the laptop', 'Laptop');
+    await close(page);
+    Object.assign(h.line, { onAny: null, quiet: false });
+    await reopen(page);
+    await until('it to be canceled there', async () => await stateOf(page, first) === 'canceled');
+    await shows(page, 'for the laptop', /Plop was closed before everything was sent/);
+    await home.pc.do('mode', { mode: '' });
+    await send(page, { text: 'a later one', to: 'Desk PC' });
+    assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a later one']);
+});
+
+test('paused and sent to another device: it stays paused, says so, and goes there once it may', async () => {
+    const home = await h.household();
+    const laptop = await h.scanIn(home.pc, 'Laptop');
+    const page = await h.joined(home);
+    h.line.rate = 1e6;
+    const film = random('film.bin', 6 * PIECE);
+    await send(page, { files: [film], to: 'Desk PC' });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /[1-9]\d?%/);
+    await press(page, 'film.bin', 'Pause');
+    await shows(page, 'film.bin', /Paused/);
+    const [{ transfer: first }] = await records(page, 'sends');
+    h.line.rate = 0;
+    await press(page, 'film.bin', 'Another device');
+    await page.locator('#redirectPlaces .destination', { hasText: 'Laptop' }).click();
+    await page.locator('#redirectNote', { hasText: 'It goes to Laptop once you resume it.' }).waitFor();
+    await h.shot(page, 'phone-another-device-paused', false);
+    await page.click('#redirectYes');
+    await shows(page, 'film.bin', /It goes to Laptop once you resume it\.\s+Paused/);
+    await h.shot(page, 'phone-paused-elsewhere');
+    await until('it to be canceled for the first', async () => await stateOf(page, first) === 'canceled');
+    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 1, 'nothing goes to the second yet');
+    await press(page, 'film.bin', 'Resume');
+    assert.equal((await h.received(laptop))[0].files[0].sha256, hash(film.buffer));
+    await shows(page, 'film.bin', /To Laptop[\s\S]*Delivered/);
+    assert.equal((await home.pc.do('received')).received?.length ?? 0, 0);
+});
+
+test('paused just as all of it was sent: it waits for the other device, and no longer keeps other tabs from it', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    await home.pc.do('mode', { mode: 'hold' });
+    let letGo;
+    const isPaused = new Promise((ok) => { letGo = ok; });
+    h.line.onAny = async (req) => {
+        if (req.url.endsWith('/complete')) await isPaused;
+        return false;
+    };
+    h.line.rate = 4e6;
+    await send(page, { files: [random('film.bin', 2 * PIECE)] });
+    await go(page, 'activity');
+    const pause = await activity(page, 'film.bin').getByRole('button', { name: 'Pause', exact: true }).elementHandle();
+    await until('all to be sent', async () => requests(/\/complete$/).length === 1);
+    await pause.evaluate((button) => button.click()); // tapped before it went away
+    await until('it to be paused', async () => (await records(page, 'sends'))[0].paused);
+    letGo();
+    await shows(page, 'film.bin', /On its way/);
+    await until('its lock to be free', () => page.evaluate(async () => !(await navigator.locks.query()).held.some(({ name }) => name.startsWith('plop-send-'))));
 });
 
 test('an upload that the server cut short because the line is slow goes on with less at once, and arrives', async () => {
@@ -226,6 +346,25 @@ test('a download that breaks off with several pieces at once goes on with fewer,
     };
     const id = await sendHere(home, await ownId(home), { files: [{ name: 'film.bin', size: 6 * PIECE, seed: 3 }] });
     await until('all of it', async () => (await receipt(home, id, 'delivered')).valid, 120_000);
+});
+
+test('removed while it was sending, then added again: what left the list is not sent any more', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    let isBroken = true;
+    h.line.onChunk = (req, res) => isBroken && refuse(res, 503, 'unavailable');
+    await send(page, { text: 'forgotten', files: [random('film.bin', 2 * PIECE)] });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /Plop keeps trying/);
+    await home.pc.do('revoke', { device: await ownId(home) });
+    await page.getByText('This device was removed from the account.').waitFor();
+    h.line.requests.length = 0;
+    await h.joinByPassword(home, page);
+    isBroken = false;
+    await until('nothing to be at work for it', () => page.evaluate(async () => !(await navigator.locks.query()).held.some(({ name }) => name.startsWith('plop-send-'))));
+    await send(page, { text: 'a new one' });
+    assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a new one']);
+    assert.equal(uploads().length, 0);
 });
 
 test('what failed because its device was removed can go to another one', async () => {

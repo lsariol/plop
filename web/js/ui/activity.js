@@ -2,7 +2,7 @@
 
 import { titleOf } from '../engine/summary.js';
 import { $, announce, ask, busy, el, icon, refocus, setText, show, updateList } from './dom.js';
-import { count, problem, size, speed, timeLeft, when } from './words.js';
+import { count, moment, names, problem, size, speed, timeLeft, when } from './words.js';
 
 /** Problems that sending the same files again wouldn't solve, and those that another device solves. */
 const LASTING = ['changed', 'unreadable'];
@@ -59,15 +59,25 @@ const NEXT = 'It waits for its turn.';
 const percent = (part) => `${Math.floor(part * 100)}%`;
 const withSize = (route, bytes) => (bytes > 0 ? `${route}, ${size(bytes)}` : route);
 
+export const onceResumed = (name) => `It goes to ${name} once you resume it.`;
+/** Whether nothing of a send went to the device that was chosen instead of another. */
+const isNotBegun = ({ progress, record }) => progress === 0 && record.takenBack?.length > 0;
+
 /** How a send stands: a word for the edge of its row, what's below its name, and how it looks. */
 export function describeSent(send, account, outbox) {
+    const [state, details, kind] = describeWhereItWent(send, account, outbox);
+    const others = send.alsoReceivedBy;
+    return [state, others.length > 0 ? `${details.replace(/\.?$/, '.')} ${names(others)} received it too.` : details, kind];
+}
+
+function describeWhereItWent(send, account, outbox) {
     const { state, reason, destinationName: name, destination } = send.record;
     const route = withSize(`To ${name}`, send.size);
     switch (state) {
         case 'sending':
             if (send.trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'sending doubtful'];
             if (send.trouble) return ['Waiting', obstacle(send.trouble), 'sending doubtful'];
-            if (send.stage === 'paused') return ['Paused', `${route}. ${percent(send.progress)} is sent.`, 'sending'];
+            if (send.stage === 'paused') return ['Paused', isNotBegun(send) ? onceResumed(name) : `${route}. ${percent(send.progress)} is sent.`, 'sending'];
             if (send.stage === 'waiting') return ['Waiting', send.holdup === 'buffer_full' ? `${name} has to get some of it first. It goes on by itself.` : send.holdup ? obstacle(send.holdup) : NEXT, 'sending'];
             return [percent(send.progress), send.isSlow ? `${route}. ${SLOW}` : route, 'sending'];
         case 'ready': {
@@ -76,7 +86,7 @@ export function describeSent(send, account, outbox) {
             return ['Waiting', device?.push ? `${name} was told. It gets this once Plop is open there.` : `${name} gets it when it's back online.`];
         }
         case 'delivered':
-            if (send.record.notSentTo && !reason) return ['Delivered', `${name} had it already, so it wasn't sent to ${send.record.notSentTo}.`, 'delivered'];
+            if (send.record.notSentTo && !reason) return ['Delivered', `${name} received it already, so it didn't go to ${send.record.notSentTo}.`, 'delivered'];
             return reason === 'unproven' ? ['Not confirmed', `The server says ${name} has it, but that couldn't be checked.`, 'doubtful'] : ['Delivered', route, 'delivered'];
         case 'canceled':
             if (outbox.isCanceling(send)) return ['Canceling', `This needs a connection. Until then ${name} may still get it.`, 'doubtful'];

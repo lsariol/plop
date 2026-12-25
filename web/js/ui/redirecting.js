@@ -2,6 +2,7 @@
 
 import { bytesToSend } from '../engine/content.js';
 import { defaultDestination, isUnreachable, limitsOf } from '../engine/destinations.js';
+import { onceResumed } from './activity.js';
 import { renderDevices } from './devicelist.js';
 import { $, busy, openDialog, setError, setText, show } from './dom.js';
 import { problem, size } from './words.js';
@@ -34,9 +35,11 @@ export function createRedirecting({ account, outbox, tags }) {
             chosen = id;
             render();
         });
-        const why = objection(account.device(chosen));
-        setText($('redirectNote'), why ?? '');
-        show($('redirectNote'), Boolean(why));
+        const device = account.device(chosen);
+        const why = objection(device);
+        const note = why ?? (send.isPaused ? onceResumed(device.name) : null);
+        setText($('redirectNote'), note ?? '');
+        show($('redirectNote'), Boolean(note));
         $('redirectYes').disabled = Boolean(why);
     }
 
@@ -61,7 +64,7 @@ export function createRedirecting({ account, outbox, tags }) {
             chosen = null;
             const { title, destinationName: name } = one.record;
             setText($('redirectTitle'), `Send “${title}” to another device?`);
-            setText($('redirectText'), `It won't arrive on ${name} then. If ${name} has it by the time you choose, nothing is sent again.`);
+            setText($('redirectText'), `${name} hasn't received this yet. It's canceled there, and goes to the device you choose.`);
             show($('redirectText'), one.unfinished);
             setError($('redirectError'), null);
             openDialog($('redirectDialog'));
