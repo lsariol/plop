@@ -21,8 +21,10 @@ const OPENS_WITHIN = 5_000;
 /** How long the last messages may take to arrive when a connection is closed. */
 const LAST_WORDS = 1_000;
 const LOOK_EVERY = 1_000;
-/** So many looks in a row at which nothing had moved end a connection. */
+/** So many looks in a row at which nothing had moved, though chunks wait to be confirmed, end a connection. */
 const MOST_STALLED = 30;
+/** And so many when the browser doubts that the other device is still there. A busy connection can look like that for a while. */
+const MOST_SILENT = 3;
 
 const MOST_STUN = 4;
 const MOST_CANDIDATES = 32;
@@ -56,6 +58,12 @@ class Attempt {
     #mayAddCandidates = false; // once the other device's description was checked and set
     #candidates = [];
     #candidateCount = 0;
+    #looking;
+    #heard = 0; // messages
+    #before = { heard: 0, left: 0 }; // at the last look
+    #silent = 0; // looks in a row at which the other device seemed gone
+    #stalled = 0; // looks in a row at which it seemed to do nothing
+    handed = 0; // bytes given to the browser
 
     constructor({ ids, device, stun = [], isTrusted, signal, onOver, opensWithin = OPENS_WITHIN, onProgress = () => {} }) {
         Object.assign(this, { ids, device, stun, isTrusted, signal, onOver, onProgress });
@@ -100,7 +108,7 @@ class Attempt {
         this.#isOver = true;
         clearTimeout(this.#deadline);
         clearTimeout(this.#farewell);
-        clearInterval(this.looking);
+        clearInterval(this.#looking);
         // Else the other device would wait for the time limit.
         if (!this.isOpen && this.isKnown && !this.#heardEnd && this.isTrusted()) this.signal({ kind: 'end', data: null });
         this.connection?.close();
@@ -152,7 +160,7 @@ class Attempt {
         };
         connection.onconnectionstatechange = () => {
             const state = connection.connectionState;
-            if (state === 'failed' || state === 'closed' || (state === 'disconnected' && this.isOpen)) this.#lose();
+            if (state === 'failed' || state === 'closed') this.#lose();
         };
         return connection;
     }
@@ -205,6 +213,7 @@ class Attempt {
         channel.onbufferedamountlow = () => this.wake();
         channel.onmessage = ({ data }) => {
             if (this.#isOver) return;
+            this.#heard++;
             try {
                 const message = readMessage(data);
                 if (message.kind === 'end') this.finish('ended');
@@ -228,8 +237,24 @@ class Attempt {
         if (this.isOpen || this.#isOver) return;
         this.isOpen = true;
         clearTimeout(this.#deadline);
+        this.#looking = setInterval(() => this.#look(), LOOK_EVERY);
         this.#opened(true);
         this.wake();
+    }
+
+    /** Whether the other device has something to do. */
+    get waits() { return false; }
+
+    /** Ends it if nothing moves for too long. It counts looks instead of time, since a phone that slept missed nothing. */
+    #look() {
+        const now = { heard: this.#heard, left: this.handed - this.channel.bufferedAmount };
+        const moved = now.heard > this.#before.heard || now.left > this.#before.left;
+        this.#before = now;
+        this.#silent = !moved && this.connection.connectionState === 'disconnected' ? this.#silent + 1 : 0;
+        this.#stalled = !moved && this.waits ? this.#stalled + 1 : 0;
+        if (this.#silent >= MOST_SILENT) this.#lose();
+        else if (this.#stalled >= MOST_STALLED) this.close('stalled');
+        else this.wake(); // in case the browser forgot to say that there's room
     }
 
     /** Has everything that waits look again. */
@@ -250,10 +275,6 @@ class Sending extends Attempt {
     #isAnswered = false;
     #turn = Promise.resolve();
     #writer;
-    #handed = 0; // bytes given to the browser
-    #left = 0; // how many of them had left at the last look
-    #confirmed = 0; // chunks that were confirmed by then
-    #stalled = 0; // looks in a row at which nothing had moved
 
     constructor({ identity, chunks, onConfirmed = () => {}, ...more }) {
         super(more);
@@ -294,38 +315,20 @@ class Sending extends Attempt {
 
     onChannel() {
         this.#writer = new PartWriter(this.longest);
-        if (this.rules.isTold) this.#start();
+        if (this.rules.isTold) this.open(); // else once it said what it has
     }
 
     hear(message) {
         const { confirmed } = this.rules;
         const before = confirmed.length;
         this.rules.hear(message);
-        if (!this.isOpen && this.#writer) this.#start();
+        if (this.#writer) this.open();
         this.wake();
         if (confirmed.length > before) this.onConfirmed(message.chunk);
     }
 
-    /** It's open once the destination said what it has. */
-    #start() {
-        this.open();
-        this.looking = setInterval(() => this.#look(), LOOK_EVERY);
-    }
-
-    /**
-     * Ends it if nothing moves for too long. It counts looks instead of time, so a phone that slept isn't
-     * taken for a connection that stalled.
-     */
-    #look() {
-        const { channel, rules } = this;
-        const left = this.#handed - channel.bufferedAmount;
-        const waits = rules.unconfirmed.size > 0 || channel.bufferedAmount > 0;
-        const moved = left > this.#left || rules.confirmed.length > this.#confirmed;
-        this.#left = left;
-        this.#confirmed = rules.confirmed.length;
-        this.#stalled = waits && !moved ? this.#stalled + 1 : 0;
-        if (this.#stalled >= MOST_STALLED) this.close('stalled');
-        else this.wake(); // in case the browser forgot to say that there's room
+    get waits() {
+        return this.rules.unconfirmed.size > 0 || this.channel.bufferedAmount > 0;
     }
 
     /**
@@ -364,7 +367,7 @@ class Sending extends Attempt {
                 this.finish('broken'); // the browser hasn't said so yet
                 return false;
             }
-            this.#handed += PART_HEADER + bytes.length;
+            this.handed += PART_HEADER + bytes.length;
             this.onProgress(chunk, sent, sealed.length);
         }
         return true;

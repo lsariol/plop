@@ -6,7 +6,7 @@ import { b64, randomBytes, sha256, tuple, unb64, utf8 } from '../js/engine/bytes
 import { answerIsSigned, isUsableCandidate, offerIsSigned, signAnswer, signOffer, usable } from '../js/engine/direct-descriptions.js';
 import { endMessage, gotMessage, haveMessages, readMessage } from '../js/engine/direct-messages.js';
 import {
-    ACCOUNT, FakeConnection, TRANSFER, deviceOf, identities, piecesFor, sealedOf, settle, twoDevices, until,
+    ACCOUNT, FakeConnection, TRANSFER, endAll, identities, piecesFor, sealedOf, settle, twoDevices, until,
 } from './direct-fakes.js';
 
 const MB = 1024 * 1024;
@@ -18,7 +18,10 @@ beforeEach(() => {
     globalThis.RTCPeerConnection = FakeConnection;
     mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
 });
-afterEach(() => mock.timers.reset());
+afterEach(async () => {
+    await endAll();
+    mock.timers.reset();
+});
 
 /** Lets a while pass, second by second, with everything that happens meanwhile. */
 async function pass(seconds) {
@@ -384,6 +387,45 @@ test('an answer to another offer is not used', async () => {
     assert.equal((await sending.over).why, 'refused');
 });
 
+test('only the first answer counts', async () => {
+    const pair = twoDevices();
+    pair.meddle = (signal) => (signal.kind === 'answer' ? [signal, { ...signal, sig: b64(randomBytes(64)) }] : [signal]);
+    const { sending } = await pair.open();
+    await settle();
+    assert.equal(sending.isOver, false);
+});
+
+test('signals of another device or transfer do not touch an attempt, even with its session', async () => {
+    const pair = twoDevices();
+    const sending = pair.offer();
+    await until(() => pair.signals.length === 2);
+    const end = { ...pair.signals[0], from: identities.destination.id, to: identities.sender.id, kind: 'end', data: null };
+    pair.sender.take({ ...end, from: b64(randomBytes(16)) });
+    pair.sender.take({ ...end, transfer_id: b64(randomBytes(16)) });
+    assert.equal(sending.isOver, false);
+    sending.drop();
+});
+
+test('an offer from a device other than the sender is not answered', async () => {
+    const pair = twoDevices();
+    pair.meddle = (signal) => [{ ...signal, from: b64(randomBytes(16)) }];
+    const offered = pair.offered();
+    pair.offer().over.then(() => {});
+    await offered;
+    assert.equal(pair.answer(), null);
+});
+
+test('a destination that can not answer says so, instead of using up the time limit', async () => {
+    const pair = twoDevices();
+    const offered = pair.offered();
+    const sending = pair.offer();
+    await offered;
+    FakeConnection.next = { createAnswer: async () => { throw new Error('no'); } };
+    assert.equal((await pair.answer().over).why, 'failed');
+    assert.equal((await sending.over).why, 'not_opened');
+    assert.equal(pair.signals.at(-1).kind, 'end');
+});
+
 test('an old offer is not answered again', async () => {
     const pair = twoDevices();
     const { sending, receiving } = await pair.open();
@@ -424,7 +466,33 @@ test('nothing is told to a device that is not trusted any more', async () => {
     assert.equal((await receiving.over).why, 'untrusted');
     await settle();
     assert.ok(pair.signals.slice(told).every(({ from }) => from === identities.sender.id));
+    assert.equal(FakeConnection.made.length, 1);
     second.drop();
+});
+
+test('trust that ends while a connection opens or sends stops it there', async () => {
+    const isAnswering = () => FakeConnection.made.length === 2;
+    const pair = twoDevices();
+    const offered = pair.offered();
+    const sending = pair.offer();
+    await offered;
+    const receiving = pair.answer({ isTrusted: () => !isAnswering() });
+    assert.equal((await receiving.over).why, 'untrusted');
+    await settle();
+    assert.ok(pair.signals.every(({ from }) => from === identities.sender.id));
+    sending.drop();
+
+    FakeConnection.reset();
+    const isConnected = () => FakeConnection.made[1]?.connectionState === 'connected';
+    const second = await twoDevices().open({}, { isTrusted: () => !isConnected() });
+    assert.deepEqual([(await second.receiving.over).why, await second.sending.opened], ['untrusted', false]);
+
+    FakeConnection.reset();
+    let isTrusted = true;
+    const third = await twoDevices().open({ isTrusted: () => isTrusted });
+    isTrusted = false;
+    assert.equal(await third.sending.send(0, sealedOf(0)), false);
+    assert.deepEqual([(await third.sending.over).why, third.receiving.arrived.size], ['untrusted', 0]);
 });
 
 test('an open connection ends at once when the other device is not trusted any more', async () => {
@@ -529,6 +597,23 @@ test('a got counts once, and only for a chunk that was sent whole', async () => 
     assert.deepEqual([why, confirmed], ['violation', [2]]);
 });
 
+test('a list in one message that is too long is refused, however right it is', async () => {
+    const { sending, channel } = await lyingDestination({ chunks: 40_000 });
+    const [message] = haveMessages(Array.from({ length: 8_192 }, (_, i) => [i * 2, i * 2]), 100_000);
+    assert.equal(message.length, 65_541);
+    channel.send(message);
+    assert.equal((await sending.over).why, 'violation');
+});
+
+test('a destination may not open a channel of its own', async () => {
+    const { sending, channel } = await lyingDestination();
+    channel.send(haveMessages([], 65_536)[0]);
+    await sending.opened;
+    const [ours, theirs] = FakeConnection.made;
+    FakeConnection.join(theirs.createDataChannel('plop/1'), ours);
+    assert.equal((await sending.over).why, 'violation');
+});
+
 test('what it has can not be told after the first got', async () => {
     const { sending, channel } = await lyingDestination();
     channel.send(haveMessages([], 65_536)[0]);
@@ -568,10 +653,9 @@ test('a connection on which nothing leaves is given up, even in the middle of a 
     channel.send(haveMessages([], 65_536)[0]);
     await sending.opened;
     channel.other.isStuck = true;
-    const sent = sending.send(0, sealedOf(0, 100_029));
-    const more = sending.send(1, sealedOf(1, 6 * MB));
+    const sent = sending.send(0, sealedOf(0, 6 * MB));
     await pass(35);
-    assert.deepEqual([await sent, await more], [true, false]);
+    assert.equal(await sent, false);
     assert.equal((await sending.over).why, 'stalled');
 });
 
@@ -624,6 +708,14 @@ test('a destination ends it when the sender breaks a rule', async () => {
         assert.deepEqual([why, confirmed], ['violation', []], name);
         assert.deepEqual(arrived, name === 'a chunk again that waits' ? [0] : [], name);
     }
+});
+
+test('a chunk that comes before the channel is open is refused', async () => {
+    FakeConnection.next = { opensLate: true };
+    const { receiving, channel } = await lyingSender();
+    await until(() => channel.readyState === 'open');
+    channel.send(part(0, 0, 10, 10));
+    assert.deepEqual([(await receiving.over).why, receiving.arrived.size], ['violation', 0]);
 });
 
 test('a sender that floods is stopped at 16 chunks', async () => {
@@ -696,6 +788,19 @@ test('either side can stop in the middle, and what was confirmed counts for both
     }
 });
 
+test('what still comes in while it is being closed is not taken', async () => {
+    const arrived = [];
+    const { receiving, channel } = await lyingSender({ onChunk: (chunk) => arrived.push(chunk) });
+    await receiving.opened;
+    channel.other.isStuck = true; // so closing takes a while
+    receiving.close();
+    channel.send(part(0, 0, 10, 10));
+    await settle();
+    assert.deepEqual([receiving.isOver, arrived], [false, []]);
+    receiving.drop();
+    assert.equal((await receiving.over).why, 'closed');
+});
+
 test('the last words are waited for, but only for a second', async () => {
     const { sending } = await twoDevices().open();
     const [channel] = FakeConnection.made[0].channels;
@@ -710,7 +815,7 @@ test('the last words are waited for, but only for a second', async () => {
 
 test('a connection that breaks, as when a phone sleeps or changes its network, ends both sides', async () => {
     for (const how of [
-        (connection) => connection.become('disconnected'), (connection) => connection.become('failed'), (connection) => connection.channels[0].shut(),
+        (connection) => connection.become('failed'), (connection) => connection.channels[0].shut(),
     ]) {
         FakeConnection.reset();
         const { sending, receiving } = await twoDevices().open();
@@ -721,6 +826,24 @@ test('a connection that breaks, as when a phone sleeps or changes its network, e
             assert.deepEqual([(await attempt.over).why, (await attempt.over).confirmed], ['broken', [0]]);
         }
     }
+});
+
+test('a device that seems gone is waited for a little, and longer while something still comes', async () => {
+    const { sending, receiving } = await twoDevices().open();
+    const [connection, theirs] = FakeConnection.made;
+    connection.become('disconnected');
+    await pass(2);
+    connection.become('connected');
+    await pass(10);
+    theirs.become('disconnected');
+    for (let chunk = 0; chunk < 10; chunk++) {
+        await sending.send(chunk, sealedOf(chunk));
+        await sending.allConfirmed();
+        await pass(1);
+    }
+    assert.deepEqual([sending.isOver, receiving.isOver], [false, false]);
+    await pass(3);
+    assert.deepEqual([(await receiving.over).why, (await sending.over).why], ['broken', 'broken']);
 });
 
 test('what a broken connection was asked to do ends quietly', async () => {

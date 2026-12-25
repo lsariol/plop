@@ -151,7 +151,7 @@ export class FakeConnection {
 
     static join(channel, to) {
         const theirs = new FakeChannel(channel.label, channel);
-        Object.assign(theirs, { queue: [], other: channel, readyState: 'open' });
+        Object.assign(theirs, { queue: [], other: channel, readyState: to.opensLate ? 'connecting' : 'open' });
         Object.assign(channel, { other: theirs, readyState: 'open' });
         to.channels.push(theirs);
         to.ondatachannel?.({ channel: theirs });
@@ -165,18 +165,27 @@ export class FakeConnection {
 
     /** As in browsers, the end that closes isn't told, and the other finds out. */
     close() {
-        if (this.connectionState === 'closed') return;
+        const wasConnected = ['connected', 'disconnected'].includes(this.connectionState);
         this.connectionState = 'closed';
         this.channels.forEach((channel) => { channel.readyState = 'closed'; });
-        later(() => {
-            this.other?.channels.forEach((channel) => channel.shut());
-        });
+        if (wasConnected) later(() => this.other.channels.forEach((channel) => channel.shut()));
     }
 }
 
 const [phone, pc] = await Promise.all(['phone', 'pc'].map((name) => identityOf(devices.find((d) => d.name === name))));
 export const identities = { sender: phone, destination: pc };
 export const deviceOf = (identity) => ({ id: identity.id, sign_pub: b64(identity.signPub) });
+
+/** Every attempt a test made. One that goes on would disturb the next test's clock. */
+const attempts = [];
+export async function endAll() {
+    await Promise.all(attempts.splice(0).map((attempt) => attempt.drop()));
+    await settle();
+}
+const noted = (attempt) => {
+    if (attempt) attempts.push(attempt);
+    return attempt;
+};
 
 /** Two devices, and a server between them that `meddle` can make dishonest: it gets each signal and returns those to pass on. */
 export function twoDevices() {
@@ -192,11 +201,11 @@ export function twoDevices() {
     pair.sender = routeOf(phone, 'destination');
     pair.destination = routeOf(pc, 'sender');
     pair.claimed = new Set();
-    pair.offer = (options = {}) => pair.sender.offer({ transfer: TRANSFER, destination: deviceOf(pc), chunks: 20, isTrusted: () => true, ...options });
+    pair.offer = (options = {}) => noted(pair.sender.offer({ transfer: TRANSFER, destination: deviceOf(pc), chunks: 20, isTrusted: () => true, ...options }));
     /** Answers the offer that waits, and stores every chunk at once unless told otherwise. */
     pair.answer = (options = {}) => {
         const arrived = new Map();
-        const attempt = pair.destination.answer({
+        const attempt = noted(pair.destination.answer({
             transfer: TRANSFER, sender: deviceOf(phone), pieces: piecesFor(20), have: [], isTrusted: () => true,
             claimSession: async (session) => !pair.claimed.has(session) && Boolean(pair.claimed.add(session)),
             onChunk: (chunk, sealed) => {
@@ -204,7 +213,7 @@ export function twoDevices() {
                 attempt.got(chunk);
             },
             ...options,
-        });
+        }));
         if (attempt) attempt.arrived = arrived;
         return attempt;
     };
