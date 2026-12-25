@@ -9,6 +9,7 @@ Large files go straight between your devices when they can reach each other, and
 ### Added
 
 - When both devices are online and can reach each other, large files go directly between them, still end-to-end encrypted. If that doesn't work, or is slower, they go through the server. Settings turns it off.
+- Files larger than the server can keep, up to the account's limit, go straight to the other device once both are connected.
 - "Save to Photos", "Save to Files" and "Save to Notes" on an iPhone, and "Download" elsewhere, with a message that says what came of it.
 - Single files, or only the message, can be selected in several things at once, then saved, copied, moved to a PC or deleted. The rest of what came with them stays.
 - Transfers can be paused and resumed, and something nobody has received yet can go to another device instead. If the first device turns out to have it already, that's shown.
