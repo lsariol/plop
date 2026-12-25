@@ -255,9 +255,9 @@ export class Inbox extends EventTarget {
         account.addEventListener('change', () => this.#onAccount());
         account.addEventListener('forgotten', () => {
             this.#stop();
-            this.items = [];
+            this.items = account.kept ? this.saved : [];
             this.changed();
-            this.load().catch((err) => console.error(err)); // some may have stayed
+            this.load().catch((err) => console.error(err)); // what stayed may have changed too
         });
         this.#worker.addEventListener('progress', ({ detail: { id, chunk, done, sealed } }) => {
             const run = this.#runs.get(id);
