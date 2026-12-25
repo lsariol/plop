@@ -14,11 +14,13 @@ const ADDRESS = Object.values(os.networkInterfaces()).flat().find((a) => a.famil
  */
 export const watchLinks = (page) => page.addInitScript(({ address }) => {
     const links = window.links = [];
+    window.opened = 0;
     const Real = window.RTCPeerConnection;
     window.RTCPeerConnection = class extends Real {
         constructor(...options) {
             super(...options);
             links.push(this);
+            this.addEventListener('connectionstatechange', () => { if (this.connectionState === 'connected') window.opened++; });
         }
     };
     window.breakLinks = () => links.forEach((link) => link.close());
@@ -43,7 +45,7 @@ export const watchLinks = (page) => page.addInitScript(({ address }) => {
     }
 }, { address: h.kind === 'webkit' ? ADDRESS : null });
 
-/** How many connections a page made, and how many of them are open. */
+/** How many connections a page made, and how many of them are open. `window.opened` counts those that ever were. */
 export const linksOf = (page) => page.evaluate(() => ({ made: window.links.length, open: window.links.filter((link) => link.connectionState === 'connected').length }));
 
 /** Another device of the household, in a browser whose connections are watched. */
@@ -128,4 +130,20 @@ export async function routeOf(page, words) {
     const row = activity(page, words);
     if (await row.locator('.row-open').getAttribute('aria-expanded') !== 'true') await row.locator('.row-open').click();
     return row.locator('.facts div', { hasText: 'Route' }).locator('dd').innerText();
+}
+
+const pages = () => fs.readdirSync('/proc').filter((pid) => {
+    try {
+        return /WebProcess|--type=renderer/.test(fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'));
+    } catch {
+        return false; // not a process, or it just ended
+    }
+});
+const ticksOf = (pid) => Number(fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ')[11]);
+/** The process a page runs in: the one that works when the page does. */
+export async function processOf(page) {
+    const before = new Map(pages().map((pid) => [pid, ticksOf(pid)]));
+    await page.evaluate(() => { for (const end = performance.now() + 1000; performance.now() < end;); });
+    const worked = (pid) => ticksOf(pid) - before.get(pid);
+    return Number([...before.keys()].filter((pid) => fs.existsSync(`/proc/${pid}`)).sort((a, b) => worked(b) - worked(a))[0]);
 }

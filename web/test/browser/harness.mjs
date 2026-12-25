@@ -93,8 +93,9 @@ const proxy = http.createServer(async (req, res) => {
         res.writeHead(answer.statusCode, answer.headers);
         if ((line.down_rate || line.total) && req.url.includes('/chunks/')) {
             (async () => {
+                const closed = new Promise((ok) => { res.once('close', ok); });
                 for await (const part of answer) {
-                    if (!res.write(part)) await new Promise((ok) => { res.once('drain', ok); res.once('close', ok); });
+                    if (!res.write(part)) await Promise.race([closed, new Promise((ok) => { res.once('drain', ok); })]);
                     await pass(part.length, line.down_rate);
                 }
                 res.end();

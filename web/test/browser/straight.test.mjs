@@ -3,7 +3,7 @@ import { after, afterEach, before, beforeEach, test as nodeTest } from 'node:tes
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as h from './harness.mjs';
-import { fileOf, hashesOf, holds, linksOf, routeOf, sendTo, shows, twoBrowsers } from './direct-app.mjs';
+import { fileOf, hashesOf, holds, linksOf, processOf, routeOf, sendTo, shows, twoBrowsers } from './direct-app.mjs';
 import { activity, go, own, kept, records, until } from './receive.mjs';
 
 const MB = 1e6;
@@ -21,7 +21,8 @@ afterEach(async () => {
     fs.rmSync('/tmp/files', { recursive: true, force: true });
 });
 
-const press = (page, words, name) => activity(page, words).getByRole('button', { name, exact: true }).click();
+/** Without looking for the button's place first, which scrolls the panes when the row is just being drawn again. */
+const press = (page, words, name) => activity(page, words).getByRole('button', { name, exact: true }).dispatchEvent('click');
 const uploads = () => h.line.requests.filter((r) => /^PUT .*\/chunks\/\d+$/.test(r));
 const isDirect = (page) => until('a direct connection', async () => (await linksOf(page)).open > 0);
 const allClosed = (page) => until('the connections to be closed', async () => (await linksOf(page)).open === 0);
@@ -47,7 +48,7 @@ const hurry = (page) => page.evaluate(() => { window.storeDelay = 0; });
 test('a phone and a laptop send each other files without the server', async () => {
     const { phone, laptop } = await twoBrowsers();
     for (const [from, to, name, sender, words] of [[phone, laptop, 'Laptop', 'iPhone', 'film.bin'], [laptop, phone, 'iPhone', 'Laptop', 'other.bin']]) {
-        h.line.requests = [];
+        Object.assign(h.line, { rate: 2e6, down_rate: 2e6, requests: [] });
         const film = fileOf(words, 90 * MB);
         await sendTo(from, name, [film]);
         for (const page of [from, to]) await go(page, 'activity').catch(() => {});
@@ -208,6 +209,26 @@ for (const which of ['sender', 'receiver']) test(`the ${which} is closed in the 
     assert.ok(await holds(laptop, film));
     await shows(laptop, 'film.bin', /Received/);
     assert.match(await routeOf(laptop, 'film.bin'), /directly, .*through your server/);
+});
+
+for (const which of ['sending', 'receiving']) test(`a phone that sleeps in the middle of ${which} goes on when it wakes`, async () => {
+    const { phone, laptop } = await twoBrowsers();
+    const [from, to, name] = which === 'sending' ? [phone, laptop, 'Laptop'] : [laptop, phone, 'iPhone'];
+    const pid = await processOf(phone);
+    const film = await underway(from, to, name);
+    process.kill(pid, 'SIGSTOP');
+    try {
+        await allClosed(laptop);
+        // What the phone misses waits for it on the server.
+        if (which === 'receiving') await shows(laptop, 'film.bin', /Waiting|gets it when/);
+        else await shows(laptop, 'film.bin', /\d%|Waiting/);
+    } finally {
+        process.kill(pid, 'SIGCONT');
+    }
+    await hurry(to);
+    await shows(from, 'film.bin', /Delivered/);
+    assert.ok(await holds(to, film));
+    if (which === 'sending') assert.equal((await records(phone, 'sends'))[0].how.problem, null);
 });
 
 test('what the server has no room for goes directly', async () => {
