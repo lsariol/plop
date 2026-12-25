@@ -47,7 +47,6 @@ const NOT_RECEIVED = {
 };
 
 const STAGES = { preparing: 'Preparing', waiting: 'Waiting', connecting: 'Connecting', moving: 'Moving', finishing: 'Finishing', paused: 'Paused' };
-const ROUTES = { direct: 'Directly', server: 'Through your server', both: 'Directly and through your server' };
 /** What held something up, for its details. */
 const HELD = {
     unreachable: 'No connection', cut_short: 'The connection was too slow', signed_out: 'Signed out', storage_full: 'No room on this device', storage_failed: "This device's storage didn't answer",
@@ -62,6 +61,12 @@ const percent = (part) => `${Math.floor(part * 100)}%`;
 const withSize = (route, bytes) => (bytes > 0 ? `${route}, ${size(bytes)}` : route);
 
 export const onceResumed = (name) => `It goes to ${name} once you resume it.`;
+/** Which way something went or goes. */
+function routeWords({ route, directBytes, serverBytes }, name, isSent) {
+    if (route === 'direct') return `Directly ${isSent ? 'to' : 'from'} ${name}`;
+    if (route === 'both') return `${size(directBytes)} directly, ${size(serverBytes)} through your server`;
+    return 'Through your server';
+}
 /** Whether nothing of a send went to the device that was chosen instead of another. */
 const isNotBegun = ({ progress, record }) => progress === 0 && record.takenBack?.length > 0;
 
@@ -206,7 +211,8 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
     function factsOf(entry) {
         const { send, item } = entry;
         const progress = item ? inbox.progressOf(item) : null;
-        const { route, saved, repeated, problem: held } = (send ? send.how : progress.how ?? item.how) ?? {};
+        const how = (send ? send.how : progress.how ?? item.how) ?? {};
+        const { saved, repeated, problem: held } = how;
         const isMoving = isUnderway(entry);
         const stage = send ? send.stage : isMoving && progress.stage;
         const name = send ? send.record.destinationName : item.senderName;
@@ -216,7 +222,7 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
             stage && ['Now', STAGES[stage] ?? `Waiting for ${name}`],
             [send || isMoving ? 'Started' : item.state === 'saved' ? 'Arrived' : 'Ended', when((send?.record ?? item).at)],
             total > 0 && (isMoving ? [send ? 'Sent' : 'Received', `${size(Math.floor(done))} of ${size(total)}`] : ['Size', size(total)]),
-            route && ['Route', ROUTES[route] ?? route],
+            how.route && ['Route', routeWords(how, name, Boolean(send))],
             saved >= 1000 && ['Compression saved', size(saved)],
             repeated > 0 && [send ? 'Sent again' : 'Fetched again', count(repeated, 'part', 'parts')],
             held && ['Last problem', HELD[held] ?? 'Something went wrong on this device'],

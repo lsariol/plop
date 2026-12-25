@@ -3,6 +3,7 @@
 import { clientName } from '../engine/api.js';
 import { shortId } from '../engine/account.js';
 import { hasDefaults } from '../engine/destinations.js';
+import { canConnect } from '../engine/direct.js';
 import { platformName } from '../engine/platform.js';
 import { $, ask, busy, el, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
 import { CANNOT_RECEIVE, deleteAll } from './inbox.js';
@@ -215,6 +216,14 @@ export function createSettings({ account, introductions, outbox, inbox, tags, pu
     }));
     $('showsWhat').addEventListener('change', () => push.showWhat($('showsWhat').checked));
 
+    // ─── Direct connections ───────────────────────────────────────────────
+
+    function renderConnections() {
+        show($('connections'), canConnect() && account.features.includes('direct'));
+        $('allowsDirect').checked = account.allowsDirect;
+    }
+    $('allowsDirect').addEventListener('change', () => account.allowDirect($('allowsDirect').checked).catch((err) => tell(problem(err))));
+
     // ─── What's kept here ─────────────────────────────────────────────────
 
     function renderReceived() {
@@ -323,6 +332,7 @@ export function createSettings({ account, introductions, outbox, inbox, tags, pu
             renderDevices();
             renderSending();
             renderNotifications();
+            renderConnections();
             renderReceived();
             renderFacts();
         },
