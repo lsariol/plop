@@ -55,7 +55,7 @@ test('whoever removes a phone chooses, and what it kept can be looked at and era
     await here(page, '2 things this device received are still here');
     assert.doesNotMatch(await page.locator('#signInView').innerText(), /erased/);
     for (const store of ['values', 'sends']) {
-        assert.ok(!JSON.stringify(await records(page, store)).includes('signPub'), 'its keys are gone');
+        await until('its keys to be gone', async () => !JSON.stringify(await records(page, store)).includes('signPub'));
     }
     await h.shot(page, 'phone-kept');
     await page.reload();
