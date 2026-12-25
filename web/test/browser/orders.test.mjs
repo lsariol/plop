@@ -181,7 +181,7 @@ for (const seed of seeds) test(`two devices that connect directly send each othe
     }
     h.line.rate = h.line.down_rate = 0;
     for (const page of [phone, laptop]) await page.evaluate(() => { window.storeDelay = 0; });
-    const sentBy = async (page) => (await rows(page)).filter((row) => /To /.test(row));
+    const sentBy = async (page) => (await rows(page)).filter((row) => /To |received it already/.test(row));
     await until('all to be delivered', async () => {
         for (const page of [phone, laptop]) await resumeAll(page);
         return [...await sentBy(phone), ...await sentBy(laptop)].filter((row) => /Delivered/.test(row)).length === films.length;
