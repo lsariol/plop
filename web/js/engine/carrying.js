@@ -20,10 +20,10 @@ export const AGAIN = new DOMException('It starts over.', 'AbortError');
 
 /** One chunk has to wait, or go again with fewer others beside it. The rest goes on. */
 const FOR_NOW = ['rate_limited', 'buffer_full', 'cut_short'];
-/** With these the server takes nothing more, but a direct connection still may. */
 /** The account's storage is full, or too small. The person has to do something about it, so it's asked again only much later. */
 const FULL = ['quota_full', 'too_large'];
 const FULL_WAIT = 5 * 60_000;
+/** With these the server takes nothing more, but a direct connection still may. */
 const ONLY_SERVER = ['unreachable', 'unavailable', 'internal', 'digest_mismatch', 'quota_full', 'too_large'];
 
 /** One round of bringing what's missing. It ends once every piece is on the server or the destination. */
@@ -198,6 +198,7 @@ export class Carrying {
         const hasMore = () => this.#choice.way === 'direct' && (this.#missing.length > 0 || this.#uploads.size > 0);
         while (await link.room(this.largest) && await this.#until(() => isGone() || hasMore())) {
             if (isGone()) return;
+            if (!hasMore()) continue; // the other one took the last piece just now
             const piece = this.#missing.shift() ?? this.#takeBack();
             const { chunk } = piece;
             this.#carried++;

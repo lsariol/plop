@@ -347,6 +347,13 @@ test('more than the server keeps never goes there, and waits for a connection as
     assert.deepEqual([world.uploads.length, world.received.size], [0, PIECES]);
 });
 
+test('a connection may open when a single piece is left', async () => {
+    const world = setUp({ have: Array.from({ length: PIECES - 1 }, (_, n) => n) });
+    world.send.needsDirect = true;
+    await world.begin();
+    assert.deepEqual(world.direct, [PIECES - 1]);
+});
+
 test('while things go directly, a full server is left alone', async () => {
     const world = setUp();
     Object.assign(world, { no: 'quota_full' });
