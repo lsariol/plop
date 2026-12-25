@@ -1,6 +1,7 @@
 // Starts the app and shows the screen that fits.
 
 import { Account } from '../engine/account.js';
+import { Connections } from '../engine/connections.js';
 import { Inbox } from '../engine/inbox.js';
 import { Introductions } from '../engine/introductions.js';
 import { Mover } from '../engine/mover.js';
@@ -30,8 +31,9 @@ import { problem } from './words.js';
 
 const account = new Account();
 const introductions = new Introductions(account);
-const outbox = new Outbox(account);
-const inbox = new Inbox(account);
+const connections = new Connections(account);
+const outbox = new Outbox(account, connections);
+const inbox = new Inbox(account, connections);
 const push = new Push(account);
 const mover = new Mover({ account, inbox, outbox });
 const tags = new Tags({ account, inbox, outbox });

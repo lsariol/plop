@@ -110,7 +110,7 @@ export const sendAll = (sender, lengths, { checks = true } = {}) => sender.page.
     const begun = performance.now();
     let next = 0;
     const work = async () => {
-        while (next < lengths.length && await attempt.room()) {
+        while (next < lengths.length && await attempt.room(known.length)) {
             const chunk = next++;
             if (attempt.has(chunk)) continue;
             if (!await attempt.send(chunk, checks ? contentOf(chunk, lengths[chunk] + 29) : known.subarray(0, lengths[chunk] + 29))) return;

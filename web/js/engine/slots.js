@@ -1,5 +1,5 @@
 /** What isn't bigger than this never waits for what is. */
-const SMALL = 8 * 1024 * 1024;
+export const SMALL = 8 * 1024 * 1024;
 
 /** The rank of what the person sends or gets: small things go first, and what's moved in the background last. */
 export const rankOf = (size, isMove = false) => (isMove ? 2 : size <= SMALL ? 0 : 1);

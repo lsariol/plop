@@ -2,7 +2,7 @@
 
 import { DirectRoute, canConnect } from './direct.js';
 
-/** After a connection couldn't be opened, or broke, its device is left alone for longer each time: most likely it isn't possible at all. */
+/** After a connection couldn't be opened, or broke, its device is left alone for longer each time: most likely it isn't possible at all. If it was ended there, one is. */
 const FIRST_REST = 10_000;
 const LONGEST_REST = 10 * 60_000;
 /** One that lasted this long shows that it's possible. */
@@ -70,13 +70,15 @@ export class Connections extends EventTarget {
         attempt.opened.then((isOpen) => { since = isOpen ? Date.now() : null; });
         attempt.over.then(({ why }) => {
             this.#sending = null;
-            if (why !== 'closed' && !attempt.isDone) this.#rest(destination, since === null ? 0 : Date.now() - since);
+            if (why === 'closed' || attempt.isDone) return;
+            const wasPossible = since !== null && (why === 'ended' || Date.now() - since >= LASTING);
+            this.#rest(destination, wasPossible);
         });
         return attempt;
     }
 
-    #rest(device, lasted) {
-        const before = lasted >= LASTING ? undefined : this.#rests.get(device);
+    #rest(device, wasPossible) {
+        const before = wasPossible ? undefined : this.#rests.get(device);
         const pause = before ? Math.min(before.pause * 2, LONGEST_REST) : FIRST_REST;
         this.#rests.set(device, { pause, until: Date.now() + pause });
     }

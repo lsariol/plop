@@ -1,7 +1,9 @@
 // Made-up WebRTC connections, which find each other in this process, and two devices that know each other.
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { b64 } from '../js/engine/bytes.js';
+import { Connections } from '../js/engine/connections.js';
 import { DirectRoute } from '../js/engine/direct.js';
 import { identityOf } from './keys.js';
 
@@ -182,7 +184,7 @@ export async function endAll() {
     await Promise.all(attempts.splice(0).map((attempt) => attempt.drop()));
     await settle();
 }
-const noted = (attempt) => {
+export const noted = (attempt) => {
     if (attempt) attempts.push(attempt);
     return attempt;
 };
@@ -225,6 +227,53 @@ export function twoDevices() {
         const sending = pair.offer(toSend);
         await offered;
         const receiving = pair.answer(toReceive);
+        await Promise.all([sending.opened, receiving.opened]);
+        return { sending, receiving };
+    };
+    return pair;
+}
+
+/** An account as the app has it, signed in and connected, that trusts one other device. */
+function accountOf(identity, peer) {
+    const account = new EventTarget();
+    Object.assign(account, {
+        id: ACCOUNT, identity, phase: 'ready', connected: true, features: ['direct'], stun: [], allowsDirect: true, trusted: new Set([peer.id]),
+        devices: [{ ...deviceOf(peer), online: true, keysValid: true, capabilities: { direct: true } }],
+        device: (id) => account.devices.find((d) => d.id === id),
+        tell: (type, detail) => account.dispatchEvent(new CustomEvent(type, { detail })),
+        change: (values) => {
+            Object.assign(account, values);
+            account.tell('change');
+        },
+    });
+    return account;
+}
+
+/** Two devices and the server between them. */
+export function pairUp() {
+    const [phone, pc] = [accountOf(identities.sender, identities.destination), accountOf(identities.destination, identities.sender)];
+    const pair = { phone, pc, signals: [], isLost: false };
+    for (const [account, other] of [[phone, pc], [pc, phone]]) {
+        account.events = { send: (event) => {
+            const signal = JSON.parse(JSON.stringify(event));
+            pair.signals.push(signal);
+            if (!pair.isLost) queueMicrotask(() => other.tell('signal', signal));
+        } };
+    }
+    pair.up = new Connections(phone);
+    pair.down = new Connections(pc);
+    pair.offer = (transfer = TRANSFER) => noted(pair.up.offer({ transfer, destination: identities.destination.id, chunks: 20 }));
+    const claimed = new Set();
+    pair.answer = (transfer = TRANSFER) => noted(pair.down.answer({
+        transfer, sender: identities.sender.id, pieces: piecesFor(20), have: [], onChunk: () => {},
+        claimSession: async (session) => !claimed.has(session) && Boolean(claimed.add(session)),
+    }));
+    /** Opens a connection. */
+    pair.open = async (transfer = TRANSFER) => {
+        const offered = new Promise((resolve) => { pair.down.addEventListener('offer', resolve, { once: true }); });
+        const sending = pair.offer(transfer);
+        assert.deepEqual((await offered).detail, { transfer, from: identities.sender.id });
+        const receiving = pair.answer(transfer);
         await Promise.all([sending.opened, receiving.opened]);
         return { sending, receiving };
     };

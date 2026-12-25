@@ -3,72 +3,18 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test as nodeTest } from 'node:test';
 
 import { Connections } from '../js/engine/connections.js';
-import { ACCOUNT, FakeConnection, TRANSFER, deviceOf, identities, piecesFor, sealedOf, settle, until } from './direct-fakes.js';
+import { FakeConnection, TRANSFER, endAll, identities, noted, pairUp, sealedOf, settle, until } from './direct-fakes.js';
 
 const test = (name, act) => nodeTest(name, { timeout: 60_000 }, act);
 const OTHER = 'EBESExQVFhcYGRobHB0eHw';
-let ends;
-
-/** An account as the app has it, signed in and connected, that trusts one other device. */
-function accountOf(identity, peer) {
-    const account = new EventTarget();
-    Object.assign(account, {
-        id: ACCOUNT, identity, phase: 'ready', connected: true, features: ['direct'], stun: [], allowsDirect: true, trusted: new Set([peer.id]),
-        devices: [{ ...deviceOf(peer), online: true, keysValid: true, capabilities: { direct: true } }],
-        device: (id) => account.devices.find((d) => d.id === id),
-        tell: (type, detail) => account.dispatchEvent(new CustomEvent(type, { detail })),
-        change: (values) => {
-            Object.assign(account, values);
-            account.tell('change');
-        },
-    });
-    return account;
-}
-
-/** Two devices and the server between them. */
-function pairUp() {
-    const [phone, pc] = [accountOf(identities.sender, identities.destination), accountOf(identities.destination, identities.sender)];
-    const pair = { phone, pc, signals: [], isLost: false };
-    for (const [account, other] of [[phone, pc], [pc, phone]]) {
-        account.events = { send: (event) => {
-            const signal = JSON.parse(JSON.stringify(event));
-            pair.signals.push(signal);
-            if (!pair.isLost) queueMicrotask(() => other.tell('signal', signal));
-        } };
-    }
-    pair.up = new Connections(phone);
-    pair.down = new Connections(pc);
-    const noted = (attempt) => {
-        if (attempt) ends.push(attempt);
-        return attempt;
-    };
-    pair.offer = (transfer = TRANSFER) => noted(pair.up.offer({ transfer, destination: identities.destination.id, chunks: 20 }));
-    const claimed = new Set();
-    pair.answer = (transfer = TRANSFER) => noted(pair.down.answer({
-        transfer, sender: identities.sender.id, pieces: piecesFor(20), have: [], onChunk: () => {},
-        claimSession: async (session) => !claimed.has(session) && Boolean(claimed.add(session)),
-    }));
-    /** Opens a connection. */
-    pair.open = async (transfer = TRANSFER) => {
-        const offered = new Promise((resolve) => { pair.down.addEventListener('offer', resolve, { once: true }); });
-        const sending = pair.offer(transfer);
-        assert.deepEqual((await offered).detail, { transfer, from: identities.sender.id });
-        const receiving = pair.answer(transfer);
-        await Promise.all([sending.opened, receiving.opened]);
-        return { sending, receiving };
-    };
-    return pair;
-}
 
 beforeEach(() => {
-    ends = [];
     FakeConnection.reset();
     globalThis.RTCPeerConnection = FakeConnection;
     mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
 });
 afterEach(async () => {
-    await Promise.all(ends.map((attempt) => attempt.drop()));
-    await settle();
+    await endAll();
     mock.timers.reset();
 });
 
@@ -86,8 +32,7 @@ test('a second sender is told at once that there is no room', async () => {
     const pair = pairUp();
     const { receiving } = await pair.open();
     const more = new Connections(pair.phone); // as from another tab
-    const second = more.offer({ transfer: OTHER, destination: identities.destination.id, chunks: 20 });
-    ends.push(second);
+    const second = noted(more.offer({ transfer: OTHER, destination: identities.destination.id, chunks: 20 }));
     await until(() => pair.signals.some(({ kind, transfer_id: id }) => kind === 'offer' && id === OTHER));
     await settle();
     assert.equal(pair.answer(OTHER), null);
@@ -187,6 +132,18 @@ test('one that lasted for a while starts anew with a short rest', async () => {
         mock.timers.tick(lasts === 61 ? 10_000 : 600_000);
     }
     assert.ok(pair.offer());
+});
+
+test('ended there again and again, as when a person pauses, the rest stays short', async () => {
+    const pair = pairUp();
+    for (let i = 0; i < 4; i++) {
+        const { sending, receiving } = await pair.open();
+        receiving.close();
+        assert.equal((await sending.over).why, 'ended');
+        await settle();
+        assert.equal(pair.offer(), null);
+        mock.timers.tick(10_000);
+    }
 });
 
 test('one that the destination ended since it has everything is no failure', async () => {
