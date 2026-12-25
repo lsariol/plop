@@ -410,6 +410,7 @@ export class Account extends EventTarget {
         try {
             await this.#alone(async () => {
                 if (session !== this.#session) return;
+                if (keepsReceived) this.signedOutWhy = why; // else it says that all was erased, which takes a moment
                 this.#enter('signed-out');
                 await this.#forget(keepsReceived);
                 this.signedOutWhy = why;
