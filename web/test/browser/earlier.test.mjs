@@ -60,12 +60,14 @@ test('back to v0.7.0 with something half received directly, and forth again: it 
     const { phone, laptop } = await twoBrowsers();
     const film = fileOf('film.bin', 100 * MB);
     await laptop.evaluate(() => { window.storeDelay = 400; });
+    h.line.rate = 2e6; // it isn't done before there's a connection
     await sendTo(phone, 'Laptop', [film]);
     await go(phone, 'activity');
     await until('some of it to be there directly', async () => (await records(laptop, 'received'))[0]?.directBytes > 20 * MB);
     await serve(V070);
     await reopen(laptop, '0.7.0');
     // The sender still has this version open, and brings the rest to the server.
+    h.line.rate = 0;
     await shows(phone, 'film.bin', /Delivered/);
     assert.ok(await holds(laptop, film));
     await shows(laptop, 'film.bin', /Received/);
