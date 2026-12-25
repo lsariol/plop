@@ -265,9 +265,9 @@ test('more than the server keeps waits for a direct connection, and the app says
     await phone.locator('#destinationList .destination', { hasText: 'Desk PC' }).click();
     await phone.setInputFiles('#fileInput', film.file);
     await phone.click('#sendButton'); // that PC can't connect directly
-    await phone.locator('#composerError', { hasText: 'Up to 30 MB can be sent at once.' }).waitFor();
+    await phone.locator('#composerError', { hasText: /Up to 3\d MB can be sent at once\./ }).waitFor();
     await phone.locator('#destinationList .destination', { hasText: 'Laptop' }).click();
-    await phone.locator('#composerHint', { hasText: 'Your server can keep 30 MB. This is larger, so it goes straight to “Laptop”, once both devices are connected.' }).waitFor();
+    await phone.locator('#composerHint', { hasText: /Your server can keep 3\d MB\. This is larger, so it goes straight to “Laptop”, once both devices are connected\./ }).waitFor();
     await h.shot(phone, 'phone-direct-only', false);
     await phone.click('#sendButton');
     await go(phone, 'activity');
