@@ -271,7 +271,7 @@ export class Inbox extends EventTarget {
 
     async start() {
         await this.load();
-        this.canReceive = (await capabilities()).receive;
+        this.canReceive = (await capabilities(this.account)).receive;
         this.changed();
         if (this.account.connected) this.#connected();
     }
@@ -304,7 +304,7 @@ export class Inbox extends EventTarget {
 
     /** Whatever kept this browser from receiving may be over. */
     async #lookAgain() {
-        this.canReceive = (await capabilities()).receive;
+        this.canReceive = (await capabilities(this.account)).receive;
         if (!this.canReceive) return;
         this.changed();
         if (this.account.connected) this.#connected();

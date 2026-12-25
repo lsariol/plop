@@ -13,6 +13,10 @@ import { withoutList } from './tag-list.js';
 import { lostWithout, makeStatement, statementIsValid, statementKey, trustedBy } from './trust.js';
 
 const KEYS_LOCK = 'plop-keys';
+/** Tells the other tabs whether direct connections are allowed. */
+const DIRECT_CHANNEL = 'plop-direct';
+/** Under this it's kept that the person turned direct connections off. */
+const NO_DIRECT = 'noDirect';
 
 const SIGN_IN_PATHS = { password: '/auth/login', invite: '/auth/register', reset: '/auth/reset', code: '/auth/join', link: '/auth/join' };
 
@@ -28,8 +32,8 @@ export function shortId(id) {
 /**
  * Dispatches "change" whenever something shown may have changed, "connected" each time it's in touch
  * with the server again, "displaced" when another tab took over the connection, "forgotten" when its
- * data was erased, "replaced" when another tab changed its keys, and "transfer", "pairing" and "tags" for
- * those events.
+ * data was erased, "replaced" when another tab changed its keys, "online" when another device connected, and
+ * "transfer", "pairing", "tags" and "signal" for those events.
  */
 export class Account extends EventTarget {
     phase = 'starting'; // then 'signed-out', 'waiting' or 'ready'
@@ -47,6 +51,8 @@ export class Account extends EventTarget {
     statements = new Map();
     notices = [];
     features = []; // what the server can do beyond the basics
+    stun = []; // servers that tell a device its own address
+    allowsDirect = true; // whether files may go straight between this device and others
     kept = null; // whose Inbox stayed here ({id, username}) after this device was removed, until it's trusted again
     mayErase = async () => false; // asks before another account's sign-in erases what's in the Inbox
 
@@ -57,9 +63,11 @@ export class Account extends EventTarget {
     #askFeatures = true;
     #loading = null;
     #loadAgain = false;
+    #others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(DIRECT_CHANNEL) : null;
 
     constructor() {
         super();
+        this.#others?.addEventListener('message', ({ data }) => this.#setDirect(data));
         this.events = new EventStream({
             onConnected: () => {
                 this.#askFeatures = true; // it may be a newer server, or an older one
@@ -113,6 +121,7 @@ export class Account extends EventTarget {
     async start() {
         const [keys, saved, kept] = await Promise.all(['keys', 'account', 'kept'].map((key) => database.get(key)));
         this.kept = (!saved?.trusted && kept) || null;
+        this.allowsDirect = !await database.get(NO_DIRECT);
         if (keys) {
             try {
                 this.identity = await openKeys(keys).catch(async () => openKeys(await database.get('keys')));
@@ -249,7 +258,7 @@ export class Account extends EventTarget {
                 this.identity ??= await this.#newIdentity();
                 this.id = account;
                 const { device } = await request('POST', '/devices', {
-                    kind: 'web', platform: platform(), name, capabilities: await capabilities(),
+                    kind: 'web', platform: platform(), name, capabilities: await capabilities(this),
                     ...await this.identity.statement(account), challenge, proof: await this.identity.proof(account, challenge),
                 });
                 return device;
@@ -331,6 +340,7 @@ export class Account extends EventTarget {
         this.identity = this.id = this.info = null;
         this.username = '';
         this.storageFull = false;
+        this.allowsDirect = true;
         this.devices = [];
         this.trusted = new Set();
         this.statements = new Map();
@@ -433,12 +443,14 @@ export class Account extends EventTarget {
                 const d = this.device(message.device_id);
                 if (d) d.online = message.online;
                 this.changed();
+                if (message.online) this.dispatchEvent(new CustomEvent('online', { detail: message.device_id }));
                 if (this.#loading) this.refresh(); // the list on its way may be from before this
                 break;
             }
             case 'transfer':
             case 'pairing':
             case 'tags':
+            case 'signal':
                 this.dispatchEvent(new CustomEvent(message.type, { detail: message }));
                 break;
         }
@@ -482,7 +494,8 @@ export class Account extends EventTarget {
         if (devices.some((d) => d.id === this.me && d.state === 'pending')) return this.#refused('not_trusted');
 
         if (this.#askFeatures) {
-            this.features = (await this.call('GET', '/server')).features ?? [];
+            const { features = [], stun = [] } = await this.call('GET', '/server');
+            Object.assign(this, { features, stun });
             this.#askFeatures = false;
         }
         await this.addStatements(statements);
@@ -492,15 +505,17 @@ export class Account extends EventTarget {
         await this.#noticePassword(info);
         await this.#keep({ devices: this.devices, info });
         this.changed();
-        this.#tellCapabilities().catch((err) => {
-            if (!(err instanceof ApiError)) throw err; // else the next look tries again
-        });
+        this.#tellCapabilities();
     }
 
     /** A new version of this app, or of the browser, can do other things than the one that registered. */
     async #tellCapabilities() {
-        const now = await capabilities();
-        if (this.own && !sameCapabilities(this.own.capabilities, now)) await this.call('PUT', '/devices/self/capabilities', now);
+        const now = await capabilities(this);
+        if (this.phase !== 'ready' || !this.own || sameCapabilities(this.own.capabilities, now)) return;
+        this.own.capabilities = now; // so that changing it back meanwhile is told too
+        await this.call('PUT', '/devices/self/capabilities', now).catch((err) => {
+            if (!(err instanceof ApiError)) throw err; // else the next look tries again
+        });
     }
 
     /** Takes over the newest statements, or fails without a connection. */
@@ -705,6 +720,20 @@ export class Account extends EventTarget {
             }
         }
         this.#enter('signed-out');
+    }
+
+    /** Whether files may go straight between this device and others. */
+    async allowDirect(allows) {
+        this.#setDirect(allows);
+        this.#others?.postMessage(allows);
+        if (allows) await database.remove(NO_DIRECT);
+        else await database.set(NO_DIRECT, true);
+        await this.#tellCapabilities();
+    }
+
+    #setDirect(allows) {
+        this.allowsDirect = allows;
+        this.changed();
     }
 
     async changePassword(password) {

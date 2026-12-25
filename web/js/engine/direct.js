@@ -293,6 +293,11 @@ class Sending extends Attempt {
         return this.rules.has.has(chunk);
     }
 
+    /** Whether the destination has all of them. */
+    get isDone() {
+        return this.rules.has.size === this.rules.chunks;
+    }
+
     async #begin() {
         await null; // whoever began this gets to know it first
         if (this.isOver || !this.checkTrust()) return;
