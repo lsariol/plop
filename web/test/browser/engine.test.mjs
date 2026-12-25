@@ -15,13 +15,14 @@ before(() => h.setup());
 after(h.teardown);
 beforeEach(() => { h.complaints.length = 0; });
 afterEach(async () => {
+    const complaints = [...h.complaints];
     h.restore();
     Object.assign(h.line, { rate: 0, down_rate: 0, total: 0, onChunk: null, onAny: null, quiet: false, requests: [] });
-    // WebKit writes this itself when the other end closes while something is being sent.
-    assert.deepEqual(h.complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')), []);
     for (const c of h.browser.contexts()) await c.close();
     await endAll();
     fs.rmSync('/tmp/files', { recursive: true, force: true });
+    // WebKit writes this itself when the other end closes while something is being sent.
+    assert.deepEqual(complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')), []);
 });
 
 /** Without looking for the button's place first, which scrolls the panes when the row is just being drawn again. */
@@ -53,7 +54,10 @@ const hurry = (page) => page.evaluate(() => { window.storeDelay = window.readDel
 
 /** Waits until all of it arrived, whole. Returns what the PC says about it. */
 async function arrives(way, { pc, phone, film }) {
-    const there = await pc.sees(film.name, 'delivered', isDelivered);
+    const there = await pc.sees(film.name, 'delivered', isDelivered).catch(async (err) => {
+        const row = await activity(phone, film.name).innerText({ timeout: h.PATIENCE }).catch(() => 'nothing');
+        throw new Error(`${err.message}; the phone shows ${JSON.stringify(row)} and wrote ${JSON.stringify(h.complaints)}`);
+    });
     await shows(phone, film.name, way === 'up' ? /Delivered/ : /Received/);
     if (way === 'up') assert.equal(await hashOf(there.files[0].path), film.sha256);
     else assert.ok(await holds(phone, film));
@@ -170,16 +174,25 @@ for (const way of ['up', 'down']) {
     });
 }
 
-test('more than the server keeps goes to the PC directly', async () => {
-    const { pc, phone } = await pcAndPhone();
+for (const way of ['up', 'down']) test(`more than the server keeps goes directly ${way === 'up' ? 'to the PC' : 'to the phone'}, once both are there`, async () => {
+    const { pc, phone, me } = await pcAndPhone();
     h.plop('limits', pc.username, '--waiting', '30MB');
+    h.hangUp(); // each hears of it when it connects again
     await phone.reload();
     await isOnline(phone, 2);
+    await until('the PC to know', async () => (await pc.look()).sending.most_bytes < 100 * MB);
     const film = fileOf('film.bin', 60 * MB);
     h.line.requests = [];
-    await sendTo(phone, 'Desk PC', [film]);
+    if (way === 'up') await sendTo(phone, 'Desk PC', [film]);
+    else {
+        await phone.goto('about:blank');
+        await pc.send(me, film);
+        await pc.sees('film.bin', 'waiting', ({ stage }) => stage !== 'moving');
+        await phone.goto(`${h.ORIGIN}/app`);
+        await phone.locator('#tabs').waitFor();
+    }
     await go(phone, 'activity');
-    assert.equal((await arrives('up', { pc, phone, film })).route, 'direct');
+    assert.equal((await arrives(way, { pc, phone, film })).route, 'direct');
     assert.equal(h.line.requests.some((r) => /^PUT .*chunks/.test(r)), false);
 });
 
