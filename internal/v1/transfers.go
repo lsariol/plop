@@ -89,7 +89,7 @@ func (s *Server) transfersChanged(transfers ...storage.Transfer) {
 func (s *Server) transfersEnded(ctx context.Context, ended ...storage.Transfer) {
 	for _, t := range ended {
 		s.hub.forgetTransfer(connKey{t.Account, t.Destination}, t.ID)
-		s.log.InfoContext(ctx, "transfer ended", "transfer_id", t.ID.String(), "state", t.State, "reason", t.Reason,
+		s.log.InfoContext(ctx, "transfer ended", "transfer_id", t.ID.String(), "state", t.State, "reason", t.Reason, "route", t.Taken(),
 			"duration_ms", t.FinishedAt.Sub(t.CreatedAt).Milliseconds())
 	}
 	s.transfersChanged(ended...)

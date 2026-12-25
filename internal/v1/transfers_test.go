@@ -1061,12 +1061,12 @@ func TestOlderSendsAreRemoved(t *testing.T) {
 	b.receiveAll(o.id())
 }
 
-func TestEndedTransfersAreTimed(t *testing.T) {
+// newServerWithEnds is a server, and what it logs about the end of a transfer.
+func newServerWithEnds(t *testing.T) (*server, func(*outgoing) string) {
 	var logged strings.Builder
 	log, mu := newTextLog(&logged)
 	s := newServer(t, func(c *v1.Config) { c.Log = log })
-	a, b := s.pair()
-	ended := func(o *outgoing) string {
+	return s, func(o *outgoing) string {
 		t.Helper()
 		mu.Lock()
 		defer mu.Unlock()
@@ -1078,6 +1078,74 @@ func TestEndedTransfersAreTimed(t *testing.T) {
 		t.Fatal("the end isn't logged")
 		return ""
 	}
+}
+
+func TestTheRouteIsLogged(t *testing.T) {
+	s, ended := newServerWithEnds(t)
+	a, b := s.pair()
+	open := func(direct bool, uploaded ...int) *outgoing {
+		t.Helper()
+		o := a.seal(b, someFiles())
+		o.create["direct"] = direct
+		o.open()
+		for _, n := range uploaded {
+			o.put(n).ok(204, nil)
+		}
+		return o
+	}
+	deliver := func(o *outgoing) {
+		t.Helper()
+		in := b.receive(o.id())
+		in.report([2]int{0, len(o.chunks) - 1}).ok(200, nil)
+		o.complete().ok(200, nil)
+		in.receipt("delivered", "").ok(200, nil)
+	}
+	all := []int{}
+	for n := range a.seal(b, someFiles()).chunks {
+		all = append(all, n)
+	}
+	direct, both, server, fellBack := open(true), open(true, 2, 0), open(false, all...), open(true, all...)
+	// The sender's own count comes too late for the log, and isn't needed.
+	for _, o := range []*outgoing{direct, both, server, fellBack} {
+		deliver(o)
+	}
+	canceled := open(true)
+	b.receive(canceled.id()).report([2]int{0, 1}).ok(200, nil)
+	untouched, message := open(true), a.seal(b, content{text: "x"}).send()
+	for _, o := range []*outgoing{canceled, untouched} {
+		a.do("POST", o.path("cancel"), nil).ok(200, nil)
+	}
+	b.receiveAll(message.id())
+	for _, c := range []struct {
+		o    *outgoing
+		want string
+	}{{direct, "direct"}, {both, "both"}, {server, "server"}, {fellBack, "server"}, {canceled, "direct"}, {untouched, "server"}, {message, "server"}} {
+		if line := ended(c.o); !strings.Contains(line, " route="+c.want+" ") {
+			t.Errorf("%q, want the route %s", line, c.want)
+		}
+	}
+}
+
+func TestOnlyTheSenderSetsTheRoute(t *testing.T) {
+	s := newServer(t)
+	a, b := s.pair()
+	o := a.seal(b, content{text: "x"}).send()
+	long := object{"direct": strings.Repeat("x", 4<<10)}
+	for _, bad := range []any{"direct", nil, []int{1}, long} {
+		a.do("PATCH", o.path(), object{"route": bad}).refused(400, "invalid_request")
+	}
+	b.do("PATCH", o.path(), object{"route": object{"direct": 1}}).refused(403, "forbidden")
+	s.addByQR(a).do("PATCH", o.path(), object{"route": object{"direct": 1}}).refused(404, "not_found")
+	b.receiveAll(o.id())
+	// It's counted once everything is over, too.
+	if got := a.do("PATCH", o.path(), object{"route": object{"direct": 1, "server": 2}}).transfer(); got.State != "delivered" || got.Route["server"] != float64(2) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestEndedTransfersAreTimed(t *testing.T) {
+	s, ended := newServerWithEnds(t)
+	a, b := s.pair()
 	took := func(o *outgoing, from, to int) {
 		t.Helper()
 		line := ended(o)

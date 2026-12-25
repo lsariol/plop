@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { b64, randomBytes, utf8, wellFormed } from '../js/engine/bytes.js';
+import { b64, concat, randomBytes, utf8, wellFormed } from '../js/engine/bytes.js';
 import * as content from '../js/engine/content.js';
 import { keysAreValid, makeKeys, openKeys } from '../js/engine/keys.js';
 import { lostWithout, trustedBy } from '../js/engine/trust.js';
@@ -58,6 +58,13 @@ test('a piece is compressed only when that helps', async () => {
     assert.equal((await content.encodePiece(text, false))[0], 0);
     const noise = randomBytes(1000);
     assert.deepEqual(await content.encodePiece(noise, true), new Uint8Array([0, ...noise]));
+
+    // Big pieces are tried first: noise with a little text at the front isn't worth it, text with a little noise is.
+    const big = concat(...Array.from({ length: 5 }, () => randomBytes(60_000)));
+    big.fill(32, 0, 60_000);
+    assert.equal((await content.encodePiece(big, true))[0], 0);
+    big.fill(32, 60_000, 280_000);
+    assert.equal((await content.encodePiece(big, true))[0], 1);
 
     assert.ok(content.worthCompressing({ name: 'notes.txt', type: 'text/plain' }));
     assert.ok(content.worthCompressing({ name: 'drawing.svg', type: 'image/svg+xml' }));

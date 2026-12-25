@@ -88,36 +88,34 @@ export function createPictures({ inbox }) {
     const pictureSlot = new Slots(1);
     const videoSlot = new Slots(1);
 
-    async function make(item, index) {
-        const name = `${index}.small`;
+    async function make({ id }, file) {
+        const name = `${file.number}.small`;
         try {
-            const kept = await fileOf(item.id, name);
+            const kept = await fileOf(id, name);
             if (kept.size > 0) return URL.createObjectURL(new Blob([kept], { type: 'image/jpeg' }));
         } catch { /* it wasn't made yet */ }
-        const file = item.files[index];
         const ofVideo = isVideo(file);
         if (!ofVideo && file.size > LARGEST_FILE) return null;
-        const slot = ofVideo ? videoSlot : pictureSlot;
-        await slot.take();
+        const give = await (ofVideo ? videoSlot : pictureSlot).take();
         try {
-            const full = new Blob([await fileOf(item.id, index)], { type: safeType(file) });
+            const full = new Blob([await fileOf(id, file.number)], { type: safeType(file) });
             const small = await toBlob(await draw(full, (width, height) => SIDE / Math.min(width, height), ofVideo ? loadFrame : loadPicture), 'image/jpeg', 0.8);
-            inbox.keepBeside(item.id, name, new Uint8Array(await small.arrayBuffer())).catch(() => {}); // it's made again next time
+            inbox.keepBeside(id, name, new Uint8Array(await small.arrayBuffer())).catch(() => {}); // it's made again next time
             return URL.createObjectURL(small);
         } catch {
             return null;
         } finally {
-            slot.give();
+            give();
         }
     }
 
     return {
         /** The address of a file's small picture, or null if there can't be one. */
-        small(item, index) {
+        small(item, file) {
             if (!made.has(item.id)) made.set(item.id, new Map());
             const own = made.get(item.id);
-            if (!own.has(index)) own.set(index, make(item, index));
-            return own.get(index);
+            if (!own.has(file.number)) own.set(file.number, make(item, file));
+            return own.get(file.number);
         },
         /** Lets go of the pictures of everything that isn't shown any more. */
         keepOnly(ids) {

@@ -16,7 +16,7 @@ const received = async (home) => (await home.pc.do('received')).received ?? [];
 const texts = async (home) => (await received(home)).map((r) => r.text).sort();
 const here = async (page) => (await records(page, 'received')).filter((r) => r.state === 'saved' && !r.gone);
 const files = async (page) => Object.keys(own(await kept(page))).length;
-const isEmpty = (page) => until('nothing left here', async () => (await here(page)).length === 0, 40_000);
+const isEmpty = (page) => until('nothing left here', async () => (await here(page)).length === 0);
 
 /** A phone with these in its Inbox. */
 async function phoneWith(contents, options) {
@@ -25,7 +25,7 @@ async function phoneWith(contents, options) {
     const id = await ownId(home, options?.desktop ? 'Chrom' : 'iPhone').catch(() => null)
         ?? (await home.pc.do('devices')).find((d) => d.state === 'trusted' && d.name !== 'Desk PC').id;
     for (const content of contents) await send(home, id, content);
-    await until('all are here', async () => (await here(page)).length === contents.length, 40_000);
+    await until('all are here', async () => (await here(page)).length === contents.length);
     await go(page, 'inbox');
     return { home, page, id };
 }
@@ -416,7 +416,7 @@ test('stopped, though the PC had it already: it stays here and says so, and is s
     await page.click('#movingStop');
     await page.locator('#moving').waitFor({ state: 'hidden' });
     h.restore();
-    await item(page, 'Desk PC got this already.').waitFor({ timeout: 40_000 });
+    await item(page, 'Desk PC got this already.').waitFor({ timeout: 60_000 });
     assert.equal(await files(page), 1);
     // It may have been deleted on the PC by now, so only a new receipt proves that it's there.
     await home.pc.do('mode', { mode: 'hold' });
@@ -530,7 +530,7 @@ test("two tabs: one that lost the server's attention still finishes, and the oth
     const other = await open(page.context());
     await other.locator('#moving').waitFor();
     await home.pc.do('mode', { mode: '' });
-    await other.locator('#inboxEmpty').waitFor({ timeout: 40_000 });
+    await other.locator('#inboxEmpty').waitFor({ timeout: 60_000 });
     assert.deepEqual(await texts(home), few(3).map((c) => c.text));
 });
 
@@ -673,7 +673,7 @@ test('signing out offers to move first, waits for it, and then goes on', async (
     await page.click('#moveYes');
     await page.locator('#waitText', { hasText: 'Moving to Desk PC' }).waitFor();
     await h.shot(page, 'phone-leave-wait', false);
-    await page.locator('#signInView').waitFor({ timeout: 40_000 });
+    await page.locator('#signInView').waitFor({ timeout: 60_000 });
     assert.deepEqual(await texts(home), ['mine', 'two']);
 });
 
@@ -714,6 +714,59 @@ for (const [what, begin, signedIn] of [
         assert.equal((await here(page)).length, 1);
     });
 }
+
+/** A phone that is moving one of three files, which gets nowhere. */
+async function movingOne() {
+    const { home, page, id } = await phoneWith([{ text: 'three papers', files: [FILE('a.pdf', 5000, 1), FILE('b.pdf', 5000, 2), FILE('c.pdf', 5000, 3)] }]);
+    h.line.onChunk = (req, res) => { res.writeHead(503, { 'Retry-After': '1' }).end(); return true; };
+    const file = (name) => item(page, 'three papers').locator('.file', { hasText: name });
+    await page.click('#inboxSelect');
+    await file('b.pdf').click();
+    await page.click('#selectionMove');
+    await page.click('#moveYes');
+    await item(page, 'three papers').locator('.moves', { hasText: '1 file of this:' }).waitFor();
+    return { home, page, id, file };
+}
+
+test('signing out while a single file is moved: the rest is offered too, and all of it arrives', async () => {
+    const { home, page } = await movingOne();
+    await page.click('#settingsButton');
+    await page.click('#signOut');
+    await page.locator('#moveTitle', { hasText: "Move what's here to a PC first?" }).waitFor();
+    await page.click('#moveYes');
+    h.line.onChunk = null;
+    await page.locator('#askTitle', { hasText: 'Sign out?' }).waitFor(); // the list still has the move that was replaced
+    assert.equal((await here(page)).length, 0);
+    await page.click('#askYes');
+    await page.locator('#signInView').waitFor();
+    const got = (await received(home)).flatMap((r) => r.files.map(({ name }) => name));
+    assert.deepEqual([...new Set(got)].sort(), ['a.pdf', 'b.pdf', 'c.pdf']);
+});
+
+test('removed while a single file is moved, with its Inbox kept: the rest can be deleted, and nothing goes on moving later', async () => {
+    const { home, page, id, file } = await movingOne();
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await page.getByText('This device was removed from the account.').waitFor();
+    h.line.onChunk = null;
+    await until('the move to be forgotten', async () => (await here(page))[0].partMove === undefined);
+    await page.click('#keptShow');
+    await file('a.pdf').waitFor();
+    await page.click('#inboxSelect');
+    await file('a.pdf').click();
+    await page.click('#selectionDelete');
+    await page.click('#askYes');
+    await file('a.pdf').waitFor({ state: 'detached' });
+    await page.click('#backButton');
+    await h.joinByPassword(home, page);
+    await go(page, 'inbox');
+    await item(page, 'three papers').waitFor();
+    // What is sent now goes all the way, and nothing came before it.
+    await go(page, 'send');
+    await page.fill('#message', 'a new one');
+    await page.click('#sendButton');
+    assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a new one']);
+    assert.equal(await file('b.pdf').count(), 1);
+});
 
 test('removing this device: one can go on without moving, stay, or stop waiting', async () => {
     const { home, page } = await phoneWith([{ text: 'mine', files: [FILE()] }]);

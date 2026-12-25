@@ -2,12 +2,14 @@
 
 import { find, isEmptyQuery, tagKey } from '../engine/finding.js';
 import { findLinks } from '../engine/links.js';
+import { isMoving, isWhole, pick } from '../engine/parts.js';
 import { isPicture, isVideo, titleOf } from '../engine/summary.js';
 import { nameKey } from '../engine/tag-list.js';
-import { $, announce, ask, busy, el, icon, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
+import { $, announce, ask, busy, closeByTapBeside, el, icon, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
 import { createHanding } from './handing.js';
 import { createPictures } from './pictures.js';
 import { createTagField, label } from './tagfield.js';
+import { toastText } from './toast.js';
 import { count, moment, names, problem, size, when } from './words.js';
 
 /** What's shown at first, of everything and of one item. The rest comes on request. */
@@ -17,7 +19,6 @@ const FILES = 5;
 /** Longer texts are cut short until they're opened. */
 const LONG_TEXT = 700;
 const LONG_LINES = 12;
-const SAID_FOR = 2_000;
 /** How many things are named before some are deleted. */
 const NAMED = 3;
 /** An ending that says what a file is. Anything longer is part of its name. */
@@ -33,7 +34,7 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     const pictures = createPictures({ inbox });
     const handing = createHanding({ onReady: () => render() });
     const fresh = new Set(); // what wasn't seen before the Inbox came to the front
-    const selected = new Set();
+    const selected = new Map(); // by ID, which parts of a thing are picked: {text, files}
     let selecting = false;
     let shownItems = ITEMS;
     let searching = false;
@@ -42,35 +43,35 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
 
     // ─── One item ─────────────────────────────────────────────────────────
 
-    const button = (text, label, act, kind = 'quiet') => el('button', {
-        type: 'button', className: `button small ${kind}`, 'aria-label': label, onclick: ({ currentTarget }) => run(currentTarget, act),
-    }, text);
+    /** A button that runs its own `act`, which changes with what the thing still has. */
+    const button = ({ name, label: spoken, kind = 'quiet' }) => el('button', {
+        type: 'button', className: `button small ${kind}`, 'aria-label': spoken, onclick: ({ currentTarget }) => run(currentTarget, currentTarget.act),
+    }, name);
 
-    /** Runs what a button does. A problem is told in the item, or in the open dialog. */
-    async function run(from, act) {
-        const place = from.closest('dialog')?.querySelector('.error') ?? from.closest('.item')?.querySelector('.error') ?? $('inboxError');
-        await busy(from, async () => {
-            setError(place, null);
-            try {
-                if (await act() !== 'copied') return;
-                const { textContent: before } = from;
-                setText(from, 'Copied');
-                announce('Copied');
-                setTimeout(() => setText(from, before), SAID_FOR);
-            } catch (err) {
-                setError(place, whatWentWrong(err));
-            }
+    /** Shows what can be done as buttons: {name, act}, with a `key` where two have the same name. What would take fewer things at once can't be pressed. */
+    function renderButtons(list, actions) {
+        updateList(list, actions, ({ key, name }) => key ?? name, button, (element, { act, isTooMuch }) => {
+            element.act = act;
+            element.disabled = Boolean(element.isRunning || isTooMuch);
         });
     }
 
-    const copyText = async (text) => {
-        await handing.copyText(text);
-        return 'copied';
-    };
-    const copyPicture = async (file) => {
-        await handing.copyPicture(file);
-        return 'copied';
-    };
+    /** Runs what a button does, and says what came of it. A problem is told in the item, or in the open dialog. */
+    async function run(from, act) {
+        const place = from.closest('dialog, #selection, .item')?.querySelector('.error') ?? $('inboxError');
+        await busy(from, async () => {
+            from.isRunning = true;
+            setError(place, null);
+            try {
+                const outcome = await act();
+                if (outcome?.text) toastText(outcome.text, outcome.isDone);
+            } catch (err) {
+                setError(place, whatWentWrong(err));
+            } finally {
+                from.isRunning = false;
+            }
+        });
+    }
 
     /** A text as it was written, with its web addresses as links. */
     const linked = (text) => findLinks(text).map((part) => (part.link
@@ -85,9 +86,15 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     const makeLink = (address) => el('a', { className: 'link-card', href: address, target: '_blank', rel: 'noopener noreferrer' },
         icon('link'), el('span', { className: 'row-main' }, el('strong', {}, new URL(address).host.replace(/^www\./, '')), el('span', { className: 'address', dir: 'ltr' }, address)));
 
+    /** The message with what's in it to tap. A mark beside it picks it alone, if there's more to pick. */
     function makeText(item) {
         const address = onlyLink(item);
-        if (address) return [makeLink(address)];
+        return el('div', { className: 'item-message', 'data-part': 'text' },
+            el('div', { className: 'message-body' }, ...(address ? [makeLink(address)] : makeWords(item))),
+            el('button', { type: 'button', className: 'pick-message', 'aria-label': 'Select the message', hidden: true }, mark()));
+    }
+
+    function makeWords(item) {
         const isLong = item.text.length > LONG_TEXT || item.text.split('\n').length > LONG_LINES;
         const text = el('p', { className: 'item-text', dir: 'auto' });
         const showShort = () => {
@@ -119,50 +126,130 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         }
     }, { root: $('inboxView'), rootMargin: '400px 0px' });
 
+    const mark = () => el('span', { className: 'mark', hidden: true }, icon('check'));
+
+    /** What a picture's button is called: it opens the file, or picks it. */
+    const nameOf = (file) => `${selecting ? 'Select' : isVideo(file) ? 'Open the video' : 'Open'} ${file.name}`;
+
     /** A photo, or a video with a play mark on one of its first frames. Without a picture there's its name. */
-    function makePicture(item, index) {
-        const file = item.files[index];
+    function makePicture(item, file) {
         const ofVideo = isVideo(file);
-        const tile = el('button', { type: 'button', className: 'picture', 'aria-label': `${ofVideo ? 'Open the video' : 'Open'} ${file.name}`, onclick: () => openFile(item, index) }, icon(ofVideo ? 'video' : 'picture'));
+        const tile = el('button', { type: 'button', className: 'picture', 'data-part': String(file.number), 'aria-label': nameOf(file), onclick: () => openFile(item.id, file) },
+            icon(ofVideo ? 'video' : 'picture'), mark());
         tile.load = async () => {
-            const url = await pictures.small(item, index);
+            const url = await pictures.small(item, file);
             if (!tile.isConnected) return;
             if (!url) tile.append(el('bdi', { className: 'picture-name' }, file.name));
-            else tile.replaceChildren(el('img', { src: url, alt: '', draggable: false }), ofVideo ? el('span', { className: 'play' }, icon('play')) : '');
+            else tile.replaceChildren(el('img', { src: url, alt: '', draggable: false }), ofVideo ? el('span', { className: 'play' }, icon('play')) : '', tile.querySelector('.mark'));
         };
         inView.observe(tile);
         return el('li', {}, tile);
     }
 
-    const makeFile = (item, index) => {
-        const file = item.files[index];
+    const makeFile = (item, file) => {
         const ending = file.name.match(ENDING)?.[1];
-        return el('li', {}, el('button', { type: 'button', className: 'file', onclick: () => openFile(item, index) },
-            el('span', { className: 'ending', 'aria-hidden': 'true' }, ending?.toUpperCase() ?? icon('file')), el('bdi', { className: 'file-name' }, file.name), el('span', { className: 'size' }, size(file.size))));
+        return el('li', {}, el('button', { type: 'button', className: 'file', 'data-part': String(file.number), onclick: () => openFile(item.id, file) },
+            el('span', { className: 'ending', 'aria-hidden': 'true' }, ending?.toUpperCase() ?? icon('file')), el('bdi', { className: 'file-name' }, file.name),
+            el('span', { className: 'size' }, size(file.size)), mark()));
     };
 
     const isVisual = (file) => isPicture(file) || isVideo(file);
 
     /** Photos and videos side by side, the other files below each other, and only so many of each at first. */
     function makeFiles(item) {
-        const all = item.files.map((_, index) => index);
         const groups = [
-            ['pictures', 'Photos and videos', all.filter((i) => isVisual(item.files[i])), PICTURES, makePicture],
-            ['files', 'Files', all.filter((i) => !isVisual(item.files[i])), FILES, makeFile],
+            ['pictures', 'Photos and videos', item.files.filter(isVisual), PICTURES, makePicture],
+            ['files', 'Files', item.files.filter((file) => !isVisual(file)), FILES, makeFile],
         ];
-        return groups.filter(([, , indexes]) => indexes.length > 0).flatMap(([className, label, indexes, most, make]) => {
-            const list = el('ul', { className, 'aria-label': label }, ...indexes.slice(0, most).map((i) => make(item, i)));
-            const rest = indexes.slice(most);
+        return groups.filter(([, , files]) => files.length > 0).flatMap(([className, label, files, most, make]) => {
+            const list = el('ul', { className, 'aria-label': label }, ...files.slice(0, most).map((file) => make(item, file)));
+            const rest = files.slice(most);
             if (rest.length === 0) return [list];
             const more = el('button', { type: 'button', className: 'link', onclick: () => {
-                const added = rest.map((i) => make(item, i));
+                const added = rest.map((file) => make(item, file));
                 list.append(...added);
                 more.remove();
+                render();
                 added[0].querySelector('button').focus();
             } }, `Show ${rest.length} more`);
             return [list, more];
         });
     }
+
+    // ─── Picking things, and parts of them ────────────────────────────────
+
+    const NONE = { text: false, files: [] };
+    const partsOf = (item) => ({ text: Boolean(item.text), files: item.files.map(({ number }) => number) });
+    const countParts = ({ text, files }) => files.length + (text ? 1 : 0);
+    const isAllPicked = (item) => selected.has(item.id) && isWhole(item, selected.get(item.id));
+
+    /** Picks a thing or lets go of it, or of one part of it: "text" or a file's number. */
+    function toggle(item, part) {
+        let next = { ...NONE, ...selected.get(item.id) };
+        if (part === undefined || countParts(partsOf(item)) === 1) next = isAllPicked(item) ? NONE : partsOf(item);
+        else if (part === 'text') next.text = !next.text;
+        else next.files = next.files.includes(Number(part)) ? next.files.filter((n) => n !== Number(part)) : [...next.files, Number(part)];
+        if (countParts(next) > 0) selected.set(item.id, next);
+        else selected.delete(item.id);
+        render();
+    }
+
+    const itemOf = (id) => inbox.saved.find((item) => item.id === id);
+
+    /** While things are picked, a tap on one opens nothing. */
+    function onTap(event, id) {
+        if (!selecting || event.target.closest('.pick, .link')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const item = itemOf(id);
+        if (item) toggle(item, event.target.closest('[data-part]')?.dataset.part);
+    }
+
+    /** What's picked, of which whole things are just themselves. Only what the search shows can be, so nothing is deleted or moved unseen. */
+    const picked = () => matching.filter((item) => selected.has(item.id))
+        .map((item) => (isAllPicked(item) ? item : pick(item, selected.get(item.id)))).filter((item) => item.text || item.files.length > 0);
+
+    /** Such as "2 things, 1 message and 3 files". */
+    function amount(picks) {
+        const some = picks.filter(({ parts }) => parts);
+        const files = some.reduce((sum, item) => sum + item.files.length, 0);
+        const texts = some.filter(({ text }) => text).length;
+        const whole = picks.length - some.length;
+        return names([whole > 0 && count(whole, 'thing', 'things'), texts > 0 && count(texts, 'message', 'messages'), files > 0 && count(files, 'file', 'files')].filter(Boolean));
+    }
+
+    function renderPicks(row, item) {
+        const parts = selecting && selected.get(item.id);
+        const elements = [...row.querySelectorAll('[data-part]')];
+        const now = JSON.stringify([selecting, parts, elements.length]);
+        if (row.dataset.picks === now) return;
+        row.dataset.picks = now;
+        const total = countParts(partsOf(item));
+        const isWholePicked = Boolean(parts) && isAllPicked(item);
+        const box = row.querySelector('.pick input');
+        show(row.querySelector('.pick'), selecting);
+        box.checked = isWholePicked;
+        box.indeterminate = Boolean(parts) && !isWholePicked;
+        row.classList.toggle('picked', isWholePicked);
+        const some = row.querySelector('.some');
+        setText(some, box.indeterminate ? `${countParts(parts)} of ${total}` : '');
+        show(some, box.indeterminate);
+        const canPickParts = selecting && total > 1;
+        const files = new Map(item.files.map((file) => [String(file.number), file]));
+        for (const element of elements) {
+            const { part } = element.dataset;
+            const isPicked = Boolean(parts) && (part === 'text' ? parts.text : parts.files.includes(Number(part)));
+            element.classList.toggle('picked-part', canPickParts && isPicked);
+            show(element.querySelector('.mark'), canPickParts);
+            const target = element.querySelector('.pick-message') ?? element;
+            if (target !== element) show(target, canPickParts);
+            if (canPickParts) target.setAttribute('aria-pressed', isPicked);
+            else target.removeAttribute('aria-pressed');
+            if (element.matches('.picture')) target.setAttribute('aria-label', nameOf(files.get(part)));
+        }
+    }
+
+    // ─── Deleting ─────────────────────────────────────────────────────────
 
     /** Such as "This message and its 2 files are". */
     function whatItIs({ text, files }) {
@@ -170,105 +257,109 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         return files.length === 0 ? 'This message is' : `This message and its ${files.length === 1 ? 'file' : `${files.length} files`} are`;
     }
 
-    async function remove(items, next) {
-        const called = items.slice(0, NAMED).map((item) => `“${titleOf(item)}”`);
-        if (items.length > NAMED) called.push(`${items.length - NAMED} more`);
-        const [title, what] = items.length === 1 ? [`Delete ${called[0]}?`, whatItIs(items[0])] : [`Delete ${items.length} things?`, `${names(called)} are`];
+    /** Deletes picks: whole things, or parts of which the rest stays. */
+    async function remove(picks, next) {
+        const partial = picks.filter(({ parts }) => parts);
+        if (partial.some(({ id }) => isMoving(itemOf(id)))) throw new Error('Some of this is being moved to a PC. Wait until that is done, or stop it first.');
+        const called = picks.slice(0, NAMED).map((item) => `“${titleOf(item)}”`);
+        if (picks.length > NAMED) called.push(`${picks.length - NAMED} more`);
+        const [title, what] = picks.length > 1 ? [`Delete ${amount(picks)}?`, `${names(called)} are`]
+            : [`Delete ${partial.length > 0 && countParts(partial[0].parts) > 1 ? amount(picks) : called[0]}?`, whatItIs(picks[0])];
+        const rest = partial.length > 0 ? ' The rest of what came with it stays here.' : '';
         const stays = 'What was saved outside of Plop stays, and so does what is on your other devices.';
-        if (!await ask(title, `${what} deleted from this device for good. ${stays}`, 'Delete', true)) return;
-        await inbox.delete(items.map((item) => item.id));
+        if (!await ask(title, `${what} deleted from this device for good.${rest} ${stays}`, 'Delete', true)) return;
+        await inbox.delete(picks.filter(({ parts }) => !parts).map(({ id }) => id));
+        for (const some of partial) {
+            if (!await inbox.deleteParts(some) && itemOf(some.id)) throw new Error('Some of this is being moved to a PC, so it was kept.');
+        }
         announce('Deleted');
         render();
         next();
     }
 
     function make(item) {
-        const [file] = item.files;
         const { id } = item;
+        const about = titleOf(item);
         const others = () => {
             const place = visible().findIndex((i) => i.id === id);
             return () => refocus($('inboxList').children[Math.min(place, visible().length - 1)]?.querySelector('.buttons button') ?? $('inboxTitle'));
         };
-        const about = ` ${titleOf(item)}`;
-        return el('li', { className: 'card item' },
+        const row = el('li', { className: 'card item' },
             el('div', { className: 'item-head' },
-                el('label', { className: 'pick', hidden: true }, el('input', { type: 'checkbox', onchange: ({ target }) => pick(id, target.checked) }), el('span', { className: 'unseen' }, `Select${about}`)),
+                el('label', { className: 'pick', hidden: true }, el('input', { type: 'checkbox', onchange: () => toggle(itemOf(id)) }), el('span', { className: 'unseen' }, `Select ${about}`)),
                 el('p', { className: 'item-from' }, el('bdi', {}, item.senderName)),
+                el('span', { className: 'some', hidden: true }),
                 el('span', { className: 'new', hidden: true }, 'New'),
                 el('time', { className: 'size', dateTime: new Date(item.at).toISOString(), title: when(item.at) }, moment(item.at))),
-            ...(item.text ? makeText(item) : []),
+            item.text && makeText(item),
             ...makeFiles(item),
             el('ul', { className: 'item-tags', 'aria-label': 'Tags' }),
-            el('p', { className: 'hint gone', hidden: true }, 'The browser removed the files of this, so only what you see here is left.'),
+            el('p', { className: 'hint gone', hidden: true }, 'The browser removed files of this, so only what you see here is left.'),
             el('p', { className: 'hint moves', hidden: true }),
+            el('p', { className: 'hint too-much', hidden: true }, 'This is too much to save at once. With Select you can save it in parts.'),
             el('p', { className: 'error', role: 'alert', hidden: true }),
-            el('div', { className: 'buttons' },
-                button('Share', `Share${about}`, () => handing.share(whatToShare([item]))),
-                item.files.length > 0 && button('Save', `Save${about}`, () => handing.save(handing.filesOf([item]))),
-                item.text && button(item.files.length > 0 ? 'Copy text' : 'Copy', `Copy the text of${about}`, () => copyText(item.text)),
-                !item.text && item.files.length === 1 && handing.canCopyPicture(file) && button('Copy', `Copy${about}`, () => copyPicture(handing.filesOf([item])[0])),
-                button('Tags', `Tags of${about}`, () => editTags(id)),
-                button('Delete', `Delete${about}`, () => remove([item], others()), 'danger')));
-    }
-
-    /** What the share sheet gets, or null if it can't take this. A message and files at once lose one of them in some apps. */
-    function whatToShare(items) {
-        const withFiles = items.filter((item) => item.files.length > 0);
-        if (withFiles.length === 0) return handing.canShareText() && items.length > 0 ? { text: items.map((item) => item.text).join('\n\n') } : null;
-        if (withFiles.length < items.length) return null;
-        const files = handing.filesOf(items);
-        return handing.canShare(files) ? { files } : null;
-    }
-
-    /** What can be saved, or null. */
-    function whatToSave(items) {
-        const files = items.length > 0 && items.every((item) => item.files.length > 0) ? handing.filesOf(items) : null;
-        return handing.canSave(files) ? files : null;
+            el('div', { className: 'buttons' }));
+        row.dataset.id = id;
+        row.addEventListener('click', (event) => onTap(event, id), { capture: true });
+        const spoken = { Tags: `Tags of ${about}`, 'Copy text': `Copy the text of ${about}` };
+        row.actionsOf = (now) => [
+            ...handing.ways([now]),
+            ...(account.phase === 'ready' ? [{ name: 'Tags', act: () => editTags(id) }] : []),
+            { name: 'Delete', act: () => remove([now], others()), kind: 'danger' },
+        ].map((action) => ({ ...action, label: spoken[action.name] ?? action.label ?? `${action.name} ${about}` }));
+        return row;
     }
 
     function update(row, item) {
-        show(row.querySelector('.new'), !item.seen || fresh.has(item.id));
-        show(row.querySelector('.pick'), selecting);
-        row.querySelector('.pick input').checked = selected.has(item.id);
-        row.classList.toggle('picked', selected.has(item.id));
-        show(row.querySelector(':scope > .buttons'), !selecting);
+        renderPicks(row, item);
+        show(row.querySelector('.new'), (!item.seen || fresh.has(item.id)) && row.querySelector('.some').hidden); // there's room for one of them
         updateList(row.querySelector('.item-tags'), tags.of(item), ({ id, name, color }) => `${id} ${name} ${color}`, label, () => {});
-        show(row.querySelector('[aria-label^="Tags of"]'), account.phase === 'ready');
         const moves = moving.about(item);
         setText(row.querySelector('.moves'), moves);
         show(row.querySelector('.moves'), Boolean(moves));
-        const [shareButton, saveButton] = row.querySelectorAll(':scope > .buttons .button');
-        show(shareButton, Boolean(whatToShare([item])));
-        if (item.files.length === 0) return;
-        show(saveButton, Boolean(whatToSave([item])));
-        show(row.querySelector('.gone'), handing.isGone(item));
+        const actions = row.actionsOf(item);
+        renderButtons(row.lastElementChild, actions);
+        show(row.lastElementChild, !selecting);
+        show(row.querySelector('.too-much'), !selecting && actions.some(({ isTooMuch }) => isTooMuch));
+        show(row.querySelector('.gone'), handing.countGone(item) > 0);
     }
 
     // ─── Its tags ─────────────────────────────────────────────────────────
 
     const tagField = createTagField({ tags, chips: $('itemTagList'), input: $('itemTag'), suggestions: $('itemTagSuggestions'), onChange: () => {} });
-    let tagging = null; // the ID of the thing whose tags are open, and the tags it had
+    let tagging = null; // the IDs of the things whose tags are open, and the tags they had
 
-    function editTags(id) {
-        const had = tags.of(inbox.saved.find((item) => item.id === id));
-        tagging = { id, had };
+    function openTags({ ids, had, title, note = '' }) {
+        tagging = { ids, had };
         tagField.value = had;
+        setText($('itemTagsTitle'), title);
+        setText($('itemTagsNote'), note);
+        show($('itemTagsNote'), Boolean(note));
         setError($('itemTagsError'), null);
         openDialog($('itemTagsDialog'));
         $('itemTagsTitle').focus();
     }
 
+    const editTags = (id) => openTags({ ids: [id], had: tags.of(itemOf(id)), title: 'Tags' });
+
+    /** Gives several things more tags. Those they have stay. */
+    const addTags = (picks) => openTags({
+        ids: picks.map(({ id }) => id), had: [], title: `Add tags to ${count(picks.length, 'thing', 'things')}`,
+        note: picks.some(({ parts }) => parts) ? 'A tag is for everything that came together, not for a single file of it.' : '',
+    });
+
     $('itemTagsForm').addEventListener('submit', async (event) => {
         event.preventDefault();
         await busy($('itemTagsSave'), async () => {
             tagField.commit();
-            const { id, had } = tagging;
+            const { ids, had } = tagging;
             const chosen = tagField.value;
             const isIn = (list, tag) => list.some((other) => (tag.id && other.id ? tag.id === other.id : nameKey(tag.name) === nameKey(other.name)));
-            const item = inbox.saved.find((i) => i.id === id);
+            const change = { add: chosen.filter((tag) => !isIn(had, tag)).map(({ name }) => name), remove: had.filter((tag) => !isIn(chosen, tag)) };
             try {
-                if (item) await tags.put(item, { add: chosen.filter((tag) => !isIn(had, tag)).map(({ name }) => name), remove: had.filter((tag) => !isIn(chosen, tag)) });
+                for (const id of ids) if (itemOf(id)) await tags.put(itemOf(id), change);
                 $('itemTagsDialog').close();
+                if (selecting && change.add.length > 0) toastText(`Tagged ${count(ids.length, 'thing', 'things')}.`);
             } catch (err) {
                 setError($('itemTagsError'), problem(err));
             }
@@ -280,17 +371,17 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
 
     let opened = null; // its address, for the preview
 
-    function openFile(item, index) {
-        const file = item.files[index];
-        const whole = handing.filesOf([item])?.[index];
-        if (!whole || whole === 'gone') return;
+    function openFile(id, file) {
+        const item = itemOf(id);
+        const whole = item && handing.fileOf(item, file.number);
+        if (!whole) return;
         const preview = $('filePreview');
         const failed = () => {
             preview.replaceChildren();
             show(preview, false);
             setText($('fileText'), `${size(file.size)}. This browser can't show it, but another app may.`);
         };
-        const isShown = isPicture(file) || isVideo(file);
+        const isShown = isVisual(file);
         setText($('fileTitle'), file.name);
         setText($('fileText'), size(file.size));
         setError($('fileError'), null);
@@ -298,14 +389,7 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         opened = isShown ? URL.createObjectURL(whole) : null;
         if (isPicture(file)) preview.replaceChildren(el('img', { src: opened, alt: file.name, onerror: failed }));
         else if (isVideo(file)) preview.replaceChildren(el('video', { src: opened, controls: true, playsInline: true, preload: 'metadata', onerror: failed }));
-        const files = [whole];
-        const connect = (name, isPossible, act) => {
-            show($(name), isPossible);
-            $(name).onclick = () => run($(name), act);
-        };
-        connect('fileShare', handing.canShare(files), () => handing.share({ files }));
-        connect('fileSave', handing.canSave(files), () => handing.save(files));
-        connect('fileCopy', handing.canCopyPicture(file), () => copyPicture(whole));
+        renderButtons($('fileWays'), handing.ways([pick(item, { text: false, files: [file.number] })]));
         openDialog($('fileDialog'), () => {
             preview.replaceChildren();
             if (opened) URL.revokeObjectURL(opened);
@@ -314,15 +398,10 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         $('fileTitle').focus();
     }
 
+    closeByTapBeside($('fileDialog'), 'img, video, h2, p, .buttons');
     $('fileClose').addEventListener('click', () => $('fileDialog').close());
 
     // ─── Several items ────────────────────────────────────────────────────
-
-    function pick(id, isPicked) {
-        if (isPicked) selected.add(id);
-        else selected.delete(id);
-        render();
-    }
 
     function select(on, isNews = true) {
         selecting = on;
@@ -330,21 +409,21 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         if (isNews) render();
     }
 
-    /** Only what the search shows can be picked, so nothing is deleted or moved unseen. */
-    const picked = () => matching.filter((item) => selected.has(item.id));
+    const isAll = () => matching.every(isAllPicked);
 
     $('inboxSelect').addEventListener('click', () => select(!selecting));
-    $('selectionShare').addEventListener('click', () => run($('selectionShare'), () => handing.share(whatToShare(picked()))));
-    $('selectionSave').addEventListener('click', () => run($('selectionSave'), () => handing.save(whatToSave(picked()))));
+    /** What of the picks isn't being moved already. */
+    const movable = () => picked().filter(moving.canMove);
     const canMove = () => account.phase === 'ready' && mover.places.length > 0;
     $('selectionAll').addEventListener('click', () => {
-        const isAll = selected.size === matching.length;
+        const wasAll = isAll();
         selected.clear();
-        if (!isAll) matching.forEach((item) => selected.add(item.id));
+        if (!wasAll) matching.forEach((item) => selected.set(item.id, partsOf(item)));
         render();
     });
+    $('selectionTags').addEventListener('click', () => addTags(picked()));
     $('selectionMove').addEventListener('click', () => run($('selectionMove'), async () => {
-        if (await moving.move(picked().filter(moving.canMove)) !== 'yes') return;
+        if (await moving.move(movable(), amount(movable())) !== 'yes') return;
         select(false);
         $('inboxTitle').focus();
     }));
@@ -356,19 +435,27 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     $('keptErase').addEventListener('click', () => run($('keptErase'), () => deleteAll(inbox)));
 
     function renderSelection() {
-        show($('inboxSelect'), selecting || inbox.saved.length > (canMove() ? 0 : 1));
+        const { saved } = inbox;
+        const canPick = canMove() ? saved.length > 0 : saved.length > 1 || saved.some((item) => countParts(partsOf(item)) > 1);
+        show($('inboxSelect'), selecting || canPick);
         setText($('inboxSelect'), selecting ? 'Done' : 'Select');
         show($('selection'), selecting);
         if (!selecting) return;
-        const items = picked();
-        setText($('selectionText'), items.length === 0 ? `Choose what to share${handing.sharesInstead ? '' : ', save'}${canMove() ? ', move' : ''} or delete.` : `${items.length} selected`);
-        show($('selectionSave'), !handing.sharesInstead);
-        setText($('selectionAll'), items.length === matching.length ? 'Select none' : 'Select all');
+        const picks = picked();
+        const ways = picks.length > 0 ? handing.ways(picks) : [];
+        setText($('selectionText'), picks.length === 0 ? 'Tap things, or single photos and files in them.' : `${amount(picks)} selected`);
+        setText($('selectionAll'), isAll() ? 'Select none' : 'Select all');
+        renderButtons($('selectionWays'), ways);
+        const gone = picks.reduce((sum, item) => sum + handing.countGone(item), 0);
+        const isAllGone = gone === picks.reduce((sum, { files }) => sum + files.length, 0);
+        setText($('selectionGone'), `The browser removed ${count(gone, 'file', 'files')} of these, so ${isAllGone ? 'nothing' : 'only the rest'} can be saved.`);
+        show($('selectionGone'), gone > 0);
+        show($('selectionTooMuch'), ways.some(({ isTooMuch }) => isTooMuch));
         show($('selectionMove'), canMove());
-        $('selectionMove').disabled = !items.some(moving.canMove);
-        $('selectionShare').disabled = !whatToShare(items);
-        $('selectionSave').disabled = !whatToSave(items);
-        $('selectionDelete').disabled = items.length === 0;
+        $('selectionMove').disabled = movable().length === 0;
+        show($('selectionTags'), account.phase === 'ready');
+        $('selectionTags').disabled = picks.length === 0;
+        $('selectionDelete').disabled = picks.length === 0;
     }
 
     // ─── Finding things ───────────────────────────────────────────────────
@@ -508,11 +595,11 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         const items = visible();
         const ids = new Set(items.map((item) => item.id));
         const pickable = new Set(matching.map((item) => item.id));
-        for (const id of selected) if (!pickable.has(id)) selected.delete(id);
+        for (const id of selected.keys()) if (!pickable.has(id)) selected.delete(id);
         if (inbox.saved.length === 0) selecting = false;
-        updateList($('inboxList'), items, (item) => item.id, make, update);
+        updateList($('inboxList'), items, ({ id, text, files }) => `${id} ${Boolean(text)} ${files.length}`, make, update);
         pictures.keepOnly(ids);
-        handing.keepOnly(ids);
+        handing.keepOnly(new Set([...ids, ...selected.keys()]));
         show($('keptIntro'), account.phase === 'signed-out');
         const cannot = inbox.canReceive === false && account.phase === 'ready';
         show($('inboxWhy'), cannot);

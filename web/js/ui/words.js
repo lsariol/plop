@@ -12,6 +12,15 @@ export function size(bytes) {
     return bytes === 1 ? '1 byte' : `${bytes} bytes`;
 }
 
+/** Such as "2.1 MB/s". */
+export const speed = (bytesPerSecond) => `${size(Math.round(bytesPerSecond))}/s`;
+
+/** How long something still takes, no more exactly than it's known. */
+export function timeLeft(seconds) {
+    if (seconds < 60) return `${count(seconds < 10 ? Math.max(1, Math.ceil(seconds)) : Math.ceil(seconds / 5) * 5, 'second', 'seconds')} left`;
+    return `${seconds < 2 * 3_600 ? count(Math.round(seconds / 60), 'minute', 'minutes') : duration(seconds)} left`;
+}
+
 export const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /** A length of time such as "24 hours" or "7 days". */

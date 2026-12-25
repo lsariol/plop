@@ -72,16 +72,39 @@ type Transfer struct {
 	// Only filled in by SealedTransfer.
 	SealedKey, SealedManifest, SealedTrailer []byte
 
-	policy        string
-	holdSeconds   *int64
-	uploadedBytes int64
-	reservedBytes int64
-	storedBytes   int64
-	manifestHash  []byte
-	contentHash   []byte
+	policy         string
+	holdSeconds    *int64
+	uploadedChunks int64
+	uploadedBytes  int64
+	reservedBytes  int64
+	storedBytes    int64
+	manifestHash   []byte
+	contentHash    []byte
 }
 
 func (t *Transfer) final() bool { return t.State != Open && t.State != Ready }
+
+// Routes a transfer's chunks can take.
+const (
+	RouteDirect = "direct"
+	RouteServer = "server"
+	RouteBoth   = "both"
+)
+
+// Taken is the route a transfer that ended took, as far as its chunks got.
+func (t *Transfer) Taken() string {
+	arrived := t.Received
+	if t.State == Delivered {
+		arrived = t.Chunks
+	}
+	switch {
+	case !t.Direct || t.uploadedChunks >= arrived:
+		return RouteServer
+	case t.uploadedChunks == 0:
+		return RouteDirect
+	}
+	return RouteBoth
+}
 
 func (t *Transfer) route() protocol.Route {
 	return protocol.Route{Account: t.Account, Transfer: t.ID, Sender: t.Sender, Destination: t.Destination, KeyNo: uint64(t.KeyNo)}
@@ -94,13 +117,13 @@ func (t *Transfer) Overdue(now time.Time) bool {
 
 const transferColumns = `account_id, id, sender_id, destination_id, key_no, state, reason, result, receipt, chunks, bytes,
 	stored_chunks, received_chunks, direct, route, signature, created_at, ready_at, expires_at, finished_at,
-	policy, hold_seconds, uploaded_bytes, reserved_bytes, stored_bytes, manifest_hash, content_hash`
+	policy, hold_seconds, uploaded_chunks, uploaded_bytes, reserved_bytes, stored_bytes, manifest_hash, content_hash`
 
 func scanTransfer(row pgx.Row) (t Transfer, err error) {
 	err = row.Scan(idColumn{&t.Account}, idColumn{&t.ID}, idColumn{&t.Sender}, idColumn{&t.Destination}, &t.KeyNo,
 		&t.State, &t.Reason, &t.Result, &t.Receipt, &t.Chunks, &t.Bytes,
 		&t.Stored, &t.Received, &t.Direct, (*[]byte)(&t.Route), &t.Signature, &t.CreatedAt, &t.ReadyAt, &t.ExpiresAt, &t.FinishedAt,
-		&t.policy, &t.holdSeconds, &t.uploadedBytes, &t.reservedBytes, &t.storedBytes, &t.manifestHash, &t.contentHash)
+		&t.policy, &t.holdSeconds, &t.uploadedChunks, &t.uploadedBytes, &t.reservedBytes, &t.storedBytes, &t.manifestHash, &t.contentHash)
 	return t, err
 }
 

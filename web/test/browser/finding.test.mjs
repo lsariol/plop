@@ -129,12 +129,12 @@ test('what the search hides is neither picked, deleted nor counted as seen', asy
     await until('all seen', async () => !(await page.locator('#inboxTab .count').isVisible()));
     await page.click('#inboxSelect');
     await page.click('#selectionAll');
-    await page.locator('#selectionText', { hasText: '5 selected' }).waitFor();
+    await page.locator('#selectionText', { hasText: '5 things selected' }).waitFor();
     await page.click('#inboxSearch');
     await page.selectOption('#searchKind', 'photo');
-    await page.locator('#selectionText', { hasText: '1 selected' }).waitFor();
+    await page.locator('#selectionText', { hasText: '1 thing selected' }).waitFor();
     await page.selectOption('#searchKind', '');
-    await page.locator('#selectionText', { hasText: '1 selected' }).waitFor(); // what was hidden isn't picked any more
+    await page.locator('#selectionText', { hasText: '1 thing selected' }).waitFor(); // what was hidden isn't picked any more
     await page.selectOption('#searchKind', 'photo');
     await from(laptop, { text: 'just now' });
     await page.locator('#searchNews', { hasText: '1 new thing is hidden by the search.' }).waitFor();

@@ -28,7 +28,7 @@ test('keyboard only: send, cancel, settings, remove', async () => {
     await page.locator('body').press('Tab');
     await tabTo(page, 'settingsButton');
     await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => document.activeElement.name), 'destination');
+    assert.equal(await page.evaluate(() => document.activeElement.name), 'destinationList');
     await page.keyboard.press('ArrowDown');
     await tabTo(page, 'message');
     await page.keyboard.type('typed only');

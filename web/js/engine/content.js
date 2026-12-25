@@ -116,10 +116,22 @@ async function through(bytes, stream) {
     return new Uint8Array(await response.arrayBuffer());
 }
 
+/** How much of a piece is tried before all of it is compressed: two slices this long. */
+const SAMPLE = 32 * 1024;
+const gzip = (bytes) => through(bytes, new CompressionStream('gzip'));
+
+/** Whether a piece gets smaller, from a little of it. That costs next to nothing, and compressing all of it does. */
+async function seemsWorthIt(data) {
+    if (data.length <= 2 * SAMPLE) return true;
+    const from = (part) => Math.floor((data.length - SAMPLE) * part);
+    const sample = concat(...[0.25, 0.75].map((part) => data.subarray(from(part), from(part) + SAMPLE)));
+    return (await gzip(sample)).length < sample.length * 0.9;
+}
+
 /** Puts the codec in front of a piece, compressed if it's worth it. */
 export async function encodePiece(data, compress) {
-    if (compress) {
-        const smaller = await through(data, new CompressionStream('gzip'));
+    if (compress && await seemsWorthIt(data)) {
+        const smaller = await gzip(data);
         if (smaller.length < data.length * 0.95) return concat(new Uint8Array([CODEC_GZIP]), smaller);
     }
     return concat(new Uint8Array([CODEC_STORED]), data);
