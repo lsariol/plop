@@ -48,9 +48,9 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         type: 'button', className: `button small ${kind}`, 'aria-label': spoken, onclick: ({ currentTarget }) => run(currentTarget, currentTarget.act),
     }, name);
 
-    /** Shows what can be done as buttons: {name, act}. What would take fewer things at once can't be pressed. */
+    /** Shows what can be done as buttons: {name, act}, with a `key` where two have the same name. What would take fewer things at once can't be pressed. */
     function renderButtons(list, actions) {
-        updateList(list, actions, ({ name }) => name, button, (element, { act, isTooMuch }) => {
+        updateList(list, actions, ({ key, name }) => key ?? name, button, (element, { act, isTooMuch }) => {
             element.act = act;
             element.disabled = Boolean(element.isRunning || isTooMuch);
         });
@@ -306,7 +306,7 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
             ...handing.ways([now]),
             ...(account.phase === 'ready' ? [{ name: 'Tags', act: () => editTags(id) }] : []),
             { name: 'Delete', act: () => remove([now], others()), kind: 'danger' },
-        ].map((action) => ({ ...action, label: spoken[action.name] ?? `${action.name} ${about}` }));
+        ].map((action) => ({ ...action, label: spoken[action.name] ?? action.label ?? `${action.name} ${about}` }));
         return row;
     }
 
@@ -321,7 +321,7 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         renderButtons(row.lastElementChild, actions);
         show(row.lastElementChild, !selecting);
         show(row.querySelector('.too-much'), !selecting && actions.some(({ isTooMuch }) => isTooMuch));
-        show(row.querySelector('.gone'), handing.isGone(item));
+        show(row.querySelector('.gone'), handing.countGone(item) > 0);
     }
 
     // ─── Its tags ─────────────────────────────────────────────────────────
@@ -446,6 +446,10 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         setText($('selectionText'), picks.length === 0 ? 'Tap things, or single photos and files in them.' : `${amount(picks)} selected`);
         setText($('selectionAll'), isAll() ? 'Select none' : 'Select all');
         renderButtons($('selectionWays'), ways);
+        const gone = picks.reduce((sum, item) => sum + handing.countGone(item), 0);
+        const isAllGone = gone === picks.reduce((sum, { files }) => sum + files.length, 0);
+        setText($('selectionGone'), `The browser removed ${count(gone, 'file', 'files')} of these, so ${isAllGone ? 'nothing' : 'only the rest'} can be saved.`);
+        show($('selectionGone'), gone > 0);
         show($('selectionTooMuch'), ways.some(({ isTooMuch }) => isTooMuch));
         show($('selectionMove'), canMove());
         $('selectionMove').disabled = movable().length === 0;

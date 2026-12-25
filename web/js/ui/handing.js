@@ -51,7 +51,7 @@ export function createHanding({ onReady }) {
         onReady();
     }
 
-    /** The files of some picks. They're looked up ahead, since sharing only works straight from a tap. Null while that takes, or if one is gone. */
+    /** The files of some picks that are still here. They're looked up ahead, since sharing only works straight from a tap. Null while that takes. */
     function filesOf(picks) {
         const all = picks.flatMap((pick) => {
             if (pick.files.length === 0) return [];
@@ -59,7 +59,7 @@ export function createHanding({ onReady }) {
             if (known !== null && !pick.files.every(({ number }) => known?.has(number))) hold(pick);
             return pick.files.map(({ number }) => known?.get(number));
         });
-        return all.every((file) => file instanceof File) ? all : null;
+        return all.every(Boolean) ? all.filter((file) => file !== 'gone') : null;
     }
 
     function canShare(files) {
@@ -123,9 +123,9 @@ export function createHanding({ onReady }) {
         const others = files.filter((file) => !isForPhotos(file));
         const ways = [];
         const add = (name, kind, some, named) => {
-            if (canShare(some)) ways.push({ name, act: () => saveBySheet(kind, `“${named}”`, { files: some }, wentWell(things(some))) });
-            else if (some.length === 1) ways.push({ name: 'Save to Files', act: () => download(some) }); // several downloads at once get lost
-            else ways.push({ name, isTooMuch: true });
+            if (canShare(some)) ways.push({ key: kind, name, act: () => saveBySheet(kind, `“${named}”`, { files: some }, wentWell(things(some))) });
+            else if (some.length === 1) ways.push({ key: kind, name: 'Save to Files', label: `Save to Files: ${some[0].name}`, act: () => download(some) }); // several downloads at once get lost
+            else ways.push({ key: kind, name, isTooMuch: true });
         };
         if (visual.length > 0) add('Save to Photos', 'photos', visual, namedInSheet(visual));
         if (others.length > 0) add('Save to Files', 'files', others, 'Save to Files');
@@ -134,7 +134,7 @@ export function createHanding({ onReady }) {
 
     /**
      * What can be done with some picks, best first: {name, act}, or {name, isTooMuch} for what would work with
-     * fewer. `act` has to run straight from a tap. It returns what to say afterwards, or null for nothing.
+     * fewer. A `key` tells those with the same name apart. `act` has to run straight from a tap. It returns what to say afterwards, or null for nothing.
      */
     function ways(picks) {
         const files = filesOf(picks) ?? [];
@@ -153,12 +153,14 @@ export function createHanding({ onReady }) {
         return all;
     }
 
+    const countGone = ({ id, files }) => files.filter(({ number }) => held.get(id)?.get(number) === 'gone').length;
+
     return {
         ways,
         /** One file as the browser takes it, or null if it isn't there. */
         fileOf: (item, number) => filesOf([{ ...item, files: item.files.filter((file) => file.number === number) }])?.[0] ?? null,
-        /** Whether a thing's files aren't all here any more. */
-        isGone: ({ id, files }) => files.some(({ number }) => held.get(id)?.get(number) === 'gone'),
+        /** How many files of a thing, or of what's picked of it, aren't here any more. */
+        countGone,
         keepOnly(ids) {
             for (const id of held.keys()) if (!ids.has(id)) held.delete(id);
         },

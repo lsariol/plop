@@ -302,6 +302,39 @@ test('tags are for the whole thing, also when a file of it was picked', async ()
     await said(page, 'Tagged 2 things.');
     for (const words of ['two papers', 'words']) await item(page, words).locator('.item-tags', { hasText: 'home' }).waitFor();
 });
+
+test('what an iPhone can only download has a button each, however often the Inbox is drawn', async () => {
+    const { page } = await phoneWith([{ text: 'both', files: [{ ...FILE('odd.mov', 1), type: 'video/quicktime' }, FILE('odd.pdf', 2)] }]);
+    const names = () => item(page, 'both').locator('.buttons button').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')));
+    const expected = ['Save to Files: odd.mov', 'Save to Files: odd.pdf', ...['Copy the text of', 'Tags of', 'Delete'].map((what) => `${what} odd.mov and 1 more`)];
+    await until('its buttons', async () => (await names()).length === expected.length);
+    for (let i = 0; i < 3; i++) { // each draws it again
+        await page.click('#inboxSelect');
+        await page.click('#inboxSelect');
+    }
+    assert.deepEqual(await names(), expected);
+});
+
+test('a selection with a file that the browser removed says so, and saves the rest', async () => {
+    const { page } = await phoneWith([{ text: 'lost', files: [FILE('a.pdf')] }, { text: 'fine', files: [FILE('b.pdf')] }]);
+    const { id } = (await saved(page)).find(({ text }) => text === 'lost');
+    await page.evaluate(async (name) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('received')).removeEntry(name, { recursive: true }), id);
+    await page.reload();
+    await page.locator('#sendView').waitFor();
+    await go(page, 'inbox');
+    await page.click('#inboxSelect');
+    await item(page, 'lost').locator('.pick').click();
+    const gone = page.locator('#selectionGone');
+    await gone.getByText('The browser removed 1 file of these, so nothing can be saved.').waitFor();
+    await page.click('#selectionAll');
+    await gone.getByText('The browser removed 1 file of these, so only the rest can be saved.').waitFor();
+    await h.shot(page, 'phone-select-gone');
+    await selectionButton(page, 'Save to Files').click();
+    await page.click('#askYes');
+    await said(page, 'Done. 1 file went where you chose.');
+    assert.deepEqual(await shared(page), [['b.pdf']]);
+});
+
 test('the move of a single file that was stopped too late: the thing says which one the PC has', async () => {
     const { home, page } = await phoneWith([{ text: 'three papers', files: [FILE('a.pdf', 1), FILE('b.pdf', 2), FILE('c.pdf', 3)] }]);
     await home.pc.do('mode', { mode: 'late' });
