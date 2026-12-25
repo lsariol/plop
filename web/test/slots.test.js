@@ -30,7 +30,7 @@ test('heavy work waits its turn', async () => {
     assert.deepEqual(order, ['first', 'big', 'small']);
 });
 
-test('what is small goes first, has room of its own, and holds back the rest while it runs', async () => {
+test('what is small goes first and has room of its own, and the rest goes on beside it', async () => {
     const { order, gives, ask, settle } = queue(new Slots(2, { kept: 1 }));
     ask('big 1', 1, { rank: 1 });
     ask('big 2', 1, { rank: 1 });
@@ -39,18 +39,56 @@ test('what is small goes first, has room of its own, and holds back the rest whi
     ask('small', 1, { rank: 0 });
     await settle();
     assert.deepEqual(order, ['big 1', 'big 2', 'small']);
+    gives.small();
+    await settle();
+    assert.equal(order.length, 3, 'its room stays free for the next');
+    ask('small 2', 1, { rank: 0 });
     gives['big 1']();
     ask('big 4', 1, { rank: 1 });
     await settle();
-    assert.deepEqual(order, ['big 1', 'big 2', 'small']);
-    gives.small();
-    await settle();
-    assert.deepEqual(order.slice(3), ['big 3']);
+    assert.deepEqual(order.slice(3), ['small 2', 'big 3']);
     gives['big 2']();
     await settle();
     gives['big 3']();
     await settle();
-    assert.deepEqual(order.slice(3), ['big 3', 'big 4', 'moved']);
+    assert.deepEqual(order.slice(5), ['big 4', 'moved']);
+});
+
+for (const [places, options] of [[4, { kept: 2 }], [1, {}]]) test(`however many small ones keep coming, a big one gets on, with ${places} at once`, async () => {
+    const slots = new Slots(places, options);
+    let isBigIn = false;
+    let last = await slots.take(1, { rank: 0 });
+    slots.take(1, { rank: 1 }).then(() => { isBigIn = true; });
+    for (let i = 0; i < 10 && !isBigIn; i++) {
+        const next = slots.take(1, { rank: 0 }); // the next one is there before the last is done
+        for (let more = 0; more < 10; more++) slots.take(1, { rank: 0 });
+        last();
+        await new Promise((resolve) => { setImmediate(resolve); });
+        if (!isBigIn) last = await next;
+    }
+    assert.ok(isBigIn);
+});
+
+test('with less at once, what runs goes on, and one still goes even if it takes more than there is', async () => {
+    const slots = new Slots(16, { kept: 8, least: 4 });
+    const { order, gives, ask, settle } = queue(slots);
+    ['a', 'b', 'c', 'd', 'e'].forEach((name) => ask(name, 4, { rank: 1 }));
+    await settle();
+    assert.deepEqual(order, ['a', 'b', 'c', 'd']);
+    slots.count = 1;
+    assert.equal(slots.count, 4);
+    ['a', 'b', 'c'].forEach((name) => gives[name]());
+    await settle();
+    assert.equal(order.length, 4);
+    gives.d();
+    ask('huge', 40, { rank: 1 });
+    await settle();
+    assert.deepEqual(order.slice(4), ['e']);
+    gives.e();
+    await settle();
+    assert.deepEqual(order.slice(5), ['huge']);
+    slots.count = 99;
+    assert.equal(slots.count, 16);
 });
 
 test('who stops waiting lets the others go on, and room is given back only once', async () => {

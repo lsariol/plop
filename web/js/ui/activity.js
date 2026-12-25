@@ -13,6 +13,7 @@ const AGAIN_AFTER = 1_000;
 
 const OFFLINE = 'No connection. It goes on by itself.';
 const HELD_UP = 'Something is holding it up. Plop keeps trying.';
+const SLOW = 'The connection is slow.';
 const OUTDATED = 'Plop on that device is too old. Update it there, then send it again.';
 
 export const FAILED = {
@@ -48,9 +49,11 @@ const STAGES = { preparing: 'Preparing', waiting: 'Waiting', connecting: 'Connec
 const ROUTES = { direct: 'Directly', server: 'Through your server', both: 'Directly and through your server' };
 /** What held something up, for its details. */
 const HELD = {
-    unreachable: 'No connection', signed_out: 'Signed out', storage_full: 'No room on this device', storage_failed: "This device's storage didn't answer",
+    unreachable: 'No connection', cut_short: 'The connection was too slow', signed_out: 'Signed out', storage_full: 'No room on this device', storage_failed: "This device's storage didn't answer",
     digest_mismatch: 'A part arrived damaged', untrusted: "The sender wasn't trusted", rate_limited: 'Too many requests at once', buffer_full: 'The server had no room for more',
 };
+/** What's in the way of something that waits. */
+const obstacle = (trouble) => ({ unreachable: OFFLINE, cut_short: `${SLOW} Plop keeps trying.` })[trouble] ?? HELD_UP;
 const NEXT = 'It waits for its turn.';
 
 const percent = (part) => `${Math.floor(part * 100)}%`;
@@ -63,10 +66,10 @@ export function describeSent(send, account, outbox) {
     switch (state) {
         case 'sending':
             if (send.trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'sending doubtful'];
-            if (send.trouble) return ['Waiting', send.trouble === 'unreachable' ? OFFLINE : HELD_UP, 'sending doubtful'];
+            if (send.trouble) return ['Waiting', obstacle(send.trouble), 'sending doubtful'];
             if (send.stage === 'paused') return ['Paused', `${route}. ${percent(send.progress)} is sent.`, 'sending'];
-            if (send.stage === 'waiting') return ['Waiting', send.holdup === 'buffer_full' ? `${name} has to get some of it first. It goes on by itself.` : send.holdup ? HELD_UP : NEXT, 'sending'];
-            return [percent(send.progress), route, 'sending'];
+            if (send.stage === 'waiting') return ['Waiting', send.holdup === 'buffer_full' ? `${name} has to get some of it first. It goes on by itself.` : send.holdup ? obstacle(send.holdup) : NEXT, 'sending'];
+            return [percent(send.progress), send.isSlow ? `${route}. ${SLOW}` : route, 'sending'];
         case 'ready': {
             const device = account.device(destination);
             if (device?.online) return ['On its way', route];
@@ -92,7 +95,7 @@ function describeReceived(item, inbox) {
     const route = withSize(`From ${name}`, item.size);
     switch (state) {
         case 'receiving': {
-            const { part, trouble, details, stage } = inbox.progressOf(item);
+            const { part, trouble, details, stage, isSlow, keptUntil } = inbox.progressOf(item);
             if (stage === 'paused') return ['Paused', `${route}. ${percent(part)} is here.`];
             if (trouble === 'storage_full') {
                 const free = details.free > 0 ? `, and only ${size(details.free)} is free` : '';
@@ -103,10 +106,10 @@ function describeReceived(item, inbox) {
             if (trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'doubtful'];
             if (trouble === 'idle') return ['Waiting', route];
             if (trouble === 'displaced') return ['Waiting', 'Plop is open in another tab, which receives it.'];
-            if (trouble) return ['Waiting', trouble === 'unreachable' ? OFFLINE : HELD_UP, 'doubtful'];
+            if (trouble) return ['Waiting', obstacle(trouble), 'doubtful'];
             if (stage === 'waiting_for_device') return ['Waiting', `${name} is still sending it.`];
             if (stage === 'waiting') return ['Waiting', NEXT];
-            return [percent(part), route];
+            return [percent(part), isSlow ? `${route}. ${SLOW}` : route];
         }
         case 'saved': return ['Received', route, 'delivered'];
         case 'declined': return ['Declined', route];

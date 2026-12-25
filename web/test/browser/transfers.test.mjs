@@ -185,6 +185,49 @@ test('to another device when the first already has it: nothing is sent twice', a
     h.line.quiet = false;
 });
 
+test('an upload that the server cut short because the line is slow goes on with less at once, and arrives', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    let underway = 0;
+    let letGo;
+    const isSaid = new Promise((ok) => { letGo = ok; });
+    h.line.onChunk = async (req, res) => {
+        if (underway > 0) return cutShort(req, res); // only one at a time is quick enough
+        underway++;
+        res.on('close', () => { underway--; });
+        await isSaid;
+        return false;
+    };
+    const film = random('film.bin', 6 * PIECE);
+    await send(page, { files: [film] });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /%[\s\S]*To Desk PC, 25 MB\. The connection is slow\.|The connection is slow\.[\s\S]*%/);
+    await h.shot(page, 'phone-slow');
+    letGo();
+    assert.equal((await h.received(home.pc, 1, 120_000))[0].files[0].sha256, hash(film.buffer));
+    await shows(page, 'film.bin', /Delivered/);
+    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 1);
+});
+
+test('a download that breaks off with several pieces at once goes on with fewer, and arrives', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    let underway = 0;
+    h.line.onAny = async (req, res) => {
+        if (!/^\/api\/v1\/transfers\/[^/]+\/chunks\/\d+$/.test(req.url) || req.method !== 'GET') return false;
+        if (underway === 0) {
+            underway++;
+            res.on('close', () => { underway--; });
+            return false;
+        }
+        res.writeHead(200, { 'Content-Length': String(PIECE) });
+        res.write(Buffer.alloc(1000), () => req.socket.destroy());
+        return true;
+    };
+    const id = await sendHere(home, await ownId(home), { files: [{ name: 'film.bin', size: 6 * PIECE, seed: 3 }] });
+    await until('all of it', async () => (await receipt(home, id, 'delivered')).valid, 120_000);
+});
+
 test('what failed because its device was removed can go to another one', async () => {
     const home = await h.household();
     const laptop = await h.scanIn(home.pc, 'Laptop');
@@ -203,20 +246,24 @@ test('what failed because its device was removed can go to another one', async (
     await shows(page, 'film.bin', /Delivered/);
 });
 
-test('a small send is there long before a big one', async () => {
+test('small sends arrive while a big one takes up all that goes at once', async () => {
     const home = await h.household();
     const page = await h.joined(home);
-    h.line.total = 4e6;
+    let letGo;
+    const isThere = new Promise((ok) => { letGo = ok; });
+    let big;
+    h.line.onChunk = async (req) => {
+        big ??= req.url.split('/')[4];
+        if (req.url.includes(big)) await isThere; // it gets nowhere before the small ones are there
+        return false;
+    };
     await send(page, { files: [random('film.bin', 12 * PIECE)] });
-    await go(page, 'activity');
-    await shows(page, 'film.bin', /[1-9]\d?%/);
-    const before = uploads().length;
-    await send(page, { text: 'quick', files: [random('photo.jpg', 2e6)] });
-    assert.equal((await h.received(home.pc))[0].text, 'quick');
-    const others = uploads().length - before - 1;
-    assert.ok(others <= 1, `${others} pieces of the big one began meanwhile`);
-    h.line.total = 0;
-    await h.received(home.pc, 2);
+    await until('as much of it as may go at once', async () => uploads().length === 4);
+    for (const text of ['quick', 'as quick']) await send(page, { text, files: [random('photo.jpg', 6e6)] });
+    assert.deepEqual((await h.received(home.pc, 2)).map((r) => r.text).sort(), ['as quick', 'quick']);
+    assert.equal(uploads().filter((r) => r.includes(big)).length, 4);
+    letGo();
+    await h.received(home.pc, 3);
 });
 
 test('a small thing arrives while several big ones are on their way', async () => {
@@ -231,7 +278,7 @@ test('a small thing arrives while several big ones are on their way', async () =
     await until('the fifth to wait', async () => /It waits for its turn/.test(await page.locator('#activityList').innerText()));
     await h.shot(page, 'phone-many');
     const small = await sendHere(home, me, { text: 'quick', files: [{ name: 'photo.bin', size: 1e6, seed: 9 }] });
-    await until('the small one', async () => (await receipt(home, small, 'delivered')).valid, 60_000);
+    await until('the small one', async () => (await receipt(home, small, 'delivered')).valid);
     for (const id of big) assert.equal((await home.pc.do('transfer', { transfer: id })).state, 'ready');
     h.line.total = 0;
     for (const id of big) await until('the big ones', async () => (await receipt(home, id, 'delivered')).valid);

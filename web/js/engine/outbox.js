@@ -7,8 +7,9 @@ import {
     CHUNK_SIZE, Sealer, encodePiece, fileDigest, mostSealed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
     worthCompressing,
 } from './content.js';
+import { Lane } from './lane.js';
 import { Pace } from './pace.js';
-import { Slots, rankOf } from './slots.js';
+import { rankOf } from './slots.js';
 import { titleOf } from './summary.js';
 
 /** Chunks on their way at once, over all sends, and how many more small sends may have. Each takes about 12 MB of memory. */
@@ -25,8 +26,8 @@ const KEEP_FINISHED = 7 * 24 * 3600_000;
 const UNFINISHED = ['sending', 'ready'];
 const ENDED = ['delivered', 'canceled', 'expired', 'failed'];
 
-/** The server takes no more right now, and says when to try again. */
-const FOR_NOW = ['rate_limited', 'buffer_full'];
+/** One chunk has to wait, or go again with fewer others beside it. The rest goes on. */
+const FOR_NOW = ['rate_limited', 'buffer_full', 'cut_short'];
 /** Why an attempt stops though the send goes on: it was paused, goes to another device, or was stuck. */
 const AGAIN = new DOMException('It starts over.', 'AbortError');
 
@@ -42,7 +43,7 @@ const passes = (err) => err.temporary || err.name === 'AbortError' || ['signed_o
 
 const lockName = (key) => `plop-send-${key}`;
 
-const slots = new Slots(CHUNKS_AT_ONCE, { kept: MORE_FOR_SMALL });
+const lane = new Lane(CHUNKS_AT_ONCE, { kept: MORE_FOR_SMALL });
 
 /**
  * One send. `record` is what's stored: its state is 'sending', 'ready' (the server has all of it),
@@ -91,6 +92,9 @@ class Send {
     get pace() {
         return this.stage === 'moving' ? this.#pace.look(this.size - this.#there) : { speed: null, secondsLeft: null };
     }
+
+    /** Whether it moves on a line so slow that its pieces barely make it. */
+    get isSlow() { return this.stage === 'moving' && lane.isSlow; }
 
     /** How it got there: by which route, what compression saved, how many pieces had to be sent again, and the last problem on the way. */
     get how() {
@@ -204,8 +208,10 @@ class Send {
             onProgress();
         };
         try {
-            await account.watch(putChunk(id, piece.chunk, sealed, digest, { signal, onProgress: onSent }));
+            const since = Date.now();
+            await account.watch(putChunk(id, piece.chunk, sealed, digest, { signal, onProgress: onSent, patience: lane.patience }));
             signal.throwIfAborted();
+            lane.arrived(sealed.length, Date.now() - since);
             onSent(1);
             if (!done.has(piece.chunk)) {
                 done.add(piece.chunk);
@@ -541,7 +547,8 @@ export class Outbox extends EventTarget {
 
     /** Uploads several chunks at a time. The first problem stops them all, but not that the server takes no more for now. */
     async #uploadMissing(send, signal) {
-        const { pieces, done } = send.transfer;
+        const { transfer } = send;
+        const { pieces, done } = transfer;
         const missing = pieces.filter((p) => !done.has(p.chunk));
         const problem = new AbortController();
         const stop = AbortSignal.any ? AbortSignal.any([signal, problem.signal]) : either(signal, problem.signal);
@@ -549,7 +556,7 @@ export class Outbox extends EventTarget {
         let restsUntil = 0;
         const work = async () => {
             while (missing.length > 0) {
-                const give = await slots.take(1, { rank, signal: stop });
+                const give = await lane.slots.take(1, { rank, signal: stop });
                 let piece;
                 send.working++;
                 try {
@@ -562,13 +569,15 @@ export class Outbox extends EventTarget {
                     });
                     send.holdup = null;
                 } catch (err) {
+                    const isFirst = !stop.aborted; // the first problem ends the others
+                    if (isFirst && ['unreachable', 'cut_short'].includes(err.code)) lane.failed({ isTooSlow: err.code === 'cut_short' });
                     if (!FOR_NOW.includes(err.code)) {
                         problem.abort(err);
                         throw err;
                     }
                     // Uploads that died while the phone slept still count for a few minutes.
                     missing.unshift(piece);
-                    send.holdup = err.code;
+                    send.holdup = transfer.problem = err.code;
                     restsUntil = Math.max(restsUntil, Date.now() + Math.max(err.retryAfter, FIRST_WAIT));
                 } finally {
                     send.working--;
@@ -604,8 +613,9 @@ export class Outbox extends EventTarget {
     /** The person or the network is back: goes on at once. */
     wake() {
         [...this.#wakers].forEach((wake) => wake());
+        const stuck = lane.isSlow ? lane.patience : STUCK;
         for (const send of this.sends) {
-            if (send.working > 0 && Date.now() - send.lastMoved > STUCK) send.attempt.abort(AGAIN);
+            if (send.working > 0 && Date.now() - send.lastMoved > stuck) send.attempt.abort(AGAIN);
         }
         this.askAll();
     }

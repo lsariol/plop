@@ -7,6 +7,7 @@ import { b64, sha256, unb64 } from './bytes.js';
 import { capabilities } from './capabilities.js';
 import { mostSealed, piecesOf, receiptIsValid, signReceipt } from './content.js';
 import { plainText, safeNames } from './names.js';
+import { Lane } from './lane.js';
 import { Unfit, checkTrailer, countChunks, openTransfer } from './opening.js';
 import { Pace } from './pace.js';
 import { asItem, isMoving, without } from './parts.js';
@@ -177,7 +178,7 @@ export class Inbox extends EventTarget {
     #worker = new files.FileWorker();
     #looks = new Slots(TRANSFERS_AT_ONCE); // at what a transfer is, before it gets its place
     #transfers = new Slots(TRANSFERS_AT_ONCE, { kept: MORE_SMALL });
-    #memory = new Slots(CHUNK_MEMORY, { kept: MEMORY_FOR_SMALL });
+    #lane = new Lane(CHUNK_MEMORY, { kept: MEMORY_FOR_SMALL, step: CHUNK_MEMORY / CHUNKS_AT_ONCE });
     #release = null; // gives up the lock
     #asking = null; // for the lock
     #receiving = false;
@@ -243,7 +244,7 @@ export class Inbox extends EventTarget {
         const isMoving = stage === 'moving' && run.pieces.length > 0;
         return {
             part: run && size > 0 ? Math.min(1, run.bytes / size) : 0,
-            trouble, stage, details: run?.details ?? {}, how: run?.how ?? null,
+            trouble, stage, details: run?.details ?? {}, how: run?.how ?? null, isSlow: isMoving && this.#lane.isSlow, keptUntil: run?.keptUntil ?? null,
             pace: isMoving ? run.pace.look(size - run.bytes) : { speed: null, secondsLeft: null },
         };
     }
@@ -717,15 +718,18 @@ export class Inbox extends EventTarget {
         const weight = Math.max(CHUNK_MEMORY / CHUNKS_AT_ONCE, Math.ceil(ready[0].length / MEGABYTE));
         const work = async () => {
             while (!problem && !signal.aborted && ready.length > 0) {
-                const give = await this.#memory.take(weight, { rank: run.rank, signal }).catch(() => null);
+                const give = await this.#lane.slots.take(weight, { rank: run.rank, signal }).catch(() => null);
                 if (!give) return;
                 const piece = ready.shift();
+                const since = Date.now();
+                let rests = 0;
                 try {
                     if (!piece || problem) return;
                     if (run.fetched.has(piece.chunk)) run.repeated++;
                     run.fetched.add(piece.chunk);
                     run.note(piece.chunk, 0, 0);
                     const { hash, sealed } = await this.#worker.call('fetch', { id, chunk: piece.chunk });
+                    this.#lane.arrived(sealed, Date.now() - since);
                     run.note(piece.chunk, piece.length, sealed);
                     batch.chunks.set(piece.chunk, hash);
                     batch.bytes += piece.length;
@@ -733,6 +737,7 @@ export class Inbox extends EventTarget {
                     run.fetchedHere.add(piece.chunk);
                     run.saved += mostSealed(piece) - sealed;
                 } catch (err) {
+                    if (!signal.aborted && ['unreachable', 'cut_short'].includes(err.code)) this.#lane.failed({ isTooSlow: err.code === 'cut_short' });
                     if (err.code === 'digest_mismatch') run.rest(piece.chunk);
                     // The server has it no more, or not yet: the next look at its list tells.
                     else if (err.code !== 'not_found') problem ??= err;
