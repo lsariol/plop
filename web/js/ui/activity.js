@@ -106,7 +106,7 @@ function describeReceived(item, inbox) {
     switch (state) {
         case 'receiving': {
             const { part, trouble, details, stage, isSlow, keptUntil } = inbox.progressOf(item);
-            if (stage === 'paused') return ['Paused', `${route}. ${percent(part)} is here.`];
+            if (stage === 'paused') return ['Paused', `${route}. ${percent(part)} is here.${keptUntil ? ` Your server keeps the rest until ${moment(keptUntil)}.` : ''}`];
             if (trouble === 'storage_full') {
                 const free = details.free > 0 ? `, and only ${size(details.free)} is free` : '';
                 return ['No room', `${details.needed ? `It needs ${size(details.needed)}${free}. ` : ''}Delete something in your Inbox, or free some space on this device. It goes on by itself then.`, 'failed'];

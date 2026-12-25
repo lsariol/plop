@@ -486,6 +486,8 @@ test('what is paused here stays paused, also after a restart, and nothing that c
         return downloads().length === n;
     });
     const safe = (await records(page, 'pieces')).length;
+    const before = (await activity(page, 'film.bin').innerText()).match(/ [1-9]\d?% is here\. Your server keeps the rest until .+\./)?.[0];
+    assert.ok(before, 'it says how much is here, and until when the rest is there');
     h.line.down_rate = 0;
     h.line.requests.length = 0;
     await page.reload();
@@ -495,6 +497,7 @@ test('what is paused here stays paused, also after a restart, and nothing that c
     await until('the other one', async () => (await receipt(home, other, 'delivered')).valid);
     await go(page, 'activity');
     await shows(page, 'film.bin', /Paused/);
+    assert.match(await activity(page, 'film.bin').innerText(), new RegExp(` ${Math.floor(safe / 8 * 100)}% is here\\. Your server keeps the rest until`));
     assert.equal(downloads().filter((r) => r.includes(id)).length, 0);
     await press(page, 'film.bin', 'Resume');
     await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid);

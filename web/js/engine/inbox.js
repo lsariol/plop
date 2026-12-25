@@ -68,6 +68,15 @@ async function hashOf(sealed) {
     }
 }
 
+/** Waits, but not once the signal says stop. */
+const pause = (ms, signal) => new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        resolve();
+    }, { once: true });
+});
+
 const inRanges = (ranges) => {
     const chunks = new Set();
     for (const [first, last] of ranges) {
@@ -94,6 +103,7 @@ class Run {
     paused = false;
     slot = null; // gives back its place among those that are fetched at once
     rank = 1;
+    keptUntil = null; // when the server gives up what isn't here yet, as long as it's all there
     checked = false; // whether what an earlier run left was looked at
     pieces = []; // of its files
     fetchedHere = new Set(); // chunks that are in its files, perhaps not safely yet
@@ -542,6 +552,7 @@ export class Inbox extends EventTarget {
             await this.#answer(known);
             return null;
         }
+        if (known && run.pieces.length === 0) await this.#count(run, id, { files: known.files, chunk_size: known.chunkSize });
         let transfer;
         try {
             transfer = await account.call('GET', `/transfers/${id}`);
@@ -560,6 +571,7 @@ export class Inbox extends EventTarget {
             else await this.#end(id, transfer.state, transfer.reason);
             return null;
         }
+        run.keptUntil = transfer.state === 'ready' ? transfer.expires_at : null;
         run.paused = Boolean(known?.paused);
         if (run.paused) throw new Waiting('paused', {}, PAUSED_LOOK);
 
@@ -663,10 +675,8 @@ export class Inbox extends EventTarget {
 
     /** Fetches every chunk that isn't here yet, also while the sender is still uploading. Returns the hash of each. */
     async #fetch(id, run, manifest) {
-        const pieces = piecesOf(manifest);
-        const here = new Map(await database.piecesHere(id));
-        Object.assign(run, { pieces, fetchedHere: new Set(here.keys()) });
-        run.progress = [...here.keys()].reduce((sum, chunk) => sum + pieces[chunk].length, 0);
+        const here = await this.#count(run, id, manifest);
+        const { pieces } = run;
         const total = manifest.files.reduce((sum, f) => sum + f.size, 0);
         await this.#makeRoom(total - run.progress);
         while (pieces.length > 0) {
@@ -696,6 +706,15 @@ export class Inbox extends EventTarget {
             await this.#fetchAll(id, run, ready, here);
         }
         return pieces.map((p) => here.get(p.chunk));
+    }
+
+    /** Notes how much of a transfer is here. Returns the hashes of its pieces that are. */
+    async #count(run, id, manifest) {
+        const pieces = piecesOf(manifest);
+        const here = new Map(await database.piecesHere(id));
+        Object.assign(run, { pieces, fetchedHere: new Set(here.keys()) });
+        run.progress = [...here.keys()].reduce((sum, chunk) => sum + pieces[chunk].length, 0);
+        return here;
     }
 
     async #makeRoom(needed) {
@@ -741,11 +760,12 @@ export class Inbox extends EventTarget {
                     if (err.code === 'digest_mismatch') run.rest(piece.chunk);
                     // The server has it no more, or not yet: the next look at its list tells.
                     else if (err.code !== 'not_found') problem ??= err;
-                    else await new Promise((resolve) => { setTimeout(resolve, err.retryAfter); });
+                    else rests = err.retryAfter;
                 } finally {
                     run.underway.delete(piece?.chunk);
                     give();
                 }
+                if (rests > 0) await pause(rests, signal);
                 const isDue = batch.bytes >= CHECKPOINT_BYTES || Date.now() - batch.since >= CHECKPOINT_TIME;
                 if (isDue && !run.over) await save().catch((err) => { problem ??= err; });
             }
