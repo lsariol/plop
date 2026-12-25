@@ -31,6 +31,7 @@ export const FAILED = {
     sender_revoked: 'This device was removed from the account.',
     unsupported_version: OUTDATED,
     unsupported_codec: OUTDATED,
+    fault: 'Something went wrong on this device. Send it again.',
     ...Object.fromEntries(['invalid_signature', 'cannot_open', 'invalid_manifest', 'invalid_chunk', 'wrong_size', 'invalid_trailer', 'digest_mismatch']
         .map((reason) => [reason, 'It arrived damaged and was thrown away. Send it again.'])),
 };
@@ -51,6 +52,7 @@ const ROUTES = { direct: 'Directly', server: 'Through your server', both: 'Direc
 const HELD = {
     unreachable: 'No connection', cut_short: 'The connection was too slow', signed_out: 'Signed out', storage_full: 'No room on this device', storage_failed: "This device's storage didn't answer",
     digest_mismatch: 'A part arrived damaged', untrusted: "The sender wasn't trusted", rate_limited: 'Too many requests at once', buffer_full: 'The server had no room for more',
+    unavailable: "The server wasn't available", internal: 'Something went wrong on the server',
 };
 /** What's in the way of something that waits. */
 const obstacle = (trouble) => ({ unreachable: OFFLINE, cut_short: `${SLOW} Plop keeps trying.` })[trouble] ?? HELD_UP;
@@ -217,7 +219,7 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
             route && ['Route', ROUTES[route] ?? route],
             saved >= 1000 && ['Compression saved', size(saved)],
             repeated > 0 && [send ? 'Sent again' : 'Fetched again', count(repeated, 'part', 'parts')],
-            held && ['Last problem', HELD[held] ?? 'Something went wrong on the server'],
+            held && ['Last problem', HELD[held] ?? 'Something went wrong on this device'],
         ].filter(Boolean);
     }
 

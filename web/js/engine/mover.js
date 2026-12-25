@@ -288,7 +288,7 @@ export class Mover extends EventTarget {
                 await this.outbox.retry(Object.assign(earlier, { content }));
             } else await this.outbox.send(device, content, { item: keyOf(item), move: item.move.id, text: '' });
         } catch (err) {
-            await this.#fail(item, err.code ?? 'internal');
+            await this.#fail(item, err instanceof ApiError ? err.code : 'fault');
             return false;
         }
         return true;

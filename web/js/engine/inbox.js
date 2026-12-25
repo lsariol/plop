@@ -486,10 +486,11 @@ export class Inbox extends EventTarget {
                     await this.#end(id, 'failed', err.reason);
                     continue;
                 }
-                if (!(err instanceof ApiError || err instanceof Waiting)) console.error(err);
+                const isKnown = err instanceof ApiError || err instanceof Waiting;
+                if (!isKnown) console.error(err);
                 if (err.code === 'files_lost') run.checked = false;
                 if (run.progress > before) wait = FIRST_WAIT;
-                run.trouble = err.trouble ?? err.code ?? 'internal';
+                run.trouble = isKnown ? err.trouble ?? err.code : 'fault';
                 run.details = err.details ?? {};
                 run.retryAfter = err.retryAfter ?? 0;
                 if (run.trouble !== 'paused') run.problem = run.trouble;

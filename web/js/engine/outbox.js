@@ -447,7 +447,7 @@ export class Outbox extends EventTarget {
         const { key } = send;
         const run = () => this.#run(send).catch((err) => {
             if (!(err instanceof ApiError)) console.error(err);
-            return this.#fail(send, err.code ?? 'internal');
+            return this.#fail(send, err instanceof ApiError ? err.code : 'fault');
         });
         if (navigator.locks) navigator.locks.request(lockName(key), run);
         else run();
@@ -486,10 +486,10 @@ export class Outbox extends EventTarget {
                 }
                 if (!passes(err)) {
                     if (!(err instanceof ApiError)) console.error(err);
-                    return this.#fail(send, err.code ?? 'internal');
+                    return this.#fail(send, err instanceof ApiError ? err.code : 'fault');
                 }
                 if (send.transfer && send.transfer.done.size > before) wait = FIRST_WAIT;
-                send.trouble = err.code ?? 'unreachable';
+                send.trouble = err instanceof ApiError ? err.code : 'unreachable';
                 if (send.transfer) send.transfer.problem = send.trouble;
                 this.changed();
                 const woken = await this.#rest(Math.max(wait, err.retryAfter ?? 0), signal);
@@ -596,7 +596,7 @@ export class Outbox extends EventTarget {
         const results = await Promise.allSettled(Array.from({ length: CHUNKS_AT_ONCE }, work));
         signal.throwIfAborted();
         if (problem.signal.aborted) throw problem.signal.reason;
-        if (results.some((r) => r.status === 'rejected')) throw new ApiError('internal', 'An upload stopped.');
+        if (results.some((r) => r.status === 'rejected')) throw new ApiError('fault', 'An upload stopped.');
     }
 
     /** Waits, or until the signal says stop, or somebody or something wakes it. Returns whether it was woken. */
