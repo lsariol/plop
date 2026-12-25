@@ -31,12 +31,9 @@ const FOR_NOW = ['rate_limited', 'buffer_full', 'cut_short'];
 /** Why an attempt stops though the send goes on: it was paused, goes to another device, or was stuck. */
 const AGAIN = new DOMException('It starts over.', 'AbortError');
 
-/** Waits, but not once the signal says stop. */
-const sleep = (ms, signal) => new Promise((resolve) => {
-    if (signal?.aborted) return resolve();
-    setTimeout(resolve, ms);
-    signal?.addEventListener('abort', resolve, { once: true });
-});
+/** What of a record a receipt for its transfer is checked against. */
+const addressOf = ({ transfer, destination, destinationName, keyNo, destSignPub, manifestHash }) =>
+    ({ transfer, destination, destinationName, keyNo, destSignPub, manifestHash });
 
 /** Whether trouble with the server goes away by itself, or once the person signs in again. */
 const passes = (err) => err.temporary || err.name === 'AbortError' || ['signed_out', 'client_too_old'].includes(err.code);
@@ -495,8 +492,7 @@ export class Outbox extends EventTarget {
                 send.trouble = err.code ?? 'unreachable';
                 if (send.transfer) send.transfer.problem = send.trouble;
                 this.changed();
-                if (err.retryAfter) await sleep(err.retryAfter, signal);
-                const woken = await this.#rest(Math.max(0, wait - (err.retryAfter ?? 0)));
+                const woken = await this.#rest(Math.max(wait, err.retryAfter ?? 0), signal);
                 wait = woken ? FIRST_WAIT : Math.min(wait * 2, LONGEST_WAIT);
             }
         }
@@ -594,7 +590,7 @@ export class Outbox extends EventTarget {
                 }
                 if (restsUntil <= Date.now()) continue;
                 this.changed();
-                await sleep(restsUntil - Date.now(), stop);
+                if (await this.#rest(restsUntil - Date.now(), stop)) restsUntil = 0;
             }
         };
         const results = await Promise.allSettled(Array.from({ length: CHUNKS_AT_ONCE }, work));
@@ -603,19 +599,21 @@ export class Outbox extends EventTarget {
         if (results.some((r) => r.status === 'rejected')) throw new ApiError('internal', 'An upload stopped.');
     }
 
-    /** Waits, or until somebody or something wakes it. Returns whether that was so. */
-    #rest(ms) {
+    /** Waits, or until the signal says stop, or somebody or something wakes it. Returns whether it was woken. */
+    #rest(ms, signal) {
         return new Promise((resolve) => {
-            const wake = () => {
+            const end = (isWoken) => {
                 clearTimeout(timer);
+                signal.removeEventListener('abort', stop);
                 this.#wakers.delete(wake);
-                resolve(true);
+                resolve(isWoken);
             };
-            const timer = setTimeout(() => {
-                this.#wakers.delete(wake);
-                resolve(false);
-            }, ms);
+            const stop = () => end(false);
+            const wake = () => end(true);
+            const timer = setTimeout(stop, ms);
             this.#wakers.add(wake);
+            signal.addEventListener('abort', stop);
+            if (signal.aborted) stop();
         });
     }
 

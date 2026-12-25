@@ -305,6 +305,34 @@ test('paused just as all of it was sent: it waits for the other device, and no l
     await until('its lock to be free', () => page.evaluate(async () => !(await navigator.locks.query()).held.some(({ name }) => name.startsWith('plop-send-'))));
 });
 
+test('Try now goes on at once, however long the server asked to wait', async () => {
+    const home = await h.household();
+    const page = await h.joined(home);
+    let refused = 0;
+    h.line.onAny = (req, res) => {
+        if (refused > 0 || req.method !== 'POST' || !req.url.endsWith('/transfers')) return false;
+        refused++;
+        req.resume();
+        return refuse(res, 429, 'rate_limited', { 'Retry-After': '1800' });
+    };
+    let isFull = true;
+    h.line.onChunk = (req, res) => {
+        if (!isFull) return false;
+        req.resume();
+        req.on('end', () => refuse(res, 429, 'rate_limited', { 'Retry-After': '1800' }));
+        return true;
+    };
+    await send(page, { files: [random('film.bin', 6 * PIECE)] });
+    await go(page, 'activity');
+    await shows(page, 'film.bin', /Plop keeps trying/);
+    await press(page, 'film.bin', 'Try now');
+    await until('a piece to be refused', async () => uploads().length > 0);
+    await shows(page, 'film.bin', /Plop keeps trying/);
+    isFull = false;
+    await press(page, 'film.bin', 'Try now');
+    await shows(page, 'film.bin', /Delivered/);
+});
+
 test('an upload that the server cut short because the line is slow goes on with less at once, and arrives', async () => {
     const home = await h.household();
     const page = await h.joined(home);

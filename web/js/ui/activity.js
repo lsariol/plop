@@ -157,6 +157,7 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
         if (state === 'sending') {
             if (send.isPaused) return ['resume', ...elsewhere, 'cancel'];
             if (send.trouble) return send.trouble === 'signed_out' ? ['cancel'] : ['wake', ...elsewhere, 'cancel'];
+            if (send.stage === 'waiting' && send.holdup) return [...(isMove ? [] : ['pause']), 'wake', ...elsewhere, 'cancel'];
             return [...(send.size > 0 && !isMove && send.stage !== 'finishing' ? ['pause'] : []), ...elsewhere, 'cancel'];
         }
         if ((state === 'delivered' && !reason) || isMove) return []; // a move is tried again in the Inbox
