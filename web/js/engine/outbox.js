@@ -5,9 +5,10 @@ import { ApiError, putChunk } from './api.js';
 import { b64, randomBytes, sha256, unb64 } from './bytes.js';
 import { AGAIN, CHUNKS_AT_ONCE, Carrying } from './carrying.js';
 import {
-    CHUNK_SIZE, Sealer, encodePiece, fileDigest, mostSealed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
+    CHUNK_SIZE, Sealer, bytesToSend, encodePiece, fileDigest, mostSealed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
     worthCompressing,
 } from './content.js';
+import { needsDirect } from './destinations.js';
 import { Lane } from './lane.js';
 import { Pace } from './pace.js';
 import { routeOf } from './route-choice.js';
@@ -94,6 +95,14 @@ class Send {
     get pace() {
         return this.stage === 'moving' ? this.#pace.look(this.size - this.#there) : { speed: null, secondsLeft: null };
     }
+
+    /** Whether it's more than the server keeps, so that it can only go directly. */
+    get needsDirect() {
+        return Boolean(this.content) && needsDirect(this.account, this.transfer?.request.bytes ?? bytesToSend(this.content.files));
+    }
+
+    /** Whether it's stuck until there's a direct connection. */
+    get waitsForDirect() { return this.stage === 'waiting' && !this.trouble && this.step === 'moving' && this.needsDirect; }
 
     /** Whether it moves on a line so slow that its pieces barely make it. */
     get isSlow() { return this.stage === 'moving' && !this.isDirect && lane.isSlow; }
@@ -538,7 +547,7 @@ export class Outbox extends EventTarget {
         if (!send.transfer) {
             send.step = 'preparing';
             if (!account.canSendTo(record.destination)) throw new ApiError('destination_gone', "That device isn't there any more.");
-            const mayBeDirect = send.size > SMALL && this.connections.canReach(record.destination);
+            const mayBeDirect = send.needsDirect || (send.size > SMALL && this.connections.canReach(record.destination));
             await send.prepare(account.device(record.destination), { mayBeDirect, signal });
             await this.#save(send);
             signal.throwIfAborted();

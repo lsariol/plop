@@ -134,6 +134,19 @@ test('one that lasted for a while starts anew with a short rest', async () => {
     assert.ok(pair.offer());
 });
 
+test('one that was declined is offered again within a minute, since it may be possible soon', async () => {
+    const pair = pairUp();
+    pair.pc.allowsDirect = false; // the others don't know yet
+    pair.down.addEventListener('offer', () => pair.answer());
+    for (const rest of [10, 20, 40, 60, 60]) {
+        assert.equal((await pair.offer().over).why, 'declined');
+        await settle();
+        mock.timers.tick(rest * 1000 - 1);
+        assert.equal(pair.offer(), null, `after ${rest} seconds`);
+        mock.timers.tick(1);
+    }
+});
+
 test('ended there again and again, as when a person pauses, the rest stays short', async () => {
     const pair = pairUp();
     for (let i = 0; i < 4; i++) {

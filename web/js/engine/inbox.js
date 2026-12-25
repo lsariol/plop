@@ -5,7 +5,8 @@ import * as files from './files.js';
 import { ApiError } from './api.js';
 import { b64, sha256, unb64 } from './bytes.js';
 import { capabilities } from './capabilities.js';
-import { mostSealed, piecesOf, receiptIsValid, signReceipt } from './content.js';
+import { bytesToSend, mostSealed, piecesOf, receiptIsValid, signReceipt } from './content.js';
+import { needsDirect } from './destinations.js';
 import { plainText, safeNames } from './names.js';
 import { Lane } from './lane.js';
 import { Unfit, checkTrailer, countChunks, openTransfer } from './opening.js';
@@ -102,7 +103,7 @@ function toRanges(chunks) {
 }
 
 /** One transfer at work in this tab. */
-class Run {
+export class Run {
     trouble = null; // why it isn't getting on right now
     details = {}; // more about the trouble
     waiting = false; // for the sender to go on
@@ -140,7 +141,13 @@ class Run {
     #wake = null;
 
     get bytes() {
-        return [...this.underway.values(), ...this.arriving.values()].reduce((sum, { done }) => sum + done, this.progress);
+        const onTheirWay = [...new Set([...this.underway.keys(), ...this.arriving.keys()])].filter((chunk) => !this.fetchedHere.has(chunk));
+        return onTheirWay.reduce((sum, chunk) => sum + this.arrivedOf(chunk), this.progress);
+    }
+
+    /** How much of a chunk came in so far. While it changes over to a direct connection it may come both ways. */
+    arrivedOf(chunk) {
+        return Math.max(this.underway.get(chunk)?.done ?? 0, this.arriving.get(chunk)?.done ?? 0);
     }
 
     /** Whether there's a direct connection right now. */
@@ -245,7 +252,7 @@ export class Inbox extends EventTarget {
     constructor(account, connections) {
         super();
         Object.assign(this, { account, connections });
-        connections.addEventListener('offer', ({ detail }) => this.#runs.get(detail.transfer)?.answer?.());
+        connections.addEventListener('offer', ({ detail }) => this.#answerOffer(detail.transfer));
         account.addEventListener('connected', () => this.#connected());
         account.addEventListener('displaced', () => {
             this.#displaced = true;
@@ -292,14 +299,14 @@ export class Inbox extends EventTarget {
     }
 
     /** How a transfer that isn't here yet is getting on. Its stages are those of a send. */
-    progressOf({ id, size, paused }) {
+    progressOf({ id, size, paused, files: list }) {
         const run = this.#runs.get(id);
         const trouble = run ? (run.trouble === 'paused' ? null : run.trouble) : this.#displaced ? 'displaced' : this.account.connected ? 'idle' : 'unreachable';
         const stage = paused ? 'paused' : trouble ? 'waiting' : run.waiting ? 'waiting_for_device' : run.step;
         const isMoving = stage === 'moving' && run.pieces.length > 0;
         return {
             part: run && size > 0 ? Math.min(1, run.bytes / size) : 0,
-            trouble, stage, details: run?.details ?? {}, how: run?.how ?? null, isSlow: isMoving && !run.isDirect && this.#lane.isSlow, keptUntil: run?.keptUntil ?? null,
+            trouble, stage, needsDirect: needsDirect(this.account, bytesToSend(list)), details: run?.details ?? {}, how: run?.how ?? null, isSlow: isMoving && !run.isDirect && this.#lane.isSlow, keptUntil: run?.keptUntil ?? null,
             pace: isMoving ? run.pace.look(size - run.bytes) : { speed: null, secondsLeft: null },
         };
     }
@@ -308,7 +315,7 @@ export class Inbox extends EventTarget {
     filesDone({ id, files: list }) {
         const run = this.#runs.get(id);
         const done = list.map(() => 0);
-        for (const { chunk, file, length } of run?.pieces ?? []) done[file] += run.fetchedHere.has(chunk) ? length : (run.underway.get(chunk) ?? run.arriving.get(chunk))?.done ?? 0;
+        for (const { chunk, file, length } of run?.pieces ?? []) done[file] += run.fetchedHere.has(chunk) ? length : run.arrivedOf(chunk);
         return done;
     }
 
@@ -868,6 +875,15 @@ export class Inbox extends EventTarget {
     }
 
     // ─── Straight from the sender ─────────────────────────────────────────
+
+    /** While a transfer is paused or has no room here, its sender is told, so it asks again sooner than if nobody had answered. */
+    #answerOffer(id) {
+        const run = this.#runs.get(id);
+        if (run?.answer) return run.answer();
+        if (!['paused', 'storage_full'].includes(run?.trouble)) return;
+        const { sender } = this.items.find((item) => item.id === id) ?? {};
+        this.connections.decline({ transfer: id, sender, claimSession: (session) => this.#claimSession(id, session) });
+    }
 
     /** Answers the sender's offer of a direct connection, if one waits. */
     #connect(id, run, here, sender) {

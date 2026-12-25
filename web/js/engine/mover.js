@@ -257,12 +257,12 @@ export class Mover extends EventTarget {
         let bytes = underway.reduce((sum, send) => sum + send.size, 0);
         for (const item of queued) {
             const device = account.device(item.move.to);
-            const { most, mostPerFile } = limitsOf(account, device);
+            const { most, kept, mostPerFile } = limitsOf(account, device);
             if (!account.canSendTo(item.move.to)) await this.#fail(item, 'destination_gone');
             else if (item.files.some((f) => f.size > mostPerFile)) await this.#fail(item, 'too_large_there');
             else if (bytesToSend(item.files) > most) await this.#fail(item, 'too_large');
             else if (isUnreachable(account, device)) this.trouble = 'offline';
-            else if (!this.#held && uploads < UPLOADS_AT_ONCE && waiting < WAITING_AT_ONCE && (waiting === 0 || bytes + item.size <= most * SHARE_OF_ROOM)) {
+            else if (!this.#held && uploads < UPLOADS_AT_ONCE && waiting < WAITING_AT_ONCE && (waiting === 0 || bytes + item.size <= kept * SHARE_OF_ROOM)) {
                 if (!await this.#send(item, device)) continue;
                 uploads++;
                 waiting++;

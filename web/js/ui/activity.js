@@ -1,5 +1,6 @@
 // The list of what this device sent and received, and how each of them stands.
 
+import { canGoDirectly } from '../engine/destinations.js';
 import { titleOf } from '../engine/summary.js';
 import { $, announce, ask, busy, el, icon, refocus, setText, show, updateList } from './dom.js';
 import { count, moment, names, problem, size, speed, timeLeft, when } from './words.js';
@@ -56,6 +57,12 @@ const HELD = {
 /** What's in the way of something that waits. */
 const obstacle = (trouble) => ({ unreachable: OFFLINE, cut_short: `${SLOW} Plop keeps trying.` })[trouble] ?? HELD_UP;
 const NEXT = 'It waits for its turn.';
+/** About something that's more than the server keeps. */
+function waitsForDirect(name, account, device) {
+    if (!account.allowsDirect) return `This is too large for your server. Turn on direct connections in Settings, or send it in smaller parts.`;
+    if (!canGoDirectly(account, device)) return `This is too large for your server, and ${name} doesn't take direct connections now.`;
+    return `Waits for a direct connection to ${name}. Keep Plop open here and there.`;
+}
 
 const percent = (part) => `${Math.floor(part * 100)}%`;
 const withSize = (route, bytes) => (bytes > 0 ? `${route}, ${size(bytes)}` : route);
@@ -85,6 +92,7 @@ function describeWhereItWent(send, account, outbox) {
             if (send.trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'sending doubtful'];
             if (send.trouble) return ['Waiting', obstacle(send.trouble), 'sending doubtful'];
             if (send.stage === 'paused') return ['Paused', isNotBegun(send) ? onceResumed(name) : `${route}. ${percent(send.progress)} is sent.`, 'sending'];
+            if (send.waitsForDirect) return ['Waiting', waitsForDirect(name, account, account.device(destination)), 'sending'];
             if (send.stage === 'waiting') return ['Waiting', send.holdup === 'buffer_full' ? `${name} has to get some of it first. It goes on by itself.` : send.holdup ? obstacle(send.holdup) : NEXT, 'sending'];
             return [percent(send.progress), send.isSlow ? `${route}. ${SLOW}` : route, 'sending'];
         case 'ready': {
@@ -107,12 +115,12 @@ function describeWhereItWent(send, account, outbox) {
 }
 
 /** The same for something received. */
-function describeReceived(item, inbox) {
+function describeReceived(item, account, inbox) {
     const { state, reason, senderName: name } = item;
     const route = withSize(`From ${name}`, item.size);
     switch (state) {
         case 'receiving': {
-            const { part, trouble, details, stage, isSlow, keptUntil } = inbox.progressOf(item);
+            const { part, trouble, details, stage, isSlow, keptUntil, needsDirect } = inbox.progressOf(item);
             if (stage === 'paused') return ['Paused', `${route}. ${percent(part)} is here.${keptUntil ? ` Your server keeps the rest until ${moment(keptUntil)}.` : ''}`];
             if (trouble === 'storage_full') {
                 const free = details.free > 0 ? `, and only ${size(details.free)} is free` : '';
@@ -124,6 +132,9 @@ function describeReceived(item, inbox) {
             if (trouble === 'idle') return ['Waiting', route];
             if (trouble === 'displaced') return ['Waiting', 'Plop is open in another tab, which receives it.'];
             if (trouble) return ['Waiting', obstacle(trouble), 'doubtful'];
+            if (stage === 'waiting_for_device' && needsDirect) {
+                return ['Waiting', account.allowsDirect ? `Waits for a direct connection to ${name}, since it's too large for your server. Keep Plop open here and there.` : 'This is too large for your server. Turn on direct connections in Settings to get it.'];
+            }
             if (stage === 'waiting_for_device') return ['Waiting', `${name} is still sending it.`];
             if (stage === 'waiting') return ['Waiting', NEXT];
             return [percent(part), isSlow ? `${route}. ${SLOW}` : route];
@@ -172,7 +183,7 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
         return [...(NOT_THERE.includes(reason) ? [] : ['retry']), ...elsewhere, 'edit'];
     }
 
-    const describe = ({ send, item }) => (send ? describeSent(send, account, outbox) : describeReceived(item, inbox));
+    const describe = ({ send, item }) => (send ? describeSent(send, account, outbox) : describeReceived(item, account, inbox));
 
     const DO = {
         pause: ({ send, item }) => (send ? outbox.pause(send) : inbox.setPaused(item.id, true)),
