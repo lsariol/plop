@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the browser tests in containers, against the real server and a database that's thrown away:
 #   web/test/browser/run.sh [chromium|webkit] [receiving panes …]
-# JOBS files run at once with CPUS each, ONLY picks tests by name. What it makes is in .dev/browser.
+# JOBS files run at once with CPUS each, ONLY picks tests by name, and SEED the order of what orders.test.mjs does. What it makes is in .dev/browser.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/../../.."
@@ -19,6 +19,7 @@ PLAYWRIGHT=mcr.microsoft.com/playwright:v1.66.1-noble
 V040=${V040:-v0.4.0}
 V050=${V050:-v0.5.0}
 V060=${V060:-v0.6.0}
+V070=${V070:-v0.7.0}
 
 # Containers are called what they test, such as plop-test-safari-tags-1234.
 case $browser in webkit) shown=safari ;; chromium) shown=chrome ;; *) shown=$browser ;; esac
@@ -33,7 +34,7 @@ go_build() { # <source folder> <program> <package>
 }
 go_build "$here" plop ./cmd/server
 go_build "$here" pc ./$tests/pc
-for version in "v0.4.0 $V040" "v0.5.0 $V050" "v0.6.0 $V060"; do
+for version in "v0.4.0 $V040" "v0.5.0 $V050" "v0.6.0 $V060" "v0.7.0 $V070"; do
   read -r name commit <<<"$version"
   built=$(git rev-parse "$commit^{commit}")
   [ "$(cat $out/bin/$name.commit 2>/dev/null)" = "$built" ] && continue
@@ -61,7 +62,7 @@ one() {
   docker exec $db createdb -U postgres "$file"
   docker run --rm --init --name "$run-$file-${net##*-}" --label "plop-test=$net" --network $net --cpus="${CPUS:-2}" --shm-size=1g --add-host fcm.googleapis.com:127.0.0.1 \
     -v "$here/$tests:/tests:ro" -v "$here/$out/node_modules:/node_modules:ro" -v "$here/$out/bin:/bin-under-test:ro" -v "$here/$out/shots:/shots" \
-    -e BROWSER="$browser" -e DATABASE_URL="postgres://postgres:test@$db:5432/$file?sslmode=disable" -w /tests \
+    -e BROWSER="$browser" -e SEED="${SEED:-}" -e DATABASE_URL="postgres://postgres:test@$db:5432/$file?sslmode=disable" -w /tests \
     $PLAYWRIGHT timeout "${LIMIT:-900}" node --test --test-name-pattern="${ONLY:-.}" "$file.test.mjs" >"$log" 2>&1 && local failed= || local failed=yes
   grep -qa '^ℹ pass' "$log" || failed=yes
   echo "$browser $file:$(grep -aE '^ℹ (pass|fail) ' "$log" | sed 's/^ℹ//' | tr '\n' ',')${failed:+ FAILED, see $log}"
@@ -70,4 +71,5 @@ one() {
 }
 export -f one
 export run net db browser out here tests PLAYWRIGHT
-printf '%s\n' "$@" | xargs -P "${JOBS:-3}" -I{} bash -c 'one {}'
+# Git Bash sometimes leaves a shell waiting after its container ended, hence a limit around the shell as well.
+printf '%s\n' "$@" | xargs -P "${JOBS:-3}" -I{} timeout -v -k 5 $((${LIMIT:-900} + 60)) bash -c 'one {}'

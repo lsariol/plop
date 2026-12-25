@@ -55,7 +55,7 @@ test('whoever removes a phone chooses, and what it kept can be looked at and era
     await here(page, '2 things this device received are still here');
     assert.doesNotMatch(await page.locator('#signInView').innerText(), /erased/);
     for (const store of ['values', 'sends']) {
-        assert.ok(!JSON.stringify(await records(page, store)).includes('signPub'), 'its keys are gone');
+        await until('its keys to be gone', async () => !JSON.stringify(await records(page, store)).includes('signPub'));
     }
     await h.shot(page, 'phone-kept');
     await page.reload();
@@ -101,6 +101,25 @@ test('added to the same account again, everything is back, and the next removal 
     await home.pc.do('revoke', { device: again });
     await page.getByText("What was in Plop's Inbox here was erased.").waitFor();
     await until('nothing left', async () => (await received(page)).length === 0 && await files(page) === 0);
+});
+
+test('the sign-in form of a removed device that keeps its Inbox is there at once, and does not move under a finger', async () => {
+    const { home, page, id } = await phoneWithOne();
+    await page.evaluate(() => {
+        const shown = (window.shown = []);
+        const text = (id) => { const e = document.getElementById(id); return e.hidden ? '' : e.textContent.trim(); };
+        new MutationObserver(() => {
+            if (document.getElementById('signInView').hidden) return;
+            const now = `${text('signInWhy')} ${text('keptText') && !document.getElementById('keptHere').hidden ? text('keptText') : ''}`;
+            if (shown.at(-1) !== now) shown.push(now);
+        }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await removed(page);
+    await until('its keys to be gone', async () => (await records(page, 'values')).length === 1);
+    const shown = await page.evaluate(() => window.shown);
+    assert.equal(shown.length, 1, shown.join(' | '));
+    assert.match(shown[0], /was removed from the account\..* 1 thing this device received is still here/);
 });
 
 test('another account erases what was kept, after a warning with a way back', async () => {

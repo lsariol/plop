@@ -19,6 +19,7 @@ import { createMoving } from './moving.js';
 import { createNotices } from './notices.js';
 import { createNotifying } from './notifying.js';
 import { createPanes } from './panes.js';
+import { createRedirecting } from './redirecting.js';
 import { createSettings } from './settings.js';
 import * as setup from './setup.js';
 import { createSignIn } from './signin.js';
@@ -47,7 +48,8 @@ const panes = createPanes({ onShow: () => renderSoon() });
 const composer = createComposer({ account, outbox, tags, isInFront: () => panes.isInFront('send') });
 const moving = createMoving({ account, inbox, outbox, mover });
 const inboxPane = createInbox({ account, inbox, tags, panes, mover, moving });
-const activity = createActivity({ account, outbox, inbox, tags, composer, panes });
+const redirecting = createRedirecting({ account, outbox, tags });
+const activity = createActivity({ account, outbox, inbox, tags, composer, redirecting, panes });
 const attention = createAttention({ inbox, panes, showInbox });
 const settings = createSettings({ account, introductions, outbox, inbox, tags, push, notifying, mover, moving, composer, compare, invite, tell: notices.tell });
 
@@ -104,7 +106,7 @@ function render() {
     show($('outdated'), account.outdated);
     renderConnection();
     show($('notices'), ready && view !== 'notifyView');
-    [signIn, waiting, compare, invite, notifying, notices, composer, inboxPane, moving, activity, settings, tagsPage, attention].forEach((part) => part.render());
+    [signIn, waiting, compare, invite, notifying, notices, composer, inboxPane, moving, redirecting, activity, settings, tagsPage, attention].forEach((part) => part.render());
     if (view !== shown) {
         const before = shown;
         shown = view;
@@ -163,7 +165,7 @@ function showInbox() {
  */
 function rest() {
     if (document.visibilityState === 'visible' || account.phase !== 'ready' || !(isPhone() || push.state === 'on')) return;
-    if (!outbox.busy && !inbox.busy && !introductions.busy) account.events.rest();
+    if (!outbox.moving && !inbox.busy && !introductions.busy) account.events.rest();
 }
 
 /** Another tab gave this device other keys, or took them away. */

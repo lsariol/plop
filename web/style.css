@@ -491,6 +491,11 @@ button {
   padding-inline: 14px;
 }
 
+/* Buttons that come and go, among others that stay. */
+.more-buttons {
+  display: contents;
+}
+
 .icon-button {
   display: inline-flex;
   align-items: center;
@@ -833,6 +838,62 @@ select {
   background: currentColor;
 }
 
+.row-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 44px;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: start;
+}
+
+/* Turned down while what it opens is shown. */
+.row-open .row-text:not(.pace)::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 2px 8px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+
+.row-open[aria-expanded="true"] .row-text:not(.pace)::after {
+  margin-bottom: 4px;
+  transform: rotate(45deg);
+}
+
+.pace {
+  font-variant-numeric: tabular-nums;
+}
+
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--radius-button);
+  background: var(--bg);
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.details .facts > div {
+  display: contents;
+}
+
+.parts li {
+  display: flex;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
 #activityList .row-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1125,8 +1186,88 @@ progress::-moz-progress-bar {
   text-underline-offset: 3px;
 }
 
-.item > .link {
+.item > .link, .message-body .link {
   margin-block: -8px;
+}
+
+.item-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: -8px;
+  padding: 8px;
+  border-radius: 10px;
+}
+
+.message-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.some {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Whether a part of a thing is picked. */
+.mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+  background: var(--surface);
+  color: transparent;
+}
+
+.mark .icon, .file .mark .icon {
+  width: 18px;
+  height: 18px;
+  color: inherit;
+}
+
+.picked-part .mark {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.picture .mark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.pick-message {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -8px;
+  border: none;
+  background: none;
+}
+
+.item-message.picked-part, .file.picked-part {
+  background: var(--selected);
+}
+
+.picture.picked-part {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.picture.picked-part img {
+  transform: scale(0.88);
+  border-radius: 8px;
 }
 
 .link-card {
@@ -1228,10 +1369,12 @@ progress::-moz-progress-bar {
   display: flex;
   align-items: center;
   gap: 12px;
-  width: 100%;
+  width: calc(100% + 16px);
   min-height: 48px;
-  padding: 8px 0;
+  margin-inline: -8px;
+  padding: 8px;
   border: none;
+  border-radius: 10px;
   background: none;
   text-align: start;
 }
@@ -1393,6 +1536,32 @@ main:has(#settingsView:not([hidden])) .notices {
 
 .device-id {
   color: var(--muted);
+}
+
+/* ─── Said for a moment ──────────────────────────────────────────────────── */
+
+.toast {
+  position: fixed;
+  z-index: 10;
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
+  margin: 0;
+  padding: 12px 18px;
+  border-radius: var(--radius);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.toast.empty {
+  opacity: 0;
 }
 
 /* ─── Dialogs ────────────────────────────────────────────────────────────── */

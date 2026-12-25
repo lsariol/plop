@@ -1,8 +1,12 @@
-// Moving received things to a PC: each is sent like anything else, and deleted here only once the PC's own receipt proves it's there.
+// Moving received things, or parts of them, to a PC: each is sent like anything else, and deleted here only once
+// the PC's own receipt proves it's there.
 
+import { ApiError } from './api.js';
 import { b64, randomBytes } from './bytes.js';
 import { bytesToSend } from './content.js';
 import { isUnreachable, limitsOf } from './destinations.js';
+import { keyOf, pick } from './parts.js';
+import { titleOf } from './summary.js';
 
 /** Of several tabs, the one that holds this moves things. */
 const LOCK = 'plop-move';
@@ -41,14 +45,24 @@ export class Mover extends EventTarget {
         }, LOOK_EVERY);
     }
 
+    /** What the move of a thing is about: all of it, or only the parts that were picked. Null if it isn't moved. */
+    unitOf(item) {
+        if (item.move || !item.partMove) return item.move ? item : null;
+        return { ...pick(item, item.partMove.parts), move: item.partMove };
+    }
+
+    get #units() {
+        return this.inbox.saved.map((item) => this.unitOf(item)).filter(Boolean);
+    }
+
     /** What's still to be moved. */
     get moving() {
-        return this.inbox.saved.filter(({ move }) => move && !move.failed);
+        return this.#units.filter(({ move }) => !move.failed);
     }
 
     /** What couldn't be moved, and why is in `move.failed`. */
     get stuck() {
-        return this.inbox.saved.filter(({ move }) => move?.failed);
+        return this.#units.filter(({ move }) => move.failed);
     }
 
     /** How the move stands: how many there were, how many of them are gone, and where to. */
@@ -65,8 +79,9 @@ export class Mover extends EventTarget {
     }
 
     /** The send that's moving a thing. */
-    sendOf({ id, move }) {
-        return this.outbox.sends.find(({ record }) => record.item === id && record.move === move?.id);
+    sendOf(unit) {
+        const key = keyOf(unit);
+        return this.outbox.sends.find(({ record }) => record.item === key && record.move === unit.move?.id);
     }
 
     /** What the PC turned out to have, though the move was given up here. */
@@ -74,9 +89,17 @@ export class Mover extends EventTarget {
         return this.stuck.filter((item) => isThere(this.sendOf(item)));
     }
 
-    /** Where a thing that isn't being moved has arrived already, because its move was stopped too late. */
-    arrivedAt({ id }) {
-        return this.outbox.sends.find((send) => send.record.item === id && isThere(send))?.record.destinationName;
+    /** What of a thing that isn't being moved arrived somewhere all the same, because its move was stopped too late: {name, what}. */
+    arrivedAt(item) {
+        for (const { state, record } of this.outbox.sends) {
+            if (!record.item || !isThere({ state, record })) continue;
+            const [id, text, ...files] = record.item.split(' ');
+            if (id !== item.id) continue;
+            if (text === undefined) return { name: record.destinationName, what: 'this' };
+            const there = pick(item, { text: text === 'text', files: files.map(Number) });
+            if (there.text || there.files.length > 0) return { name: record.destinationName, what: `“${titleOf(there)}”` };
+        }
+        return null;
     }
 
     /** Moves things to a PC, or tries again with those that couldn't be. */
@@ -84,15 +107,21 @@ export class Mover extends EventTarget {
         const move = { id: b64(randomBytes(9)), to, name, of: items.length, at: Date.now() };
         this.finished = null;
         this.#held = null;
-        await this.#cancel(items);
-        await this.inbox.setMove(items.map(({ id }) => id), move);
+        const ids = new Set(items.map((item) => item.id));
+        const before = this.#units.filter((unit) => ids.has(unit.id));
+        await this.#cancel(before);
+        for (const unit of before) {
+            const send = this.sendOf(unit);
+            if (unit.parts && isThere(send)) await this.inbox.release(unit, send.record.move); // it was there before it could be stopped
+        }
+        if (await this.inbox.setMove(items, move) === 0) throw new ApiError('gone', "That isn't here any more.");
     }
 
     /** Leaves everything where it is. What the server has already still goes to the PC if `letGo`. */
     async stop({ letGo = false } = {}) {
         this.finished = null;
         const items = [...this.moving, ...this.stuck];
-        await this.inbox.setMove(items.map(({ id }) => id), undefined);
+        await this.inbox.setMove(items, undefined);
         await this.#cancel(items, letGo ? ['sending'] : undefined);
     }
 
@@ -138,7 +167,7 @@ export class Mover extends EventTarget {
     async #cancelDeleted() {
         for (const send of this.outbox.sends) {
             const { item, move } = send.record;
-            if (item && send.state === 'sending' && !this.moving.some((i) => i.id === item && i.move.id === move)) await this.outbox.cancel(send);
+            if (item && send.state === 'sending' && !this.moving.some((unit) => keyOf(unit) === item && unit.move.id === move)) await this.outbox.cancel(send);
         }
     }
 
@@ -195,7 +224,8 @@ export class Mover extends EventTarget {
 
     /** The send that an earlier move to the same PC left behind. */
     #earlier(item) {
-        return this.outbox.sends.find(({ record }) => record.item === item.id && record.destination === item.move.to);
+        const key = keyOf(item);
+        return this.outbox.sends.find(({ record }) => record.item === key && record.destination === item.move.to);
     }
 
     /** An earlier move's proof counts if it came after this move began. Before that, the PC's copy may have been deleted. */
@@ -208,7 +238,7 @@ export class Mover extends EventTarget {
     async #arrived(item, send) {
         const { of, name, id } = item.move;
         this.#held = null;
-        if (!await this.inbox.release(item.id, send.record.move)) return;
+        if (!await this.inbox.release(item, send.record.move)) return;
         const hasMore = [...this.moving, ...this.stuck].some(({ move }) => move.id === id);
         if (!hasMore) this.finished = { count: of, name };
     }
@@ -216,7 +246,7 @@ export class Mover extends EventTarget {
     async #fail(item, reason) {
         const send = this.sendOf(item);
         if (send) send.content = null; // its files are here, not in the send
-        await this.inbox.setMove([item.id], { ...item.move, failed: reason });
+        await this.inbox.setMove([item], { ...item.move, failed: reason });
     }
 
     async #sendMore(queued, underway) {
@@ -245,7 +275,7 @@ export class Mover extends EventTarget {
         const content = await this.inbox.contentOf(item);
         // Meanwhile it may have been stopped, or its earlier transfer turned out to go on or to have arrived.
         this.#adoptProof(item);
-        if (!this.moving.some((i) => i.id === item.id && i.move.id === item.move.id) || !['failed', undefined].includes(this.sendOf(item)?.state)) return false;
+        if (!this.moving.some((unit) => keyOf(unit) === keyOf(item) && unit.move.id === item.move.id) || !['failed', undefined].includes(this.sendOf(item)?.state)) return false;
         if (!content) {
             await this.#fail(item, 'unreadable');
             return false;
@@ -256,9 +286,9 @@ export class Mover extends EventTarget {
             if (earlier) {
                 earlier.record.move = item.move.id;
                 await this.outbox.retry(Object.assign(earlier, { content }));
-            } else await this.outbox.send(device, content, { item: item.id, move: item.move.id, text: '' });
+            } else await this.outbox.send(device, content, { item: keyOf(item), move: item.move.id, text: '' });
         } catch (err) {
-            await this.#fail(item, err.code ?? 'internal');
+            await this.#fail(item, err instanceof ApiError ? err.code : 'fault');
             return false;
         }
         return true;

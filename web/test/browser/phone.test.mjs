@@ -71,11 +71,13 @@ test('the icon opened without a connection: another try', async () => {
     const { link } = await home.pc.do('invite');
     const app = await icon();
     let away = true;
+    let letGo;
+    const isSeen = new Promise((ok) => { letGo = ok; });
     // not with app.route: WebKit's service worker passes it by
     h.line.onAny = async (req) => {
         if (!req.url.endsWith('/auth/join')) return false;
         if (away) req.socket.destroy();
-        else await h.sleep(1500);
+        else await isSeen;
         return away;
     };
     await app.goto(`${h.ORIGIN}/app#${link.split('#')[1]}`);
@@ -86,6 +88,7 @@ test('the icon opened without a connection: another try', async () => {
     await app.getByText('Setting up Plop').waitFor();
     assert.equal(await app.locator('#signInView input:visible').count(), 0);
     await h.shot(app, 'phone-joining');
+    letGo();
     await app.locator('.destination').waitFor();
 });
 

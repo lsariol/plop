@@ -71,7 +71,7 @@ test('hostile names, types and texts stay plain text and plain data', async () =
     await row.locator('.file', { hasText: '.svg' }).click();
     assert.equal(await page.locator('#filePreview').isVisible(), false);
     await h.shot(page, 'phone-file');
-    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#fileSave')]);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#fileDialog').getByRole('button', { name: 'Save to Files' }).click()]);
     assert.equal(fs.readFileSync(await download.path()).equals(svg), true);
     assert.doesNotMatch(download.suggestedFilename(), /[<>/\\]/);
     await page.click('#fileClose');
@@ -352,7 +352,7 @@ test('a thousand files, empty ones among them, and the longest text', async () =
     assert.equal(await row.locator('.file').count(), 1000);
     assert.equal(await row.locator('.file-name').nth(999).innerText(), 'file 499 (2).txt');
     await row.locator('.file').nth(999).click();
-    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#fileSave')]);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#fileDialog').getByRole('button', { name: 'Save to Files' }).click()]);
     assert.equal(fs.readFileSync(await download.path(), 'utf8'), '');
 });
 
@@ -413,40 +413,4 @@ test('without private storage it only sends, and says why', async () => {
     await h.shot(page, 'phone-inbox-cannot');
     await page.click('#settingsButton');
     await page.locator('#receivedText', { hasText: "can't keep files" }).waitFor();
-});
-
-test("in an iPhone's app on the home screen, files are shared, and saved only if they can't be", async () => {
-    const home = await h.household();
-    const page = await h.joined(home);
-    await page.addInitScript(() => {
-        const given = { standalone: true, canShare: ({ files }) => files.every((f) => f.name !== 'odd.bin'), share: async (data) => { window.__shared = data.files.map((f) => f.name); } };
-        for (const [name, value] of Object.entries(given)) Object.defineProperty(navigator, name, { value });
-    });
-    await page.reload();
-    await page.locator('#sendView').waitFor();
-    const me = await ownId(home);
-    for (const name of ['plain.bin', 'odd.bin']) await send(home, me, { text: `the ${name}`, files: [{ name, size: 1000 }] });
-    await go(page, 'inbox');
-    const button = (words, name) => item(page, words).getByRole('button', { name });
-    await button('plain.bin', /^Share/).click();
-    assert.deepEqual(await page.evaluate(() => window.__shared), ['plain.bin']);
-    assert.equal(await button('plain.bin', /^Save/).isVisible(), false);
-    await item(page, 'plain.bin').locator('.file').click();
-    await page.locator('#fileShare').waitFor();
-    assert.equal(await page.locator('#fileSave').isVisible(), false);
-    await page.click('#fileClose');
-    // What can't be shared is saved, but not without a word about it.
-    await button('odd.bin', /^Save/).waitFor();
-    assert.equal(await button('odd.bin', /^Share/).isVisible(), false);
-    let downloads = 0;
-    page.on('download', () => { downloads++; });
-    await button('odd.bin', /^Save/).click();
-    await page.locator('#askText', { hasText: 'close Plop and open it again' }).waitFor();
-    await page.locator('#askDialog button[value=no]').click();
-    await h.sleep(300);
-    assert.equal(downloads, 0);
-    await button('odd.bin', /^Save/).click();
-    await Promise.all([page.waitForEvent('download'), page.click('#askYes')]);
-    await page.click('#inboxSelect');
-    assert.equal(await page.locator('#selectionSave').isVisible(), false);
 });

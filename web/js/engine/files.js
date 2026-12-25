@@ -98,6 +98,9 @@ export async function removeFiles(id) {
     await removeQuietly(root, id);
 }
 
+/** Removes one file from beside a transfer's others. */
+export const removeFile = async (id, name) => removeQuietly(await folderOf(id), name);
+
 export async function removeAllFiles() {
     if (available()) await removeQuietly(await navigator.storage.getDirectory(), FOLDER);
 }

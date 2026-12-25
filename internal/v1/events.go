@@ -193,7 +193,7 @@ func (s *Server) passOn(ctx context.Context, conn *conn, e signalEvent) error {
 		return err
 	}
 	between := (t.Sender == from && t.Destination == e.To) || (t.Destination == from && t.Sender == e.To)
-	if !between || (t.State != storage.Open && t.State != storage.Ready) {
+	if !between || (t.State != storage.Open && t.State != storage.Ready) || t.Overdue(s.cfg.Now()) {
 		return storage.Refuse(storage.Forbidden, "signal: not between the ends of an unfinished transfer")
 	}
 	s.hub.toDevice(connKey{conn.key.account, e.To}, e)

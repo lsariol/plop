@@ -2,10 +2,11 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from './harness.mjs';
-import { kept, own, ownId, records, send as sendTo, until } from './receive.mjs';
+import { go, item, kept, own, ownId, records, send as sendTo, sheet, until } from './receive.mjs';
 
 const V050 = { exe: 'plop-v0.5.0', version: 'v0.5.0' };
-const NOW = { version: 'v0.7.0' };
+const V070 = { exe: 'plop-v0.7.0', version: 'v0.7.0' };
+const NOW = { version: 'v0.9.0' };
 before(() => h.setup({ serve: V050 }));
 after(h.teardown);
 afterEach(async () => {
@@ -50,7 +51,7 @@ test('back to v0.5.0: it still opens and sends, and what was received is there a
     await page.goto('about:blank');
     await page.goto(`${h.ORIGIN}/app`);
     await page.locator('.destination').first().waitFor();
-    assert.equal(await release(page), '0.7.0');
+    assert.equal(await release(page), '0.9.0');
     await h.pane(page, 'inbox');
     await page.locator('#inboxList .item', { hasText: 'kept for later' }).waitFor();
 });
@@ -64,7 +65,7 @@ test('a tab of v0.5.0 goes on sending after a newer one was opened beside it', a
     const page = await old.context().newPage();
     await page.goto(`${h.ORIGIN}/app`);
     await page.locator('.destination').first().waitFor();
-    assert.equal(await release(page), '0.7.0');
+    assert.equal(await release(page), '0.9.0');
     await upgraded(page);
     assert.equal(await release(old), '0.5.0');
     await old.click('#sendButton');
@@ -119,7 +120,7 @@ async function forgottenByV050() {
     await serve(NOW);
     await reload(page);
     await page.locator('#signInView').waitFor();
-    assert.equal(await release(page), '0.7.0');
+    assert.equal(await release(page), '0.9.0');
     await h.sleep(1000);
     assert.equal(await page.getByText('kept for later').count(), 0, 'nobody is signed in');
     assert.equal(await page.locator('#keptHere').isVisible(), false);
@@ -152,4 +153,39 @@ test('the same, but somebody else signs in: they are asked, and see nothing of i
     await h.pane(page, 'inbox');
     await page.locator('#inboxEmpty').waitFor();
     assert.equal(await page.getByText('kept for later').count(), 0);
+});
+
+test('after one of three files was deleted, v0.7.0 shows and shares the right others, and so does the next update', async () => {
+    await serve(NOW);
+    const home = await h.household();
+    const page = await h.joined(home);
+    await sheet(page, { standalone: true });
+    const files = [1000, 2000, 3000].map((size, i) => ({ name: `${'abc'[i]}.pdf`, size, type: 'application/pdf' }));
+    await sendTo(home, await ownId(home), { text: 'three papers', files });
+    await go(page, 'inbox');
+    const file = (name) => item(page, 'three papers').locator('.file', { hasText: name });
+    await page.locator('#inboxList .file').first().waitFor();
+    await sendTo(home, await ownId(home), { text: 'another' });
+    await page.click('#inboxSelect');
+    await file('b.pdf').click();
+    await page.click('#selectionDelete');
+    await page.click('#askYes');
+    await file('b.pdf').waitFor({ state: 'detached' });
+
+    await serve(V070);
+    await reload(page);
+    await page.locator('#sendView').waitFor();
+    assert.equal(await release(page), '0.7.0');
+    await go(page, 'inbox');
+    await file('c.pdf').click();
+    await page.locator('#fileShare').click();
+    await until('it was shared', () => page.evaluate(() => window.shared.length === 1));
+    assert.deepEqual(await page.evaluate(() => [window.shared, window.sizes]), [[['c.pdf']], [3000]]);
+
+    await serve(NOW);
+    await reload(page);
+    await page.locator('#sendView').waitFor();
+    await go(page, 'inbox');
+    await file('a.pdf').waitFor();
+    assert.equal(await page.locator('#inboxList .file').count(), 2);
 });

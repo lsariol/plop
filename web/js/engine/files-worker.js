@@ -48,17 +48,17 @@ class Incoming {
         }
     }
 
-    /** Fetches a chunk, checks it and writes its piece. Returns the piece's hash. */
+    /** Fetches a chunk, checks it and writes its piece. Returns the piece's hash, and how long the chunk was. */
     async fetch(chunk) {
         const piece = this.pieces[chunk];
         const { signal } = this.stopped;
         let told = 0;
         const sealed = await getChunk(this.id, chunk, mostSealed(piece), {
             signal,
-            onProgress: (length) => {
+            onProgress: (length, whole) => {
                 if (Date.now() - told < PROGRESS_INTERVAL) return;
                 told = Date.now();
-                postMessage({ progress: { id: this.id, chunk, bytes: Math.min(length, piece.length) } });
+                postMessage({ progress: { id: this.id, chunk, done: Math.min(length / whole, 1) * piece.length, sealed: length } });
             },
         });
         if (!sealed) throw new Unfit('invalid_chunk');
@@ -68,7 +68,7 @@ class Incoming {
         await this.#with(piece.file, (handle) => {
             if (handle.write(data, { at: piece.offset }) !== data.length) throw new ApiError('storage_full', 'The storage is full.');
         });
-        return hash;
+        return { hash, sealed: sealed.length };
     }
 
     /** Puts everything written so far safely on the device. */

@@ -16,7 +16,7 @@ test('from the version on main to this one, with the account it had', async () =
     await page.evaluate(async (u) => fetch('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: 'from the old days' }) }), username);
     await page.goto(h.ORIGIN + '/app');
     await page.evaluate(() => navigator.serviceWorker.ready);
-    await h.sleep(1500);
+    await page.waitForFunction(async () => (await caches.keys()).length > 0);
     await page.reload();
     const old = await page.evaluate(async () => ({ controlled: Boolean(navigator.serviceWorker.controller), caches: await caches.keys(), theme: document.querySelector('meta[name=theme-color]').content }));
     assert.equal(old.controlled, true);

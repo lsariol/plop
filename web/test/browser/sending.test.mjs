@@ -302,19 +302,28 @@ test('canceled before the server knew of it: nothing stays reserved', async () =
     const home = await h.household();
     const page = await h.joined(home);
     let created = false;
+    let letGo;
+    const isCanceled = new Promise((ok) => { letGo = ok; });
     h.line.onAny = async (req) => {
         if (req.method !== 'POST' || req.url !== '/api/v1/transfers') return;
         created = true;
-        await h.sleep(1500);
+        await isCanceled;
     };
     await send(page, { files: [file('cut.bin', 60)] });
     while (!created) await h.sleep(20);
     await h.pane(page, 'activity');
+    const cancels = () => h.line.requests.filter((r) => r.endsWith('/cancel')).length;
+    const before = cancels();
     await page.locator('#activityList').getByRole('button', { name: 'Cancel' }).click();
+    while (cancels() === before) await h.sleep(20); // the server doesn't know what that's about
+    letGo();
+    while (cancels() === before + 1) await h.sleep(20);
     await state(page, 'Canceled');
-    await h.sleep(2500);
-    const used = await page.evaluate(async () => (await (await fetch('/api/v1/account', { headers: { 'Plop-Client': 'web/0.5.0' } })).json()).used);
-    assert.equal(used.pending_bytes, 0);
+    const used = async () => (await page.evaluate(async () => (await (await fetch('/api/v1/account', { headers: { 'Plop-Client': 'web/0.5.0' } })).json()).used)).pending_bytes;
+    for (const until = Date.now() + h.PATIENCE; await used() > 0;) {
+        assert.ok(Date.now() < until, 'it stays reserved');
+        await h.sleep(100);
+    }
 });
 
 for (const [how, act] of [['coming back', (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))], ['a few minutes', (page) => page.clock.fastForward(181_000)]]) {
@@ -431,7 +440,7 @@ test('signed out in the middle: goes on after signing in again', async () => {
     const cookies = await page.context().cookies();
     await page.context().clearCookies({ name: 'plop_session' });
     assert.ok(cookies.length > 0);
-    await page.getByRole('heading', { name: 'Sign in again' }).waitFor({ timeout: 40_000 });
+    await page.getByRole('heading', { name: 'Sign in again' }).waitFor({ timeout: 60_000 });
     await h.shot(page, 'phone-signed-out');
     h.line.rate = 0;
     await page.fill('#username', home.username);

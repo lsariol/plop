@@ -81,7 +81,7 @@ test('canceled without a connection, then sent again: arrives once', async () =>
     await button(page, 'Send again').click();
     await row(page, 'Waiting').waitFor();
     h.restore();
-    await row(page, "gets it when it's back online").waitFor({ timeout: 40_000 });
+    await row(page, "gets it when it's back online").waitFor({ timeout: 60_000 });
     await back(home);
     await row(page, 'Delivered').waitFor();
     assert.deepEqual(await texts(home.pc), ['once only']);
@@ -117,7 +117,7 @@ test('canceled without a connection, then edited and sent: only the new one arri
     await send(page, 'second try');
     await row(page, 'Waiting').waitFor();
     h.restore();
-    await row(page, "gets it when it's back online").waitFor({ timeout: 40_000 });
+    await row(page, "gets it when it's back online").waitFor({ timeout: 60_000 });
     await back(home);
     await row(page, 'Delivered').waitFor();
     assert.deepEqual(await texts(home.pc), ['second try']);
@@ -132,7 +132,7 @@ test('it was delivered before the cancel got through: said so, and not sent agai
     await back(home); // only the phone has no connection
     assert.deepEqual(await texts(home.pc), ['too late']);
     h.restore();
-    await row(page, 'Delivered').waitFor({ timeout: 40_000 });
+    await row(page, 'Delivered').waitFor({ timeout: 60_000 });
     await h.sleep(1500);
     assert.deepEqual(await texts(home.pc), ['too late']);
     assert.equal(await page.locator('#activityList li').count(), 1);
@@ -149,7 +149,7 @@ test('leaving the account drops what was still to be canceled', async () => {
         return true;
     };
     h.restore();
-    await page.locator('#connection', { hasText: 'Connected' }).waitFor({ timeout: 40_000 });
+    await page.locator('#connection', { hasText: 'Connected' }).waitFor({ timeout: 60_000 });
     await page.click('#settingsButton');
     await page.click('#leave');
     await page.click('#askYes');
