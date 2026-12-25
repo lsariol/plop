@@ -56,6 +56,11 @@ export class RouteChoice {
         this.#serverSpeed ||= null;
     }
 
+    /** Nothing goes either way for now, which says nothing about their speed. */
+    pause() {
+        this.#alone = [];
+    }
+
     #go(way) {
         this.way = way;
         this.#isTrial = false;

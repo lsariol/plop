@@ -21,6 +21,9 @@ export const AGAIN = new DOMException('It starts over.', 'AbortError');
 /** One chunk has to wait, or go again with fewer others beside it. The rest goes on. */
 const FOR_NOW = ['rate_limited', 'buffer_full', 'cut_short'];
 /** With these the server takes nothing more, but a direct connection still may. */
+/** The account's storage is full, or too small. The person has to do something about it, so it's asked again only much later. */
+const FULL = ['quota_full', 'too_large'];
+const FULL_WAIT = 5 * 60_000;
 const ONLY_SERVER = ['unreachable', 'unavailable', 'internal', 'digest_mismatch', 'quota_full', 'too_large'];
 
 /** One round of bringing what's missing. It ends once every piece is on the server or the destination. */
@@ -36,6 +39,8 @@ export class Carrying {
     #restsUntil = 0;
     #problem = new AbortController();
     #stop; // whether the round is over, for whatever reason
+    #isEnding = false; // the server does the rest, so no other connection is worth it
+    #ending = 0; // looks in a row at which only a slow connection still had something to do
     #mayAsk = false; // about pieces that were lost with a connection
     #timers = [];
     #waiting = [];
@@ -99,7 +104,7 @@ export class Carrying {
     // ─── Through the server ───────────────────────────────────────────────
 
     get #mayUpload() {
-        return this.#choice.way === 'server' && !this.#refusal && this.#missing.length > 0;
+        return !this.send.needsDirect && this.#choice.way === 'server' && !this.#refusal && this.#missing.length > 0;
     }
 
     async #upload() {
@@ -138,7 +143,7 @@ export class Carrying {
             this.send.holdup = this.transfer.problem = err.code;
             this.#restsUntil = Math.max(this.#restsUntil, Date.now() + Math.max(err.retryAfter, FIRST_WAIT));
         } else if (isFirst && (this.#opening || this.#link) && ONLY_SERVER.includes(err.code)) {
-            this.#refusal = { err, until: Date.now() + Math.max(err.retryAfter, this.#wait) };
+            this.#refusal = { err, until: Date.now() + Math.max(err.retryAfter, FULL.includes(err.code) ? FULL_WAIT : this.#wait) };
             this.#wait = Math.min(this.#wait * 2, LONGEST_WAIT);
             this.#choice.serverFailed();
         } else {
@@ -150,11 +155,11 @@ export class Carrying {
 
     // ─── Straight to the destination ──────────────────────────────────────
 
-    /** Offers a connection if there may be one and it's worth it. While the server takes nothing, it always is. */
+    /** Offers a connection if there may be one and it's worth it. It always is while the server takes nothing. */
     #connect() {
         const { send, transfer, connections, destination } = this;
         const left = send.size * (1 - send.progress);
-        const isWorthIt = this.#refusal || (left > SMALL && !connections.isSlow(destination));
+        const isWorthIt = send.needsDirect || this.#refusal || (left > SMALL && !this.#isEnding && !connections.isSlow(destination));
         if (send.size <= SMALL || this.#opening || this.#link || !isWorthIt || this.#isComplete || this.#stop.aborted) return;
         const link = connections.offer({
             transfer: transfer.id, destination, chunks: transfer.pieces.length,
@@ -270,21 +275,30 @@ export class Carrying {
 
     /** Compares the two ways, and tries again what didn't work before. */
     #look() {
-        const { send, connections, destination } = this;
-        const link = this.#link;
-        const isMoving = { server: this.#uploads.size > 0, direct: this.#carried > 0 || (link?.rules.unconfirmed.size ?? 0) > 0 };
-        this.#choice.look({ moved: { server: send.moved.server, direct: link?.left ?? 0 }, isMoving, left: send.size * (1 - send.progress) });
-        // The last few pieces are no reason to wait for the slower way either.
-        if (this.#choice.gaveUpDirect && (!isMoving.direct || (this.#missing.length === 0 && !isMoving.server))) {
-            connections.wasSlow(destination);
-            link.close();
-        }
+        if (!this.send.needsDirect) this.#compare();
         if (this.#refusal?.until <= Date.now()) {
             this.#refusal = null;
             this.#choice.serverIsBack();
         }
         this.#connect();
         this.#wake();
+    }
+
+    #compare() {
+        const { send, connections, destination } = this;
+        const link = this.#link;
+        const hasMore = this.#missing.length > 0 || this.#uploads.size > 0;
+        const isMoving = { server: this.#uploads.size > 0, direct: this.#carried > 0 || (link?.rules.unconfirmed.size ?? 0) > 0 };
+        if (this.#choice.way === 'direct' && !hasMore && this.#carried === 0) this.#choice.pause(); // confirmations may take a while
+        else this.#choice.look({ moved: { server: send.moved.server, direct: link?.left ?? 0 }, isMoving, left: send.size * (1 - send.progress) });
+        if (!link) return;
+        // The slower way isn't waited for: the server takes the pieces that are still with it.
+        this.#ending = this.#choice.way === 'server' && !hasMore ? this.#ending + 1 : 0;
+        const isLeft = this.#choice.gaveUpDirect && !isMoving.direct;
+        if (this.#choice.gaveUpDirect && (isLeft || this.#ending > 0)) connections.wasSlow(destination);
+        else if (this.#ending < 2) return;
+        this.#isEnding = true;
+        link.close();
     }
 
     #leave() {

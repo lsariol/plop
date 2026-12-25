@@ -39,6 +39,8 @@ class FakeChannel {
     sent = 0; // messages
     most = 0; // that waited at once, in bytes
     isStuck = false; // nothing leaves any more
+    rate = Infinity; // bytes that leave in a second
+    room = Infinity; // bytes that may leave now
     queue = [];
 
     constructor(label, options = {}) {
@@ -53,13 +55,26 @@ class FakeChannel {
         this.bufferedAmount += size;
         this.most = Math.max(this.most, this.bufferedAmount);
         this.queue.push([bytes, size]);
-        later(() => this.flow());
+        if (this.rate < Infinity) this.trickle();
+        else later(() => this.flow());
+    }
+
+    trickle() {
+        this.trickling ??= setInterval(() => {
+            this.room = Math.min(this.room, 0) + this.rate;
+            this.flow();
+            if (this.queue.length > 0 && this.readyState === 'open') return;
+            clearInterval(this.trickling);
+            this.trickling = null;
+        }, 1_000);
+        if (this.room === Infinity) this.room = 0;
     }
 
     /** Has what was sent arrive. */
     flow() {
-        while (!this.isStuck && this.queue.length > 0) {
+        while (!this.isStuck && this.queue.length > 0 && this.room > 0) {
             const [bytes, size] = this.queue.shift();
+            this.room -= size;
             const before = this.bufferedAmount;
             this.bufferedAmount -= size;
             if (this.other.readyState !== 'closed') this.other.onmessage?.({ data: bytes });
@@ -112,7 +127,7 @@ export class FakeConnection {
     }
 
     createDataChannel(label, options) {
-        const channel = new FakeChannel(label, options);
+        const channel = Object.assign(new FakeChannel(label, options), { rate: this.rate ?? Infinity });
         this.channels.push(channel);
         return channel;
     }
@@ -153,7 +168,7 @@ export class FakeConnection {
 
     static join(channel, to) {
         const theirs = new FakeChannel(channel.label, channel);
-        Object.assign(theirs, { queue: [], other: channel, readyState: to.opensLate ? 'connecting' : 'open' });
+        Object.assign(theirs, { queue: [], rate: Infinity, room: Infinity, trickling: null, other: channel, readyState: to.opensLate ? 'connecting' : 'open' });
         Object.assign(channel, { other: theirs, readyState: 'open' });
         to.channels.push(theirs);
         to.ondatachannel?.({ channel: theirs });

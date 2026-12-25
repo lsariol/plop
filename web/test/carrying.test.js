@@ -38,7 +38,7 @@ function setUp({ size = PIECES * MB, have = [] } = {}) {
     const send = world.send = {
         size, working: 0, moved: { server: 0, direct: 0 }, isDirect: false, record: { destination: identities.destination.id }, sealed: [], stops: [],
         transfer: { id: TRANSFER, pieces, done: new Set(have), confirmed: new Set(), unsure: new Map(), tried: new Map() },
-        get progress() { return this.transfer.done.size / PIECES; },
+        get progress() { return this.transfer.done.size / pieces.length; },
         async seal({ chunk }, signal) {
             await new Promise(setImmediate);
             signal.throwIfAborted();
@@ -272,6 +272,89 @@ test('a connection that is clearly slower than the server is given up, and that 
     await pass(4);
     await carrying;
     assert.equal(world.isWhole(), true);
+});
+
+/** Lets seconds pass in which the server takes some pieces. Returns how many it took until the round was over. */
+async function serve(world, perSecond, most) {
+    let isOver = false;
+    world.carrying.finally(() => { isOver = true; }).catch(() => {});
+    for (let second = 1; second <= most; second++) {
+        for (let n = 0; n < perSecond; n++) {
+            world.held.shift()?.();
+            await settle();
+        }
+        await pass(1);
+        if (isOver) return second;
+    }
+    return Infinity;
+}
+
+test('a slow connection does not hold up the end, though the last pieces were given to it', async () => {
+    const world = setUp();
+    world.holds = true;
+    FakeConnection.next = { rate: 200_000 };
+    world.begin();
+    await until(() => world.send.isDirect);
+    const seconds = await serve(world, 8, 200);
+    assert.ok(seconds <= 20, `it took ${seconds} seconds`);
+    assert.equal(world.isWhole(), true);
+    assert.equal(world.pair.up.isSlow(identities.destination.id), false, 'the two were never compared');
+    assert.equal(FakeConnection.made.length, 2, 'the server did the rest');
+});
+
+test('waiting for the last confirmations is no slowness', async () => {
+    const world = setUp();
+    Object.assign(world, { holds: true, doesAnswer: false });
+    world.pieces.push(...Array.from({ length: 40 }, (_, i) => ({ chunk: PIECES + i, length: MB })));
+    world.begin();
+    await serve(world, 8, 8); // now it's known how fast the server is
+    world.doesAnswer = true;
+    world.pair.phone.tell('connected');
+    const left = world.pieces.length - world.stored.size;
+    assert.ok(left > 16);
+    Object.defineProperty(world, 'confirms', { get: () => world.direct.length < left });
+    for (let i = 0; i < 25; i++) await pass(1);
+    assert.equal(world.send.transfer.done.size, world.pieces.length - 1);
+    assert.equal(world.pair.up.isSlow(identities.destination.id), false);
+    assert.equal(world.send.isDirect, true);
+    world.unconfirmed.forEach((confirm) => confirm());
+    await world.carrying;
+    assert.equal(world.isWhole(), true);
+});
+
+test('more than the server keeps never goes there, and waits for a connection as long as it takes', async () => {
+    const world = setUp();
+    Object.assign(world, { doesAnswer: false });
+    world.send.needsDirect = true;
+    world.pair.phone.devices[0].online = false;
+    world.begin();
+    await pass(3600);
+    assert.equal(world.pair.signals.length, 0);
+    world.pair.phone.devices[0].online = true;
+    world.pair.phone.tell('online', identities.destination.id);
+    await pass(600);
+    const offers = world.pair.signals.filter(({ kind }) => kind === 'offer').length;
+    assert.ok(offers >= 3 && offers <= 8, `${offers} offers in ten minutes`);
+    Object.assign(world, { doesAnswer: true, confirms: false });
+    world.pair.phone.tell('online', identities.destination.id);
+    await until(async () => { await pass(1); return world.send.isDirect; });
+    for (let i = 0; i < 5; i++) world.unconfirmed.shift()();
+    await settle();
+    world.receiving.drop();
+    world.confirms = true;
+    await until(async () => { await pass(1); return world.send.transfer.done.size === PIECES; });
+    await world.carrying;
+    assert.deepEqual([world.uploads.length, world.received.size], [0, PIECES]);
+});
+
+test('while things go directly, a full server is left alone', async () => {
+    const world = setUp();
+    Object.assign(world, { no: 'quota_full' });
+    FakeConnection.next = { rate: 300_000 };
+    world.begin();
+    await pass(100);
+    assert.ok(world.uploads.length <= 4, `${world.uploads.length} refused uploads`);
+    assert.equal(world.send.isDirect, true);
 });
 
 test('whatever breaks and whenever, every piece ends up somewhere, and nothing counts that is nowhere', async () => {
