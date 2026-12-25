@@ -56,7 +56,7 @@ async function bothWays(t, { phone, laptop }, mark) {
             await go(from, 'activity').catch(() => {});
             await shows(from, film.name, /Delivered/);
             await shows(to, film.name, /Received/);
-        }, () => routeOf(from, film.name));
+        }, () => (mark === 'v0.7.0' ? 'through the server' : routeOf(from, film.name)));
     }
 }
 
@@ -72,10 +72,13 @@ test('300 MB between two browsers', options, async (t) => {
 test('300 MB between two browsers with v0.7.0', options, async (t) => {
     await h.stopServer();
     await h.startServer({ exe: 'plop-v0.7.0', version: 'v0.7.0' });
-    const home = await h.household();
-    await bothWays(t, { phone: await joined(home), laptop: await joined(home, { desktop: true }) }, 'v0.7.0');
-    await h.stopServer();
-    await h.startServer();
+    try {
+        const home = await h.household();
+        await bothWays(t, { phone: await joined(home), laptop: await joined(home, { desktop: true }) }, 'v0.7.0');
+    } finally {
+        await h.stopServer();
+        await h.startServer();
+    }
 });
 
 test('300 MB between a phone and a PC', { ...options, skip: options.skip || !hasEngine }, async (t) => {
