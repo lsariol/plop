@@ -435,7 +435,9 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     $('keptErase').addEventListener('click', () => run($('keptErase'), () => deleteAll(inbox)));
 
     function renderSelection() {
-        show($('inboxSelect'), selecting || inbox.saved.length > (canMove() ? 0 : 1));
+        const { saved } = inbox;
+        const canPick = canMove() ? saved.length > 0 : saved.length > 1 || saved.some((item) => countParts(partsOf(item)) > 1);
+        show($('inboxSelect'), selecting || canPick);
         setText($('inboxSelect'), selecting ? 'Done' : 'Select');
         show($('selection'), selecting);
         if (!selecting) return;

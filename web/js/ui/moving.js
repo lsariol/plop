@@ -2,7 +2,7 @@
 
 import { defaultDestination, isUnreachable } from '../engine/destinations.js';
 import { FAILED } from './activity.js';
-import { isMoving } from '../engine/parts.js';
+import { isMoving, isWhole } from '../engine/parts.js';
 import { renderDevices } from './devicelist.js';
 import { $, busy, openDialog, setError, setText, show } from './dom.js';
 import { count, duration, names, problem } from './words.js';
@@ -73,6 +73,8 @@ export function createMoving({ account, inbox, outbox, mover }) {
     }
 
     const canMove = (item) => !isMoving(item);
+    /** Whether something of a thing isn't being moved, though perhaps other parts are. */
+    const hasRest = (item) => canMove(item) || (!item.move && !isWhole(item, item.partMove.parts));
 
     /** `what` says how much that is, if it isn't all whole things. */
     const move = (items, what = things(items.length)) => choose(items, {
@@ -96,8 +98,8 @@ export function createMoving({ account, inbox, outbox, mover }) {
     function about(item) {
         const unit = mover.unitOf(item);
         if (!unit) {
-            const name = mover.arrivedAt(item);
-            return name ? `${name} got this already.` : '';
+            const { name, what } = mover.arrivedAt(item) ?? {};
+            return name ? `${name} got ${what} already.` : '';
         }
         if (!unit.parts) return standing(unit);
         const { text, files } = unit;
@@ -199,7 +201,7 @@ export function createMoving({ account, inbox, outbox, mover }) {
         render,
         /** Offers to move what's here before it's erased. Resolves to whether to go on with what the person was doing. */
         async first(doing) {
-            const items = inbox.saved.filter(canMove);
+            const items = inbox.saved.filter(hasRest); // all of each, since only one move of a thing can be underway
             if (mover.places.length > 0 && items.length > 0) {
                 const answer = await choose(items, {
                     title: "Move what's here to a PC first?",

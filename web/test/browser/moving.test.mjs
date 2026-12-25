@@ -715,6 +715,59 @@ for (const [what, begin, signedIn] of [
     });
 }
 
+/** A phone that is moving one of three files, which gets nowhere. */
+async function movingOne() {
+    const { home, page, id } = await phoneWith([{ text: 'three papers', files: [FILE('a.pdf', 5000, 1), FILE('b.pdf', 5000, 2), FILE('c.pdf', 5000, 3)] }]);
+    h.line.onChunk = (req, res) => { res.writeHead(503, { 'Retry-After': '1' }).end(); return true; };
+    const file = (name) => item(page, 'three papers').locator('.file', { hasText: name });
+    await page.click('#inboxSelect');
+    await file('b.pdf').click();
+    await page.click('#selectionMove');
+    await page.click('#moveYes');
+    await item(page, 'three papers').locator('.moves', { hasText: '1 file of this:' }).waitFor();
+    return { home, page, id, file };
+}
+
+test('signing out while a single file is moved: the rest is offered too, and all of it arrives', async () => {
+    const { home, page } = await movingOne();
+    await page.click('#settingsButton');
+    await page.click('#signOut');
+    await page.locator('#moveTitle', { hasText: "Move what's here to a PC first?" }).waitFor();
+    await page.click('#moveYes');
+    h.line.onChunk = null;
+    await page.locator('#askTitle', { hasText: 'Sign out?' }).waitFor(); // the list still has the move that was replaced
+    assert.equal((await here(page)).length, 0);
+    await page.click('#askYes');
+    await page.locator('#signInView').waitFor();
+    const got = (await received(home)).flatMap((r) => r.files.map(({ name }) => name));
+    assert.deepEqual([...new Set(got)].sort(), ['a.pdf', 'b.pdf', 'c.pdf']);
+});
+
+test('removed while a single file is moved, with its Inbox kept: the rest can be deleted, and nothing goes on moving later', async () => {
+    const { home, page, id, file } = await movingOne();
+    await home.pc.do('revoke', { device: id, keep: 'yes' });
+    await page.getByText('This device was removed from the account.').waitFor();
+    h.line.onChunk = null;
+    await until('the move to be forgotten', async () => (await here(page))[0].partMove === undefined);
+    await page.click('#keptShow');
+    await file('a.pdf').waitFor();
+    await page.click('#inboxSelect');
+    await file('a.pdf').click();
+    await page.click('#selectionDelete');
+    await page.click('#askYes');
+    await file('a.pdf').waitFor({ state: 'detached' });
+    await page.click('#backButton');
+    await h.joinByPassword(home, page);
+    await go(page, 'inbox');
+    await item(page, 'three papers').waitFor();
+    // What is sent now goes all the way, and nothing came before it.
+    await go(page, 'send');
+    await page.fill('#message', 'a new one');
+    await page.click('#sendButton');
+    assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a new one']);
+    assert.equal(await file('b.pdf').count(), 1);
+});
+
 test('removing this device: one can go on without moving, stay, or stop waiting', async () => {
     const { home, page } = await phoneWith([{ text: 'mine', files: [FILE()] }]);
     await home.pc.do('mode', { mode: 'hold' });

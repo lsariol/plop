@@ -302,7 +302,7 @@ export class Account extends EventTarget {
         const list = await database.get('tags'); // it's about to be erased
         const tagsOf = list ? withoutList(list) : () => ({});
         for (const { id } of await database.allReceived()) {
-            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true, move: undefined, ...tagsOf(r) }));
+            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true, move: undefined, partMove: undefined, ...tagsOf(r) }));
             if (!left) await removeFiles(id);
         }
     }

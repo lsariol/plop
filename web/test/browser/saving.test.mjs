@@ -302,3 +302,42 @@ test('tags are for the whole thing, also when a file of it was picked', async ()
     await said(page, 'Tagged 2 things.');
     for (const words of ['two papers', 'words']) await item(page, words).locator('.item-tags', { hasText: 'home' }).waitFor();
 });
+test('the move of a single file that was stopped too late: the thing says which one the PC has', async () => {
+    const { home, page } = await phoneWith([{ text: 'three papers', files: [FILE('a.pdf', 1), FILE('b.pdf', 2), FILE('c.pdf', 3)] }]);
+    await home.pc.do('mode', { mode: 'late' });
+    await page.click('#inboxSelect');
+    await file(page, 'b.pdf').click();
+    await selectionButton(page, 'Move to a PC').click();
+    await page.click('#moveYes');
+    await until('the PC to have it', async () => ((await home.pc.do('received')).received ?? []).length === 1);
+    await page.click('#movingStop');
+    await page.locator('#moving').waitFor({ state: 'hidden' });
+    await home.pc.do('confirm');
+    await item(page, 'three papers').locator('.moves', { hasText: 'Desk PC got “b.pdf” already.' }).waitFor();
+    await h.shot(page, 'phone-got-one');
+    assert.equal(await file(page, 'b.pdf').count(), 1, 'it stays here too');
+});
+
+test('a file that was deleted in another tab is not moved from this one', async () => {
+    const { home, page } = await phoneWith([{ text: 'three papers', files: [FILE('a.pdf', 1), FILE('b.pdf', 2), FILE('c.pdf', 3)] }]);
+    const other = await page.context().newPage();
+    await other.goto(`${h.ORIGIN}/app`);
+    await other.locator('.destination .online').first().waitFor();
+    await go(other, 'inbox');
+    await other.click('#inboxSelect');
+    await file(other, 'b.pdf').click();
+    await selectionButton(other, 'Move to a PC').click();
+    await other.locator('#moveYes:enabled').waitFor();
+    await page.click('#inboxSelect');
+    await file(page, 'b.pdf').click();
+    await selectionButton(page, 'Delete').click();
+    await page.click('#askYes');
+    await file(page, 'b.pdf').waitFor({ state: 'detached' });
+    await other.click('#moveYes');
+    await other.locator('#moveError', { hasText: "That isn't here any more." }).waitFor();
+    await other.locator('#moveDialog button[value=no]').click();
+    assert.equal(await other.locator('#moving').isVisible(), false);
+    const [record] = await saved(page);
+    assert.deepEqual([record.move, record.partMove], [undefined, undefined]);
+    assert.deepEqual(await home.pc.do('received'), { received: null, problems: null });
+});

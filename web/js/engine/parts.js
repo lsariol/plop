@@ -20,6 +20,12 @@ export function pick(item, parts) {
 /** Whether parts are everything a thing still has. */
 export const isWhole = (item, { text, files }) => (text || !item.text) && item.files.every(({ number }) => files.includes(number));
 
+/** Those of some parts that a record still has, or null if none are left. */
+export function present(record, { text, files }) {
+    const left = { text: text && Boolean(record.text), files: files.filter((number) => record.files[number] && !record.files[number].deleted) };
+    return left.text || left.files.length > 0 ? left : null;
+}
+
 /** What tells a pick apart: the thing's ID, and its parts if it isn't all of it. */
 export const keyOf = ({ id, parts }) => (parts ? [id, parts.text ? 'text' : '', ...parts.files].join(' ') : id);
 

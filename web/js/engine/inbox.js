@@ -10,7 +10,7 @@ import { plainText, safeNames } from './names.js';
 import { Lane } from './lane.js';
 import { Unfit, checkTrailer, countChunks, openTransfer } from './opening.js';
 import { Pace } from './pace.js';
-import { asItem, isMoving, without } from './parts.js';
+import { asItem, isMoving, present, without } from './parts.js';
 import { Slots, rankOf } from './slots.js';
 
 /** Of several tabs, the one that holds this receives. */
@@ -862,13 +862,15 @@ export class Inbox extends EventTarget {
         return true;
     }
 
-    /** Notes where things, or parts of them, are being moved to, or with undefined that they stay. */
+    /** Notes where things, or parts of them, are being moved to, or with undefined that they stay. Returns how many of them are still here. */
     async setMove(items, move) {
         const partsOf = new Map(items.map(({ id, parts }) => [id, parts]));
-        await this.changeSaved([...partsOf.keys()], (r) => {
-            const parts = partsOf.get(r.id);
-            return { ...r, move: parts ? undefined : move, partMove: parts && move && { ...move, parts } };
+        const changed = await this.changeSaved([...partsOf.keys()], (r) => {
+            const picked = partsOf.get(r.id);
+            const parts = picked && present(r, picked); // another tab may have deleted some
+            return { ...r, move: picked ? undefined : move, partMove: move && parts ? { ...move, parts } : undefined };
         });
+        return changed.filter((r) => r.move || r.partMove).length;
     }
 
     /** Deletes something once it was moved, unless that was stopped or another move began meanwhile. */

@@ -1,10 +1,12 @@
 // Moving received things, or parts of them, to a PC: each is sent like anything else, and deleted here only once
 // the PC's own receipt proves it's there.
 
+import { ApiError } from './api.js';
 import { b64, randomBytes } from './bytes.js';
 import { bytesToSend } from './content.js';
 import { isUnreachable, limitsOf } from './destinations.js';
 import { keyOf, pick } from './parts.js';
+import { titleOf } from './summary.js';
 
 /** Of several tabs, the one that holds this moves things. */
 const LOCK = 'plop-move';
@@ -87,9 +89,17 @@ export class Mover extends EventTarget {
         return this.stuck.filter((item) => isThere(this.sendOf(item)));
     }
 
-    /** Where a thing that isn't being moved has arrived already, because its move was stopped too late. */
-    arrivedAt({ id }) {
-        return this.outbox.sends.find((send) => send.record.item === id && isThere(send))?.record.destinationName;
+    /** What of a thing that isn't being moved arrived somewhere all the same, because its move was stopped too late: {name, what}. */
+    arrivedAt(item) {
+        for (const { state, record } of this.outbox.sends) {
+            if (!record.item || !isThere({ state, record })) continue;
+            const [id, text, ...files] = record.item.split(' ');
+            if (id !== item.id) continue;
+            if (text === undefined) return { name: record.destinationName, what: 'this' };
+            const there = pick(item, { text: text === 'text', files: files.map(Number) });
+            if (there.text || there.files.length > 0) return { name: record.destinationName, what: `“${titleOf(there)}”` };
+        }
+        return null;
     }
 
     /** Moves things to a PC, or tries again with those that couldn't be. */
@@ -98,8 +108,13 @@ export class Mover extends EventTarget {
         this.finished = null;
         this.#held = null;
         const ids = new Set(items.map((item) => item.id));
-        await this.#cancel(this.#units.filter((unit) => ids.has(unit.id)));
-        await this.inbox.setMove(items, move);
+        const before = this.#units.filter((unit) => ids.has(unit.id));
+        await this.#cancel(before);
+        for (const unit of before) {
+            const send = this.sendOf(unit);
+            if (unit.parts && isThere(send)) await this.inbox.release(unit, send.record.move); // it was there before it could be stopped
+        }
+        if (await this.inbox.setMove(items, move) === 0) throw new ApiError('gone', "That isn't here any more.");
     }
 
     /** Leaves everything where it is. What the server has already still goes to the PC if `letGo`. */
