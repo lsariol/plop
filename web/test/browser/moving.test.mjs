@@ -16,7 +16,7 @@ const received = async (home) => (await home.pc.do('received')).received ?? [];
 const texts = async (home) => (await received(home)).map((r) => r.text).sort();
 const here = async (page) => (await records(page, 'received')).filter((r) => r.state === 'saved' && !r.gone);
 const files = async (page) => Object.keys(own(await kept(page))).length;
-const isEmpty = (page) => until('nothing left here', async () => (await here(page)).length === 0, 40_000);
+const isEmpty = (page) => until('nothing left here', async () => (await here(page)).length === 0);
 
 /** A phone with these in its Inbox. */
 async function phoneWith(contents, options) {
@@ -25,7 +25,7 @@ async function phoneWith(contents, options) {
     const id = await ownId(home, options?.desktop ? 'Chrom' : 'iPhone').catch(() => null)
         ?? (await home.pc.do('devices')).find((d) => d.state === 'trusted' && d.name !== 'Desk PC').id;
     for (const content of contents) await send(home, id, content);
-    await until('all are here', async () => (await here(page)).length === contents.length, 40_000);
+    await until('all are here', async () => (await here(page)).length === contents.length);
     await go(page, 'inbox');
     return { home, page, id };
 }
@@ -416,7 +416,7 @@ test('stopped, though the PC had it already: it stays here and says so, and is s
     await page.click('#movingStop');
     await page.locator('#moving').waitFor({ state: 'hidden' });
     h.restore();
-    await item(page, 'Desk PC got this already.').waitFor({ timeout: 40_000 });
+    await item(page, 'Desk PC got this already.').waitFor({ timeout: 60_000 });
     assert.equal(await files(page), 1);
     // It may have been deleted on the PC by now, so only a new receipt proves that it's there.
     await home.pc.do('mode', { mode: 'hold' });
@@ -530,7 +530,7 @@ test("two tabs: one that lost the server's attention still finishes, and the oth
     const other = await open(page.context());
     await other.locator('#moving').waitFor();
     await home.pc.do('mode', { mode: '' });
-    await other.locator('#inboxEmpty').waitFor({ timeout: 40_000 });
+    await other.locator('#inboxEmpty').waitFor({ timeout: 60_000 });
     assert.deepEqual(await texts(home), few(3).map((c) => c.text));
 });
 
@@ -673,7 +673,7 @@ test('signing out offers to move first, waits for it, and then goes on', async (
     await page.click('#moveYes');
     await page.locator('#waitText', { hasText: 'Moving to Desk PC' }).waitFor();
     await h.shot(page, 'phone-leave-wait', false);
-    await page.locator('#signInView').waitFor({ timeout: 40_000 });
+    await page.locator('#signInView').waitFor({ timeout: 60_000 });
     assert.deepEqual(await texts(home), ['mine', 'two']);
 });
 

@@ -90,7 +90,7 @@ test('the storage fills up while a file is written', { skip: kind !== 'chromium'
     await page.locator('#activityList .state', { hasText: 'No room' }).waitFor();
     await cdp.send('Storage.overrideQuotaForOrigin', { origin: h.ORIGIN });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await until('the receipt', () => valid(home, id), 40_000);
+    await until('the receipt', () => valid(home, id));
     h.complaints.splice(0, h.complaints.length, ...h.complaints.filter((c) => !/storage/i.test(c)));
 });
 

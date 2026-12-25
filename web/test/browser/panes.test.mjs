@@ -148,7 +148,7 @@ test('in the background it closes its connection, unless something is going on',
     await h.sleep(500);
     assert.equal(await online(), true);
     h.line.down_rate = 0;
-    await until('being offline', async () => !await online(), 30_000);
+    await until('being offline', async () => !await online());
     await setHidden(page, false);
     await item(page, 'big.bin').waitFor({ state: 'attached' });
 });

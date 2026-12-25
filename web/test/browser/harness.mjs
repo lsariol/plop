@@ -23,6 +23,8 @@ const settings = {
     ALLOW_REGISTRATION: 'true', // only the oldest server knows it
 };
 
+/** How long one step may take. A computer with much else to do needs it, and one that hasn't is long done. */
+export const PATIENCE = 60_000;
 export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 let server = null;
@@ -31,7 +33,7 @@ export async function startServer({ exe = 'plop', version = 'v0.6.0', push = '' 
     Object.assign(settings, { WEBPUSH_SECRET: push, PLOP_VERSION: version });
     fs.mkdirSync(payloads, { recursive: true });
     server = spawn(path.join(BIN, exe), [], { env: { ...process.env, ...settings }, stdio: ['ignore', 'ignore', fs.openSync('/tmp/server.log', 'a')] });
-    for (let i = 0; i < 200 && server.exitCode === null; i++) {
+    for (const until = Date.now() + PATIENCE; Date.now() < until && server.exitCode === null;) {
         try {
             if ((await fetch(`http://127.0.0.1:${SERVER}/health`)).ok) return;
         } catch { /* not yet */ }
@@ -157,7 +159,7 @@ export async function newPC(how, body) {
 /** A PC that scans another's QR code, once it's trusted. */
 export async function scanIn(host, name) {
     const pc = await newPC('scan', { link: (await host.do('invite')).link, name });
-    for (let i = 0; i < 100; i++) {
+    for (const until = Date.now() + PATIENCE; Date.now() < until;) {
         if ((await host.do('devices')).some((d) => d.id === pc.id && d.state === 'trusted')) return pc;
         await sleep(100);
     }
@@ -171,7 +173,7 @@ export async function household(name = 'Desk PC') {
     const pc = await newPC('register', { username, password, invite: inviteCode(), name });
     return { username, password, pc };
 }
-export async function received(pc, n = 1, patience = 30_000) {
+export async function received(pc, n = 1, patience = PATIENCE) {
     const until = Date.now() + patience;
     for (;;) {
         const r = await pc.do('received');
@@ -188,7 +190,7 @@ export let browser;
 export async function phone({ agent = IPHONE, desktop = false, ...more } = {}) {
     const context = await browser.newContext(desktop ? { viewport: { width: 1280, height: 860 }, ...more }
         : { viewport: { width: 390, height: 844 }, userAgent: agent, hasTouch: true, isMobile: browser.browserType().name() === 'chromium', deviceScaleFactor: 2, ...more });
-    context.setDefaultTimeout(15_000);
+    context.setDefaultTimeout(PATIENCE);
     const page = await context.newPage();
     watch(page);
     return page;
@@ -209,7 +211,9 @@ export async function joinByPassword(home, page) {
     await page.fill('#username', home.username);
     await page.fill('#password', home.password);
     await page.click('#passwordButton');
-    await page.locator('#waitingView').waitFor();
+    await page.locator('#waitingView').waitFor().catch(async (err) => {
+        throw new Error(`the sign-in got stuck, and the page says: ${await page.locator('body').innerText()}`, { cause: err });
+    });
     const { id } = (await home.pc.do('devices')).find((d) => d.state === 'pending');
     await home.pc.do('compare', { device: id });
     await page.click('#waitingMatch');

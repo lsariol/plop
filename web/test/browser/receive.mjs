@@ -31,7 +31,7 @@ export const kept = (page) => page.evaluate(async () => {
     await walk(await navigator.storage.getDirectory(), '');
     return all;
 });
-export const until = async (what, act, ms = 20_000) => {
+export const until = async (what, act, ms = h.PATIENCE) => {
     const end = Date.now() + ms;
     let last;
     for (;;) {
@@ -100,7 +100,7 @@ export async function sheet(page, more = {}) {
             window.sizes.push(...(data.files ?? []).map(({ size }) => size));
             window.shared.push(data.files ? data.files.map(({ name }) => name) : data.text);
         };
-        const canShare = ({ files }) => files.every(({ name }) => name !== 'odd.bin');
+        const canShare = ({ files }) => files.every(({ name }) => !name.startsWith('odd.'));
         for (const [name, value] of Object.entries({ share, canShare, ...given })) Object.defineProperty(navigator, name, { value });
         const clipboard = navigator.clipboard ?? {};
         Object.defineProperty(clipboard, 'writeText', { value: async (text) => { window.copied.push(text); } });

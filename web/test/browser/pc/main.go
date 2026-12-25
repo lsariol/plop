@@ -64,7 +64,8 @@ type pc struct {
 	received              []got
 	problems              []string
 	done                  map[protocol.ID]bool
-	mode                  string // "", "decline", "fail", "damaged", "hold" or "slow"
+	mode                  string   // "", "decline", "fail", "damaged", "hold", "slow" or "late"
+	unconfirmed           []func() // receipts that "confirm" sends
 	ws                    *websocket.Conn
 	nonces                map[protocol.ID][]byte
 	online                bool
@@ -482,7 +483,14 @@ func (d *pc) receive(id protocol.ID) {
 			time.Sleep(3 * time.Second)
 		}
 	}
-	d.do("POST", "/transfers/"+id.String()+"/receipt", object{"result": result, "reason": reason, "receipt": d.SignReceipt(r, t.SealedMan, result)}, nil)
+	confirm := func() {
+		d.do("POST", "/transfers/"+id.String()+"/receipt", object{"result": result, "reason": reason, "receipt": d.SignReceipt(r, t.SealedMan, result)}, nil)
+	}
+	if d.mode == "late" { // everything is here, and the server hears of it when a test wants that
+		d.unconfirmed = append(d.unconfirmed, confirm)
+		return
+	}
+	confirm()
 }
 
 // tick does what a PC does by itself: approve who scanned its code, and fetch what's ready.
@@ -590,6 +598,11 @@ func (d *pc) act(what string, in map[string]string) any {
 		d.do("PUT", "/auth/password", object{"new": in["password"]}, nil)
 	case "mode":
 		d.mode = in["mode"]
+	case "confirm":
+		for _, confirm := range d.unconfirmed {
+			confirm()
+		}
+		d.unconfirmed = nil
 	case "online":
 		d.online = in["online"] == "yes"
 		if !d.online && d.ws != nil {

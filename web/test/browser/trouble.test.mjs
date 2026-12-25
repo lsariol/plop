@@ -165,7 +165,7 @@ test('a tab that is displaced while it receives stops, and can receive again', a
     const lists = h.line.requests.filter((r) => /GET .*\/chunks$/.test(r)).length;
     assert.ok(lists <= 12, `${lists} requests in 4 s`);
     h.line.down_rate = 0;
-    for (const id of ids) await until('each to arrive', async () => (await receipt(home, id, 'delivered')).valid, 40_000);
+    for (const id of ids) await until('each to arrive', async () => (await receipt(home, id, 'delivered')).valid);
     // The first tab takes over again, with every place for a transfer free.
     await second.close();
     await page.bringToFront();
@@ -283,7 +283,7 @@ test('storage that is full at the start: it can receive, says there is no room, 
     await go(page, 'inbox');
     assert.equal(await page.locator('#inboxWhy').isVisible(), false);
     full = false;
-    await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid, 40_000);
+    await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid);
 });
 
 test('a browser that takes long to answer is not one that cannot receive', async () => {
@@ -297,7 +297,7 @@ test('a browser that takes long to answer is not one that cannot receive', async
     const me = await ownId(home);
     assert.equal(await saysItReceives(page, me), true);
     const id = await send(home, me, { files: clip(1) });
-    await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid, 40_000);
+    await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid);
     assert.equal(await page.locator('#inboxWhy').isVisible(), false);
 });
 

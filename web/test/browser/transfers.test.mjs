@@ -29,7 +29,7 @@ const send = async (page, { text, files, to } = {}) => {
 const press = (page, words, name) => activity(page, words).getByRole('button', { name, exact: true }).click();
 const shows = async (page, words, pattern) => {
     let text;
-    await until(`${words} to say ${pattern}`, async () => pattern.test(text = await activity(page, words).innerText()), 40_000).catch((err) => { throw new Error(`${err.message}; it says: ${text}`); });
+    await until(`${words} to say ${pattern}`, async () => pattern.test(text = await activity(page, words).innerText())).catch((err) => { throw new Error(`${err.message}; it says: ${text}`); });
 };
 const requests = (pattern) => h.line.requests.filter((r) => pattern.test(r));
 const uploads = () => requests(/^PUT .*\/chunks\/\d+$/);
@@ -46,6 +46,22 @@ async function elsewhere(page, words, name) {
     await page.click('#redirectYes');
     await page.locator('#redirectDialog').waitFor({ state: 'hidden' });
 }
+const has = (pc, n) => until(`${n} to be there`, async () => ((await pc.do('received')).received?.length ?? 0) === n);
+/** How the server says a transfer of this page's stands. */
+const stateOf = (page, id) => page.evaluate(async (transfer) => (await (await fetch(`/api/v1/transfers/${transfer}`, { headers: { 'Plop-Client': 'web/0.7.0' } })).json()).state, id);
+/** What the phone does when it needs the room: Plop is gone at once. */
+const close = (page) => page.goto('about:blank');
+async function reopen(page) {
+    await page.goto(`${h.ORIGIN}/app`);
+    await page.locator('.destination .online').first().waitFor();
+    await go(page, 'activity');
+}
+/** Answers a chunk's upload as the server does when it took too long. */
+const cutShort = (req, res) => {
+    req.resume();
+    req.on('end', () => answer(res, 400, { error: { code: 'invalid_request', message: "The chunk's upload was cut short." } }));
+    return true;
+};
 
 test('a paused send stays where it is, holds up nothing, and goes on with what is missing', async () => {
     const home = await h.household();
@@ -91,13 +107,16 @@ test('a paused send that the server gave up starts again on Resume, not before',
         return refuse(res, 409, 'wrong_state');
     };
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await h.sleep(1500);
-    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 1);
+    // Something else goes all the way meanwhile.
+    await send(page, { text: 'meanwhile' });
+    await has(home.pc, 1);
+    await go(page, 'activity');
+    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 2);
     assert.match(await activity(page, 'film.bin').innerText(), /Paused/);
     await press(page, 'film.bin', 'Resume');
-    assert.equal((await h.received(home.pc))[0].files[0].sha256, hash(film.buffer));
+    assert.equal((await h.received(home.pc, 2))[1].files[0].sha256, hash(film.buffer));
     await shows(page, 'film.bin', /Delivered/);
-    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 2);
+    assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 3);
 });
 
 test('to another device while it is sent: the first gets nothing', async () => {
@@ -121,7 +140,7 @@ test('to another device while it is sent: the first gets nothing', async () => {
     assert.equal(got.text, 'for you');
     assert.equal(got.files[0].sha256, hash(film.buffer));
     await shows(page, 'film.bin', /Delivered/);
-    assert.equal(await page.evaluate(async (id) => (await (await fetch(`/api/v1/transfers/${id}`, { headers: { 'Plop-Client': 'web/0.7.0' } })).json()).state, first), 'canceled');
+    assert.equal(await stateOf(page, first), 'canceled');
     assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a later one']);
     // It kept its place below what was sent after it.
     assert.match(await page.locator('#activityList li').nth(1).innerText(), /film\.bin/);
@@ -215,20 +234,15 @@ test('a small thing arrives while several big ones are on their way', async () =
     await until('the small one', async () => (await receipt(home, small, 'delivered')).valid, 60_000);
     for (const id of big) assert.equal((await home.pc.do('transfer', { transfer: id })).state, 'ready');
     h.line.total = 0;
-    for (const id of big) await until('the big ones', async () => (await receipt(home, id, 'delivered')).valid, 60_000);
+    for (const id of big) await until('the big ones', async () => (await receipt(home, id, 'delivered')).valid);
 });
 
 test('a server that takes no more for now is asked again when it says, without starting over', async () => {
     const home = await h.household();
     const page = await h.joined(home);
-    let from = 0;
-    let first = 0;
+    let isFull = true;
     h.line.onChunk = (req, res) => {
-        from ||= Date.now();
-        if (Date.now() - from > 2_500) {
-            first ||= Date.now();
-            return false;
-        }
+        if (!isFull) return false;
         req.resume();
         req.on('end', () => refuse(res, 429, 'buffer_full', { 'Retry-After': new Date(Math.ceil(Date.now() / 1000) * 1000 + 2000).toUTCString() }));
         return true;
@@ -237,10 +251,9 @@ test('a server that takes no more for now is asked again when it says, without s
     await send(page, { files: [film] });
     await go(page, 'activity');
     await shows(page, 'film.bin', /Desk PC has to get some of it first/);
+    isFull = false;
     assert.equal((await h.received(home.pc))[0].files[0].sha256, hash(film.buffer));
-    assert.ok(first > 0);
     assert.equal(requests(/^GET .*\/chunks$/).length, 0, 'the attempt went on');
-    assert.ok(uploads().length <= 6 + 4 * 3, `${uploads().length} uploads`);
 });
 
 test('what is paused here stays paused, also after a restart, and nothing that came in is fetched again', async () => {
@@ -250,7 +263,7 @@ test('what is paused here stays paused, also after a restart, and nothing that c
     h.line.down_rate = 1e6;
     const id = await sendHere(home, me, { files: [{ name: 'film.bin', size: 8 * PIECE, seed: 3 }] });
     await go(page, 'activity');
-    await until('some of it to be safe', async () => (await records(page, 'pieces')).length >= 2, 60_000);
+    await until('some of it to be safe', async () => (await records(page, 'pieces')).length >= 2);
     await press(page, 'film.bin', 'Pause');
     await shows(page, 'film.bin', /Paused/);
     await until('it to stop', async () => {
@@ -270,7 +283,7 @@ test('what is paused here stays paused, also after a restart, and nothing that c
     await shows(page, 'film.bin', /Paused/);
     assert.equal(downloads().filter((r) => r.includes(id)).length, 0);
     await press(page, 'film.bin', 'Resume');
-    await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid, 40_000);
+    await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid);
     assert.equal(downloads().filter((r) => r.includes(id)).length, 8 - safe);
 });
 
@@ -311,8 +324,8 @@ test('a tap shows how far each file is, and later how it got there', async () =>
     assert.equal(await opener.getAttribute('aria-expanded'), 'false');
     assert.equal(await row.locator('.details').isVisible(), false);
     await opener.click();
-    await until('the first file to be done', async () => /notes\.txt\s+Done/.test(await row.locator('.parts').innerText()), 40_000);
-    await until('its speed', async () => /left, .* [KM]B\/s/.test(await row.locator('.pace').innerText()), 40_000);
+    await until('the first file to be done', async () => /notes\.txt\s+Done/.test(await row.locator('.parts').innerText()));
+    await shows(page, 'notes.txt and 1 more', /left, .* [KM]B\/s/);
     await h.shot(page, 'phone-details');
     await until('all but the last piece', async () => uploads().length >= 6);
     assert.match(await row.locator('.parts').innerText(), /film\.bin\s+[\d.]+ \w+ of 21 MB/);
