@@ -542,7 +542,7 @@ test('a tap shows how far each file is, and later how it got there', async () =>
     assert.equal(await row.locator('.details').isVisible(), false);
     await opener.click();
     await until('the first file to be done', async () => /notes\.txt\s+Done/.test(await row.locator('.parts').innerText()));
-    await shows(page, 'notes.txt and 1 more', /left, .* [KM]B\/s/);
+    await shows(page, 'notes.txt and 1 more', /\d [KM]B\/s/); // Safari may say early that all has left, and then there's no time to tell
     await h.shot(page, 'phone-details');
     await until('all but the last piece', async () => uploads().length >= 6);
     assert.match(await row.locator('.parts').innerText(), /film\.bin\s+[\d.]+ \w+ of 21 MB/);
