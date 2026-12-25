@@ -8,7 +8,7 @@ import {
     answerIsSigned, isDescription, isUsableCandidate, offerIsSigned, signAnswer, signOffer, usable,
 } from './direct-descriptions.js';
 import { LONGEST_MESSAGE, PART_HEADER, PartWriter, Violation, endMessage, gotMessage, haveMessages, readMessage } from './direct-messages.js';
-import { Arrivals, Confirmations, MOST_UNCONFIRMED } from './direct-rules.js';
+import { Arrivals, Confirmations } from './direct-rules.js';
 
 /** The channel's name, which has the version of what's said on it. */
 const CHANNEL = 'plop/1';
@@ -42,7 +42,8 @@ const OVER = new Error('direct: the attempt is over.');
  * One attempt at a connection. `over` tells why it ended:
  *
  * - "closed" by this device, "ended" by the other one, "replaced" by a newer offer, or "untrusted"
- * - "not_opened" in time, "broken" later, or "stalled" without a confirmation
+ * - "not_opened" in time, or "declined" by the destination
+ * - "broken" later, or "stalled" without a confirmation
  * - "refused": a description wasn't signed as it must be, or an offer was used before
  * - "violation" of a rule by the other device, or "failed" in this browser; both have an `error`
  */
@@ -181,7 +182,7 @@ class Attempt {
         if (this.#isOver || this.isOpen) return;
         if (kind === 'end') {
             this.#heardEnd = true;
-            this.finish('not_opened');
+            this.finish(this.whenTurnedAway);
         } else if (kind === 'answer') this.takeAnswer(data, sig);
         else if (kind === 'candidate' && isUsableCandidate(data) && this.#candidateCount < MOST_CANDIDATES) {
             this.#candidateCount++;
@@ -191,6 +192,7 @@ class Attempt {
     }
 
     takeAnswer() {} // only the sender gets one
+    whenTurnedAway = 'not_opened';
 
     /** From here on, the other device's candidates are looked at. */
     addCandidates() {
@@ -245,9 +247,12 @@ class Attempt {
     /** Whether the other device has something to do. */
     get waits() { return false; }
 
+    /** Bytes that left. */
+    get left() { return this.handed - (this.channel?.bufferedAmount ?? 0); }
+
     /** Ends it if nothing moves for too long. It counts looks instead of time, since a phone that slept missed nothing. */
     #look() {
-        const now = { heard: this.#heard, left: this.handed - this.channel.bufferedAmount };
+        const now = { heard: this.#heard, left: this.left };
         const moved = now.heard > this.#before.heard || now.left > this.#before.left;
         this.#before = now;
         this.#silent = !moved && this.connection.connectionState === 'disconnected' ? this.#silent + 1 : 0;
@@ -271,6 +276,7 @@ class Attempt {
 
 /** The sender's end. */
 class Sending extends Attempt {
+    whenTurnedAway = 'declined';
     #offer;
     #isAnswered = false;
     #turn = Promise.resolve();
@@ -340,9 +346,9 @@ class Sending extends Attempt {
         return this.#turn;
     }
 
-    /** Waits until a chunk can be sent, so that it needn't be read and sealed before. Returns false if it's over. */
-    room() {
-        return this.until(() => this.isOpen && this.rules.unconfirmed.size < MOST_UNCONFIRMED);
+    /** Waits until a chunk of so many sealed bytes can be sent, so that it needn't be read before. Returns false if it's over. */
+    room(size) {
+        return this.until(() => this.isOpen && this.rules.unconfirmed.hasRoom(size));
     }
 
     /** Waits until everything that was sent is confirmed. Returns false if it's over before that. */
@@ -351,7 +357,7 @@ class Sending extends Attempt {
     }
 
     async #send(chunk, sealed) {
-        if (!await this.room() || !this.checkTrust()) return false;
+        if (!await this.room(sealed.length) || !this.checkTrust()) return false;
         if (this.has(chunk)) return true;
         const { channel } = this;
         const { most } = this.#writer;
@@ -360,7 +366,7 @@ class Sending extends Attempt {
             const hasRoom = () => channel.bufferedAmount + PART_HEADER + bytes.length <= MOST_UNSENT;
             if (!hasRoom() && !await this.until(hasRoom)) return false;
             const sent = offset + bytes.length;
-            if (sent === sealed.length) this.rules.sent(chunk);
+            if (sent === sealed.length) this.rules.sent(chunk, sealed.length);
             try {
                 channel.send(this.#writer.write(chunk, offset, sealed.length, bytes));
             } catch {
@@ -385,10 +391,8 @@ class Receiving extends Attempt {
     async #begin({ data: offer, sig, candidates }, claimSession, onVerified) {
         await null; // whoever began this gets to know it first
         candidates.forEach((data) => this.take({ kind: 'candidate', data }));
-        const isSigned = isDescription(offer) && await this.step(offerIsSigned(this.device.sign_pub, this.ids, offer, sig));
-        const description = isSigned && usable(offer);
-        // It's claimed only now, so a server can't use up a session, nor fill the list of them.
-        if (!description || !await this.step(claimSession(this.ids.session))) return this.finish('refused');
+        const description = await this.step(checkedOffer(this.device, this.ids, offer, sig, claimSession));
+        if (!description) return this.finish('refused');
         this.isKnown = true;
         onVerified();
         if (!this.checkTrust()) return;
@@ -439,6 +443,13 @@ class Receiving extends Attempt {
     }
 }
 
+/** What an offer may be used as, or false. A session is claimed only once it's signed, so a server can't use one up, nor fill the list of them. */
+async function checkedOffer(sender, ids, offer, sig, claimSession) {
+    const isSigned = isDescription(offer) && await offerIsSigned(sender.sign_pub, ids, offer, sig);
+    const description = isSigned && usable(offer);
+    return description && await claimSession(ids.session) && description;
+}
+
 /**
  * Makes and answers offers, and passes the signals on to where they belong. `account` has this account's `id` and
  * this device's `identity`, and `signal` sends a message to the server. Dispatches "offer" with {transfer, from}
@@ -477,6 +488,8 @@ export class DirectRoute extends EventTarget {
         if (kind === 'candidate' && waiting.candidates.length < MOST_CANDIDATES) waiting.candidates.push(data);
         const isNew = kind === 'offer' && !waiting.offer;
         if (isNew) waiting.offer = { data, sig };
+        // The sender doesn't wait for longer either.
+        if (!this.#waiting.has(key)) setTimeout(() => this.#waiting.delete(key), OPENS_WITHIN);
         this.#waiting.set(key, waiting);
         if (this.#waiting.size > MOST_WAITING) this.#waiting.delete(this.#waiting.keys().next().value);
         if (isNew) this.dispatchEvent(new CustomEvent('offer', { detail: { transfer, from } }));
@@ -502,14 +515,41 @@ export class DirectRoute extends EventTarget {
      * one that arrives whole. Call `got` once it's safely stored.
      */
     answer({ transfer, sender, ...options }) {
+        const waiting = this.#takeOffer(transfer, sender);
+        if (!waiting) return null;
+        const { ids, offer, candidates } = waiting;
+        // The sender has at most one, so it gave up what it began before.
+        const onVerified = () => this.#of(transfer).filter((other) => other.ids !== ids).forEach((other) => other.drop('replaced'));
+        return this.#start(Receiving, ids, sender, { ...options, offer: { ...offer, candidates }, onVerified });
+    }
+
+    /** Tells the sender that this device won't connect, so it needn't wait. The rest is as for `answer`. */
+    async decline({ transfer, sender, isTrusted, claimSession }) {
+        const waiting = this.#takeOffer(transfer, sender);
+        if (!waiting) return;
+        const { ids, offer } = waiting;
+        const isValid = await checkedOffer(sender, ids, offer.data, offer.sig, claimSession);
+        if (isValid && isTrusted()) this.#signal(ids, sender, { kind: 'end', data: null });
+    }
+
+    /** The last offer of a device for a transfer. It's no longer waiting then. */
+    #takeOffer(transfer, sender) {
         const waiting = [...this.#waiting].findLast(([, w]) => w.offer && w.transfer === transfer && w.from === sender.id);
         if (!waiting) return null;
         const [key, { session, offer, candidates }] = waiting;
         this.#waiting.delete(key);
-        const ids = this.#ids(transfer, session, sender.id, this.account.identity.id);
-        // The sender has at most one, so it gave up what it began before.
-        const onVerified = () => this.#of(transfer).filter((other) => other.ids !== ids).forEach((other) => other.drop('replaced'));
-        return this.#start(Receiving, ids, sender, { ...options, offer: { ...offer, candidates }, onVerified });
+        return { ids: this.#ids(transfer, session, sender.id, this.account.identity.id), offer, candidates };
+    }
+
+    /** Ends every attempt with a device that isn't trusted any more. */
+    checkTrust() {
+        [...this.#attempts.values()].forEach((attempt) => attempt.checkTrust());
+    }
+
+    /** Ends every attempt, and forgets the offers. */
+    close() {
+        this.#waiting.clear();
+        [...this.#attempts.values()].forEach((attempt) => attempt.close());
     }
 
     #ids(transfer, session, sender, destination) {
@@ -517,14 +557,17 @@ export class DirectRoute extends EventTarget {
     }
 
     #start(Side, ids, device, options) {
-        const { transfer, session } = ids;
         const attempt = new Side({
             ...options, ids, device, identity: this.account.identity,
-            signal: (what) => this.signal({ type: 'signal', to: device.id, from: this.account.identity.id, transfer_id: transfer, session, ...what }),
-            onOver: () => this.#attempts.delete(session),
+            signal: (what) => this.#signal(ids, device, what),
+            onOver: () => this.#attempts.delete(ids.session),
         });
-        this.#attempts.set(session, attempt);
+        this.#attempts.set(ids.session, attempt);
         return attempt;
+    }
+
+    #signal({ transfer, session }, device, what) {
+        this.signal({ type: 'signal', to: device.id, from: this.account.identity.id, transfer_id: transfer, session, ...what });
     }
 }
 

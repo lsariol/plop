@@ -202,12 +202,13 @@ export function twoDevices() {
     pair.destination = routeOf(pc, 'sender');
     pair.claimed = new Set();
     pair.offer = (options = {}) => noted(pair.sender.offer({ transfer: TRANSFER, destination: deviceOf(pc), chunks: 20, isTrusted: () => true, ...options }));
+    const claimSession = async (session) => !pair.claimed.has(session) && Boolean(pair.claimed.add(session));
+    pair.decline = (options = {}) => pair.destination.decline({ transfer: TRANSFER, sender: deviceOf(phone), isTrusted: () => true, claimSession, ...options });
     /** Answers the offer that waits, and stores every chunk at once unless told otherwise. */
     pair.answer = (options = {}) => {
         const arrived = new Map();
         const attempt = noted(pair.destination.answer({
-            transfer: TRANSFER, sender: deviceOf(phone), pieces: piecesFor(20), have: [], isTrusted: () => true,
-            claimSession: async (session) => !pair.claimed.has(session) && Boolean(pair.claimed.add(session)),
+            transfer: TRANSFER, sender: deviceOf(phone), pieces: piecesFor(20), have: [], isTrusted: () => true, claimSession,
             onChunk: (chunk, sealed) => {
                 arrived.set(chunk, sealed);
                 attempt.got(chunk);

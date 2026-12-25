@@ -5,6 +5,7 @@ import { afterEach, beforeEach, mock, test as nodeTest } from 'node:test';
 import { b64, randomBytes, sha256, tuple, unb64, utf8 } from '../js/engine/bytes.js';
 import { answerIsSigned, isUsableCandidate, offerIsSigned, signAnswer, signOffer, usable } from '../js/engine/direct-descriptions.js';
 import { endMessage, gotMessage, haveMessages, readMessage } from '../js/engine/direct-messages.js';
+import { Confirmations } from '../js/engine/direct-rules.js';
 import {
     ACCOUNT, FakeConnection, TRANSFER, endAll, identities, piecesFor, sealedOf, settle, twoDevices, until,
 } from './direct-fakes.js';
@@ -244,7 +245,7 @@ test('"end" gives up an attempt that is opening, but not an open one', async () 
     await until(() => pair.signals.length === 2);
     const end = { ...pair.signals[0], from: identities.destination.id, to: identities.sender.id, kind: 'end', data: null };
     pair.sender.take(end);
-    assert.equal((await sending.over).why, 'not_opened');
+    assert.equal((await sending.over).why, 'declined');
     await settle();
     assert.ok(pair.signals.every(({ kind }) => kind !== 'end')); // it isn't answered with another
 
@@ -319,6 +320,14 @@ test('signals that make no sense change nothing', async () => {
     pair.destination.take(right);
     pair.destination.take(right);
     assert.equal(offers, 1);
+});
+
+test('an offer is worth nothing once its sender gave up, even if that was lost', async () => {
+    const pair = twoDevices();
+    const offer = { from: identities.sender.id, to: identities.destination.id, transfer_id: TRANSFER, session: b64(randomBytes(16)), kind: 'offer', data: 'v=0', sig: 'x' };
+    pair.destination.take(offer);
+    await pass(5);
+    assert.equal(pair.answer(), null);
 });
 
 test('a flood of offers takes little room', async () => {
@@ -422,8 +431,58 @@ test('a destination that can not answer says so, instead of using up the time li
     await offered;
     FakeConnection.next = { createAnswer: async () => { throw new Error('no'); } };
     assert.equal((await pair.answer().over).why, 'failed');
-    assert.equal((await sending.over).why, 'not_opened');
+    assert.equal((await sending.over).why, 'declined');
     assert.equal(pair.signals.at(-1).kind, 'end');
+});
+
+test('a destination that will not connect tells the sender at once', async () => {
+    const pair = twoDevices();
+    const offered = pair.offered();
+    const sending = pair.offer();
+    await offered;
+    await pair.decline();
+    assert.equal((await sending.over).why, 'declined');
+    assert.equal(FakeConnection.made.length, 1);
+    assert.equal(pair.answer(), null);
+    assert.equal(pair.claimed.size, 1);
+});
+
+test('only a valid new offer of a trusted device is declined, so it tells a server nothing', async () => {
+    for (const { change = (s) => s, ...options } of [
+        { change: (s) => ({ ...s, sig: b64(randomBytes(64)) }) }, { change: (s) => ({ ...s, data: `${s.data}a=x\r\n` }) },
+        { isTrusted: () => false }, { claimSession: async () => false },
+    ]) {
+        const pair = twoDevices();
+        pair.meddle = (signal) => [signal.kind === 'offer' ? change(signal) : signal];
+        const offered = pair.offered();
+        const sending = pair.offer();
+        await offered;
+        await pair.decline(options);
+        await settle();
+        assert.equal(pair.signals.some(({ from }) => from === identities.destination.id), false);
+        await sending.drop();
+    }
+});
+
+test('turning it off closes every attempt and forgets the offers, and lost trust ends only those with that device', async () => {
+    const pair = twoDevices();
+    let isTrusted = true;
+    const { sending, receiving } = await pair.open({ isTrusted: () => isTrusted });
+    pair.sender.checkTrust();
+    assert.equal(sending.isOver, false);
+    isTrusted = false;
+    pair.sender.checkTrust();
+    assert.equal((await sending.over).why, 'untrusted');
+    assert.equal((await receiving.over).why, 'broken');
+
+    const again = await pair.open();
+    again.receiving.over.then(() => {});
+    pair.destination.close();
+    assert.deepEqual([(await again.receiving.over).why, (await again.sending.over).why], ['closed', 'ended']);
+    pair.offer();
+    await pair.offered();
+    pair.destination.close();
+    assert.equal(pair.answer(), null);
 });
 
 test('an old offer is not answered again', async () => {
@@ -718,6 +777,17 @@ test('a chunk that comes before the channel is open is refused', async () => {
     assert.deepEqual([(await receiving.over).why, receiving.arrived.size], ['violation', 0]);
 });
 
+test('at most 64 MiB wait to be confirmed, but always one chunk', async () => {
+    for (const [size, most] of [[16 * MB, 4], [100 * MB, 1]]) {
+        const waiting = new Confirmations(20);
+        let sent = 0;
+        while (waiting.unconfirmed.hasRoom(size)) waiting.sent(sent++, size);
+        assert.equal(sent, most);
+        waiting.hear({ kind: 'got', chunk: 0 });
+        assert.equal(waiting.unconfirmed.hasRoom(size), true);
+    }
+});
+
 test('a sender that floods is stopped at 16 chunks', async () => {
     const arrived = [];
     const { receiving, channel } = await lyingSender({ onChunk: (chunk) => arrived.push(chunk) });
@@ -736,7 +806,7 @@ test('chunks that are larger than usual are stopped before they fill the memory'
     }
     const { why, error } = await receiving.over;
     assert.deepEqual([why, arrived.length], ['violation', 4]);
-    assert.match(error.message, /fits in memory/);
+    assert.match(error.message, /more chunks than may wait/);
 });
 
 test('a chunk that was confirmed before is dropped and confirmed again', async () => {

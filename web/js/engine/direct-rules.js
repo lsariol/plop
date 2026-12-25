@@ -3,15 +3,37 @@
 import { mostSealed } from './content.js';
 import { Violation } from './direct-messages.js';
 
-/** Chunks that may be sent without the other device having confirmed them. */
-export const MOST_UNCONFIRMED = 16;
-/** Bytes of them this device takes. A browser can't make the sender wait, so they may all be in its memory. */
-const MOST_HELD = MOST_UNCONFIRMED * (4 * 1024 * 1024 + 29);
+/** Chunks that may be sent without the other device having confirmed them, and their bytes: 64 MiB before they're sealed. */
+const MOST_UNCONFIRMED = 16;
+const MOST_BYTES = MOST_UNCONFIRMED * (4 * 1024 * 1024 + 29);
+
+/**
+ * Chunks that wait to be confirmed, by how long each is. A browser can't make the sender wait, so they may all be in
+ * the destination's memory.
+ */
+class Unconfirmed extends Map {
+    #bytes = 0;
+
+    /** Whether there's room for one more of this size. One always may wait, however large it is. */
+    hasRoom(size) {
+        return this.size === 0 || (this.size < MOST_UNCONFIRMED && this.#bytes + size <= MOST_BYTES);
+    }
+
+    set(chunk, size) {
+        this.#bytes += size;
+        return super.set(chunk, size);
+    }
+
+    delete(chunk) {
+        this.#bytes -= this.get(chunk) ?? 0;
+        return super.delete(chunk);
+    }
+}
 
 /** What the sender hears: which chunks the destination has. */
 export class Confirmations {
     has = new Set(); // chunks the destination has, by whatever route
-    unconfirmed = new Set(); // chunks that were sent whole
+    unconfirmed = new Unconfirmed(); // chunks that were sent whole
     confirmed = []; // chunks it got this way, in the order it said so
     isTold = false; // whether it said what it had at the start
     #ranges = 0;
@@ -20,8 +42,8 @@ export class Confirmations {
         this.chunks = chunks;
     }
 
-    sent(chunk) {
-        this.unconfirmed.add(chunk);
+    sent(chunk, size) {
+        this.unconfirmed.set(chunk, size);
     }
 
     /** Takes a "have" or a "got". */
@@ -53,11 +75,10 @@ export class Confirmations {
 
 /** What the destination hears: chunks, part by part. */
 export class Arrivals {
-    unconfirmed = new Map(); // chunks that arrived whole, by how long each is
+    unconfirmed = new Unconfirmed(); // chunks that arrived whole
     confirmed = []; // chunks the sender was told are stored here
     #had; // chunks that are stored here, by whatever route
     #current = null; // the chunk that's arriving
-    #held = 0; // bytes of the unconfirmed ones
 
     constructor(pieces, have) {
         this.pieces = pieces;
@@ -87,7 +108,6 @@ export class Arrivals {
         this.#current = null;
         if (this.#had.has(chunk)) return { ...arrived, again: true };
         this.unconfirmed.set(chunk, total);
-        this.#held += total;
         return { ...arrived, sealed: current.sealed };
     }
 
@@ -96,19 +116,14 @@ export class Arrivals {
         if (!piece) throw new Violation("a chunk the transfer doesn't have");
         if (total > mostSealed(piece)) throw new Violation("a chunk that's too large");
         if (this.unconfirmed.has(chunk)) throw new Violation('a chunk it had just sent');
-        if (this.unconfirmed.size >= MOST_UNCONFIRMED) throw new Violation('more chunks than may wait to be confirmed');
         const isHere = this.#had.has(chunk);
-        if (!isHere && this.#held + total > MOST_HELD) throw new Violation('more at once than fits in memory here');
+        if (!isHere && !this.unconfirmed.hasRoom(total)) throw new Violation('more chunks than may wait to be confirmed');
         return { chunk, total, received: 0, sealed: isHere ? null : new Uint8Array(total) };
     }
 
     /** Takes note that a chunk is stored here. Returns whether the sender waits to hear that. */
     store(chunk) {
         this.#had.add(chunk);
-        const total = this.unconfirmed.get(chunk);
-        if (total === undefined) return false;
-        this.unconfirmed.delete(chunk);
-        this.#held -= total;
-        return true;
+        return this.unconfirmed.delete(chunk);
     }
 }
