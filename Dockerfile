@@ -13,7 +13,8 @@ FROM source AS test
 RUN unformatted="$(gofmt -l .)" && [ -z "$unformatted" ] || { echo "These files need gofmt:"; echo "$unformatted"; exit 1; }
 RUN --mount=type=cache,target=/root/.cache/go-build go vet ./...
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=1 go test -race -count=1 ./...
-RUN node --test "web/test/*.test.js"
+# The limit is for a test that never ends: it would hold up a deploy for good.
+RUN timeout 300 node --test "web/test/*.test.js"
 
 FROM source AS builder
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o plop ./cmd/server
