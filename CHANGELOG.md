@@ -2,6 +2,35 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
+## v0.9.0 (2026-12-25)
+
+Large files go straight between your devices when they can reach each other, and transfers can be paused, resumed and sent to another device. The web app saves what arrived where it belongs. On a PC, this takes [Plop for Windows](https://github.com/lsariol/plop-desktop) v0.5.0. There was no v0.8.0.
+
+### Added
+
+- When both devices are online and can reach each other, large files go directly between them, still end-to-end encrypted. If that doesn't work, or is slower, they go through the server. Settings turns it off.
+- Files larger than the server can keep, up to the account's limit, go straight to the other device once both are connected.
+- "Save to Photos", "Save to Files" and "Save to Notes" on an iPhone, and "Download" elsewhere, with a message that says what came of it.
+- Single files, or only the message, can be selected in several things at once, then saved, copied, moved to a PC or deleted. The rest of what came with them stays.
+- Transfers can be paused and resumed, and something nobody has received yet can go to another device instead. If the first device turns out to have it already, that's shown.
+- Activity shows the speed and the time left. A tap shows the details, such as the route and the progress of each file.
+- The server logs which route a transfer took.
+
+### Changed
+
+- Small transfers no longer wait for big ones.
+- Files that are already compressed aren't compressed again.
+- An opened picture closes with a tap beside it, a swipe down or Escape.
+
+### Fixed
+
+- Transfers finish on a very slow connection, where they used to start over.
+- A canceled send that had arrived after all is shown as delivered.
+- "Try now" also works while the server has asked to wait.
+- A file the browser removed no longer keeps the rest from being saved.
+- The sign-in form no longer moves under the finger after a device was removed.
+- A browser that was removed or signed out while something was coming in no longer keeps part of it.
+
 ## v0.7.0 (2026-12-24)
 
 Tags are the same on all your devices, and the web app's Inbox shows what's in it and can be searched. On a PC, tags take [Plop for Windows](https://github.com/lsariol/plop-desktop) v0.3.0.

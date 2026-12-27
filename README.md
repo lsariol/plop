@@ -5,12 +5,14 @@ Send messages, photos and files between your phone, your browser and your PC, en
 ## Features
 
 - Send text, files, or both from a web app you can install on your phone, and choose which of your devices gets it, or set one as the default.
-- Receive in the same web app. What arrives is kept in its Inbox on that phone or browser, where you can view, copy, share or save it.
+- Receive in the same web app. What arrives is kept in its Inbox on that phone or browser, where you can view or copy it, or save it to Photos, Files or Notes, all at once or single files.
 - Get a notification when something arrives while the web app is closed.
 - Move what a phone received to a PC. Each item is deleted from the phone only once the PC has confirmed that it has it.
 - Everything is encrypted on the sending device, and only the chosen one can open it. The server never sees messages, file names or files, nor which sends have which tags.
 - Add a phone by scanning a QR code, or any device by comparing six digits on both. Remove one in Settings, and nothing is sent to it any more. When you remove a phone or browser, you choose whether what it received is erased or stays there.
-- Send large files. After a lost connection a send goes on where it stopped, and "Delivered" shows only once the receiving device has confirmed it with its signature.
+- Large files go straight between two devices that can reach each other, and through the server otherwise. Direct connections can be turned off.
+- Pause and resume transfers, or send something to another device as long as nobody has received it.
+- After a lost connection a send goes on where it stopped, and "Delivered" shows only once the receiving device has confirmed it with its signature.
 - Tag what you send and what you received. Your tags are the same on all your devices, and a tag stays with what has it.
 - Find things in the web app's Inbox by their words, tag, sender or kind.
 - A forgotten password can be replaced from any device you've added.
