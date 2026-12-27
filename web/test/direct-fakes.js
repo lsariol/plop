@@ -17,13 +17,33 @@ export const piecesFor = (count, length = 100_000) => Array.from({ length: count
 /** A sealed chunk that's as long as it may be, and holds its own number. */
 export const sealedOf = (chunk, length = 100_029) => new Uint8Array(length).fill(chunk + 1);
 
-/** Lets everything happen that's under way, for as long as it takes. */
+/** Signing and checking take real time, during which a test's made-up clock must stand still. */
+let working = 0;
+const { subtle } = crypto;
+for (const name of ['importKey', 'exportKey', 'generateKey', 'deriveBits', 'encrypt', 'decrypt', 'sign', 'verify', 'digest', 'wrapKey', 'unwrapKey']) {
+    const real = subtle[name].bind(subtle);
+    subtle[name] = async (...args) => {
+        working++;
+        try {
+            return await real(...args);
+        } finally {
+            working--;
+        }
+    };
+}
+
+const LONGEST = 30_000;
+/** Lets everything happen that's under way until something is so. It ends, since otherwise a failed test would go on forever. */
 export async function until(isSo) {
-    while (!await isSo()) await new Promise(setImmediate);
+    const begun = performance.now();
+    while (!await isSo()) {
+        if (performance.now() - begun > LONGEST) throw new Error('What the test waited for never happened.');
+        await new Promise(setImmediate);
+    }
 }
 /** Gives what mustn't happen many chances to. */
 export async function settle() {
-    for (let i = 0; i < 50; i++) await new Promise(setImmediate);
+    for (let i = 0; i < 50; i = working > 0 ? 0 : i + 1) await new Promise(setImmediate);
 }
 
 const later = (act) => setImmediate(act);
