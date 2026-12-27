@@ -623,7 +623,7 @@ export class Inbox extends EventTarget {
         if (ENDED.includes(transfer.state)) {
             if (!known) return null;
             if (transfer.state === 'delivered' && await this.#wasSaved(known, transfer)) await this.#keep(id, true);
-            else await this.#end(id, transfer.state, transfer.reason);
+            else if (!await this.#cameToNothing(known, transfer)) await this.#end(id, transfer.state, transfer.reason);
             return null;
         }
         run.keptUntil = transfer.state === 'ready' ? transfer.expires_at : null;
@@ -1040,6 +1040,17 @@ export class Inbox extends EventTarget {
     async #end(id, state, reason) {
         await this.#change(id, (r) => (r?.state === 'receiving' ? { ...r, state, reason, answered: !RESULTS[state], at: Date.now(), how: this.#runs.get(id)?.how } : undefined));
         if (!RESULTS[state]) await this.#worker.call('remove', { id });
+    }
+
+    /**
+     * Forgets a transfer whose time ran out before anything of it came. Its sender starts it over, or says there that
+     * it didn't go. Returns whether it was one.
+     */
+    async #cameToNothing(known, { id, state, ready_at: readyAt }) {
+        if (state !== 'expired' || readyAt || known.paused || (await database.piecesHere(id)).length > 0) return false;
+        await this.#change(id, (r) => (r?.state === 'receiving' ? { ...remembered(r), state, answered: true } : undefined));
+        await this.#worker.call('remove', { id });
+        return true;
     }
 
     /** Tells the server how a transfer ended here, as often as it takes. */
