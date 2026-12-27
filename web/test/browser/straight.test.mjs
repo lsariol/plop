@@ -186,7 +186,19 @@ test('signed out or removed, the connection is closed at once', async () => {
     await home.pc.do('revoke', { device: id });
     await Promise.all([phone, laptop].map(allClosed));
     await shows(phone, 'film.bin', /That device was removed/);
-    assert.deepEqual(own(await kept(laptop)), {});
+    await until('nothing of it to be left', async () => Object.keys(own(await kept(laptop))).length === 0);
+});
+
+test('removed while something comes through the server, a device keeps nothing of it', async () => {
+    const { home, phone, laptop } = await twoBrowsers();
+    h.line.down_rate = 20e6;
+    await phone.evaluate(() => document.getElementById('allowsDirect').click());
+    await sendTo(phone, 'Laptop', [fileOf('film.bin', 160 * MB)]);
+    await go(laptop, 'activity').catch(() => {});
+    await shows(laptop, 'film.bin', /[2-9]\d%/);
+    const { id } = (await home.pc.do('devices')).find((d) => d.name === 'Laptop');
+    await home.pc.do('revoke', { device: id });
+    await until('nothing of it to be left', async () => Object.keys(own(await kept(laptop))).length === 0);
 });
 
 for (const which of ['sender', 'receiver']) test(`the ${which} is closed in the middle`, async () => {
