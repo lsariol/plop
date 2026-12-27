@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test as nodeTest } from 'node:test';
 
 import { FakeConnection, TRANSFER, endAll, identities, noted, pairUp, settle, until } from './direct-fakes.js';
-import { Inbox, Unfit, received, worker } from './engine-fakes.js';
+import { Inbox, Unfit, pieces, received, worker } from './engine-fakes.js';
 
 const test = (name, act) => nodeTest(name, { timeout: 60_000 }, act);
 
@@ -16,6 +16,7 @@ afterEach(async () => {
     await endAll();
     received.clear();
     delete worker.store;
+    pieces.length = 0;
     mock.timers.reset();
 });
 
@@ -55,9 +56,19 @@ async function setUp({ keeps = 30e6 } = {}) {
 
 for (const state of ['expired', 'canceled']) test(`what waits for its sender hears that it was ${state} once this device is connected again`, async () => {
     const world = await setUp();
+    pieces.push([0, 'A'.repeat(43)]);
     world.state = state;
     world.pair.pc.tell('connected');
     await passUntil(() => world.item().state === state);
+});
+
+test('what ran out of time before any of it came is forgotten, since its sender starts it over', async () => {
+    const world = await setUp();
+    world.state = 'expired';
+    world.pair.pc.tell('connected');
+    await passUntil(() => !world.item());
+    assert.ok(received.get(TRANSFER).gone, 'it never comes back');
+    assert.deepEqual(world.receipts, []);
 });
 
 test('a piece that was sealed wrong ends what can only come directly, and else the server may have a better one', async () => {

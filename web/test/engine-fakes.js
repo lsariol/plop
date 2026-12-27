@@ -3,6 +3,8 @@ import { registerHooks } from 'node:module';
 
 /** What the inbox recorded, by transfer. */
 export const received = new Map();
+/** The pieces that are said to be here, each with its number and hash. */
+export const pieces = [];
 /** What the made-up worker for files does, by operation. The rest of them answer with nothing. */
 export const worker = {};
 
@@ -11,7 +13,7 @@ const manifest = { v: 1, text: '', tags: [], chunk_size: 4 * 1024 * 1024, files:
 const fakes = globalThis.engineFakes = {
     'database.js': {
         cancels: async () => [], allSends: async () => [], saveSend: none, saveSendAndCancel: none, saveCancel: none, removeCancel: none, removeSend: none, clearSends: none,
-        allReceived: async () => [...received.values()], oneReceived: async (id) => received.get(id), piecesHere: async () => [], removePieces: none, savePieces: none,
+        allReceived: async () => [...received.values()], oneReceived: async (id) => received.get(id), piecesHere: async () => pieces, removePieces: none, savePieces: none,
         changeReceived: async (id, change) => {
             const next = change(received.get(id));
             if (next) received.set(id, next);
