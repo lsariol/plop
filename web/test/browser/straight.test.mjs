@@ -231,14 +231,17 @@ for (const which of ['sending', 'receiving']) test(`a phone that sleeps in the m
     if (which === 'sending') assert.equal((await records(phone, 'sends'))[0].how.problem, null);
 });
 
+/** A server whose room is taken up by other things. */
+async function full(req, res) {
+    req.resume();
+    await new Promise((ok) => { req.on('end', ok); });
+    res.writeHead(507, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { code: 'quota_full', message: 'No.' } }));
+    return true;
+}
+
 test('what the server has no room for goes directly', async () => {
     const { phone, laptop } = await twoBrowsers();
-    h.line.onChunk = async (req, res) => {
-        req.resume();
-        await new Promise((ok) => { req.on('end', ok); });
-        res.writeHead(507, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { code: 'quota_full', message: 'No.' } }));
-        return true;
-    };
+    h.line.onChunk = full;
     const film = fileOf('film.bin', 60 * MB);
     await sendTo(phone, 'Laptop', [film]);
     for (const page of [phone, laptop]) await go(page, 'activity').catch(() => {});
@@ -267,7 +270,7 @@ test('more than the server keeps waits for a direct connection, and the app says
     await phone.click('#sendButton'); // that PC can't connect directly
     await phone.locator('#composerError', { hasText: /Up to 3\d MB can be sent at once\./ }).waitFor();
     await phone.locator('#destinationList .destination', { hasText: 'Laptop' }).click();
-    await phone.locator('#composerHint', { hasText: /Your server can keep 3\d MB\. This is larger, so it goes straight to “Laptop”, once both devices are connected\./ }).waitFor();
+    await phone.locator('#composerHint', { hasText: /Your server can keep 3\d MB\. This is larger, so it goes straight to “Laptop”, once both devices are connected\. Keep Plop open until it's sent\./ }).waitFor();
     await h.shot(phone, 'phone-direct-only', false);
     await phone.click('#sendButton');
     await go(phone, 'activity');
@@ -302,21 +305,61 @@ test('more than the server keeps comes only once there is room for it here', asy
 test('while it waits, turning direct connections off or on is said and heeded', async () => {
     const { phone, laptop } = await littleRoom();
     const film = fileOf('film.bin', 60 * MB);
+    const allow = async (page, isAllowed) => {
+        await openSettings(page);
+        await page.locator('#allowsDirect').setChecked(isAllowed);
+        await page.click('#backButton');
+    };
     await laptop.evaluate(() => { window.storeDelay = 400; });
     await sendTo(phone, 'Laptop', [film]);
     await go(phone, 'activity');
     await isDirect(phone);
-    await laptop.click('#settingsButton');
-    await laptop.locator('#allowsDirect').uncheck();
-    await shows(phone, 'film.bin', /Laptop doesn't take direct connections now/);
-    await laptop.click('#backButton');
-    await shows(laptop, 'film.bin', /Turn on direct connections in Settings to get it/);
-    await laptop.click('#settingsButton');
-    await laptop.locator('#allowsDirect').check();
+    await allow(phone, false);
+    await shows(phone, 'film.bin', /Turn on direct connections in Settings/);
+    await allow(phone, true);
+    await isDirect(phone);
+    await allow(laptop, false);
+    await shows(phone, 'film.bin', /Laptop takes no direct connections any more/);
+    await allow(laptop, true);
     await hurry(laptop);
+    await press(phone, 'film.bin', 'Send again');
     await shows(phone, 'film.bin', /Delivered/);
     assert.ok(await holds(laptop, film));
     assert.deepEqual(uploads(), []);
+});
+
+test('declined while the sender could not hear it, that shows once it is connected again', async () => {
+    const { phone, laptop } = await littleRoom();
+    await laptop.evaluate(() => { navigator.storage.estimate = async () => ({ quota: 100e6, usage: 40e6 }); });
+    await sendTo(phone, 'Laptop', [fileOf('film.bin', 60 * MB)]);
+    for (const page of [phone, laptop]) await go(page, 'activity').catch(() => {});
+    await shows(laptop, 'film.bin', /No room/);
+    await shows(phone, 'film.bin', /Waits for a direct connection/);
+    h.line.quiet = true;
+    h.hangUp();
+    await press(laptop, 'film.bin', 'Decline');
+    await shows(laptop, 'film.bin', /Declined/);
+    await until('the server to know', () => phone.evaluate(async () => {
+        const answer = await fetch('/api/v1/transfers?role=sender', { headers: { 'Plop-Client': 'web/0.9.0' } });
+        return (await answer.json()).transfers[0].state !== 'open';
+    }));
+    h.line.quiet = false;
+    await phone.evaluate(() => window.dispatchEvent(new Event('online')));
+    await shows(phone, 'film.bin', /Turned down/);
+});
+
+test('with a full server, a connection that breaks once ends nothing', async () => {
+    const { phone, laptop } = await twoBrowsers();
+    h.line.onChunk = full;
+    await laptop.evaluate(() => { window.storeDelay = 300; });
+    const film = fileOf('film.bin', 160 * MB);
+    await sendTo(phone, 'Laptop', [film]);
+    for (const page of [phone, laptop]) await go(page, 'activity').catch(() => {});
+    await shows(phone, 'film.bin', /[5-9]\d%/);
+    await laptop.evaluate(() => { window.breakLinks(); window.storeDelay = 0; });
+    await shows(phone, 'film.bin', /Delivered/);
+    assert.ok(await holds(laptop, film));
+    assert.equal(await routeOf(phone, 'film.bin'), 'Directly to Laptop');
 });
 
 test('several large things at once: one goes directly, the others through the server, and all arrive', async () => {
