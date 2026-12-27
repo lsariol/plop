@@ -4,10 +4,7 @@ export const SMALL = 8 * 1024 * 1024;
 /** The rank of what the person sends or gets: small things go first, and what's moved in the background last. */
 export const rankOf = (size, isMove = false) => (isMove ? 2 : size <= SMALL ? 0 : 1);
 
-/**
- * Lets a limited amount of work run at once: by rank, the lowest first, and in the order it was asked for.
- * `kept` is room that only rank 0 may take. However much of that comes, some of the rest always gets on.
- */
+/** Lets limited work run at once, the lowest rank first. `kept` is room only rank 0 may take, and the rest always gets on too. */
 export class Slots {
     #most;
     #kept;
@@ -24,7 +21,9 @@ export class Slots {
         this.#least = least;
     }
 
-    get count() { return this.#count; }
+    get count() {
+        return this.#count;
+    }
 
     /** Changes how much may run at once. What runs already goes on. */
     set count(count) {
@@ -78,7 +77,7 @@ export class Slots {
     #next() {
         const { small, rest } = this.#running;
         const [first, other] = [this.#queue.find(({ rank }) => rank === 0), this.#queue.find(({ rank }) => rank > 0)];
-        if (small + rest === 0) return this.#isRestDue && other ? other : first ?? other; // even if it takes more than there is
+        if (small + rest === 0) return this.#isRestDue && other ? other : (first ?? other); // even if it takes more than there is
         const all = this.#count + (this.#count < this.#most ? Math.min(this.#kept, this.#count - this.#least) : this.#kept);
         const isOwed = other && rest === 0 && this.#isRestDue;
         if (first && small + rest + first.count <= all - (isOwed ? other.count : 0)) return first;

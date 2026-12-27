@@ -5,7 +5,17 @@ import { ApiError, putChunk } from './api.js';
 import { b64, randomBytes, sha256, unb64 } from './bytes.js';
 import { AGAIN, CHUNKS_AT_ONCE, Carrying } from './carrying.js';
 import {
-    CHUNK_SIZE, Sealer, bytesToSend, encodePiece, fileDigest, mostSealed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
+    CHUNK_SIZE,
+    Sealer,
+    bytesToSend,
+    encodePiece,
+    fileDigest,
+    mostSealed,
+    mostSealedBytes,
+    piecesOf,
+    receiptIsValid,
+    sealKey,
+    signTransfer,
     worthCompressing,
 } from './content.js';
 import { needsDirect } from './destinations.js';
@@ -33,8 +43,14 @@ const UNFINISHED = ['sending', 'ready'];
 const ENDED = ['delivered', 'canceled', 'expired', 'failed'];
 
 /** What of a record a receipt for its transfer is checked against. */
-const addressOf = ({ transfer, destination, destinationName, keyNo, destSignPub, manifestHash }) =>
-    ({ transfer, destination, destinationName, keyNo, destSignPub, manifestHash });
+const addressOf = ({ transfer, destination, destinationName, keyNo, destSignPub, manifestHash }) => ({
+    transfer,
+    destination,
+    destinationName,
+    keyNo,
+    destSignPub,
+    manifestHash,
+});
 
 /** Whether trouble with the server goes away by itself, or once the person signs in again. */
 const passes = (err) => err.temporary || err.name === 'AbortError' || ['signed_out', 'client_too_old'].includes(err.code);
@@ -45,10 +61,7 @@ const lockName = (key) => `plop-send-${key}`;
 
 const lane = new Lane(CHUNKS_AT_ONCE, { kept: MORE_FOR_SMALL });
 
-/**
- * One send. `record` is what's stored: its state is 'sending', 'ready' (the server has all of it),
- * 'delivered', 'canceled', 'expired' or 'failed'. The files are only held in memory.
- */
+/** One send. `record` is what's stored: 'sending', 'ready', 'delivered', 'canceled', 'expired' or 'failed'. Files are only held in memory. */
 class Send {
     trouble = null; // why it isn't getting on right now
     holdup = null; // what the server said when it took no more for now
@@ -66,18 +79,32 @@ class Send {
         Object.assign(this, { account, record, content });
     }
 
-    get key() { return this.record.key; }
-    get state() { return this.record.state; }
-    get size() { return this.record.size; }
-    get unfinished() { return UNFINISHED.includes(this.state); }
+    get key() {
+        return this.record.key;
+    }
+    get state() {
+        return this.record.state;
+    }
+    get size() {
+        return this.record.size;
+    }
+    get unfinished() {
+        return UNFINISHED.includes(this.state);
+    }
 
-    get isPaused() { return this.state === 'sending' && Boolean(this.record.paused); }
+    get isPaused() {
+        return this.state === 'sending' && Boolean(this.record.paused);
+    }
 
     /** Whether it can be sent again as it is. */
-    get canRetry() { return Boolean(this.content); }
+    get canRetry() {
+        return Boolean(this.content);
+    }
 
     /** Whether it can go to another device instead. What's moved can't: it's deleted here once it arrived where it was meant to. */
-    get canRedirect() { return this.canRetry && !this.record.item && this.state !== 'delivered'; }
+    get canRedirect() {
+        return this.canRetry && !this.record.item && this.state !== 'delivered';
+    }
 
     /** The devices that turned out to have it besides the one it went to last. */
     get alsoReceivedBy() {
@@ -104,7 +131,9 @@ class Send {
     }
 
     /** Whether it's stuck until there's a direct connection. */
-    get waitsForDirect() { return this.stage === 'waiting' && !this.trouble && this.step === 'moving' && this.needsDirect; }
+    get waitsForDirect() {
+        return this.stage === 'waiting' && !this.trouble && this.step === 'moving' && this.needsDirect;
+    }
 
     /** Why there's no use in waiting for a direct connection any longer, if so. It may take as long as things wait on the server. */
     get hopeless() {
@@ -116,7 +145,9 @@ class Send {
     }
 
     /** Whether it moves on a line so slow that its pieces barely make it. */
-    get isSlow() { return this.stage === 'moving' && !this.isDirect && lane.isSlow; }
+    get isSlow() {
+        return this.stage === 'moving' && !this.isDirect && lane.isSlow;
+    }
 
     /** How it got there: by which route, what compression saved, how many pieces had to be sent again, and the last problem on the way. */
     get how() {
@@ -149,17 +180,17 @@ class Send {
         return this.size === 0 ? 0 : Math.min(1, this.#there / this.size);
     }
 
-    /**
-     * Seals everything but the files, for one transfer to one device. If it's stopped meanwhile, nothing of that counts.
-     * For one that may go directly, the server keeps no room before some of it comes there.
-     */
+    /** Seals everything but the files, for one transfer to one device. If it's stopped meanwhile, nothing of that counts. */
     async prepare(destination, { mayBeDirect, signal }) {
         const { account } = this;
         const { text, tags, files } = this.content;
         const manifest = { v: 1, created_at: Math.floor(Date.now() / 1000), tags, chunk_size: CHUNK_SIZE };
         if (text) manifest.text = text;
         manifest.files = files.map((f) => ({
-            name: f.name, size: f.size, type: f.type || undefined, modified_at: Math.floor(f.lastModified / 1000),
+            name: f.name,
+            size: f.size,
+            type: f.type || undefined,
+            modified_at: Math.floor(f.lastModified / 1000),
         }));
         const id = b64(randomBytes(16));
         const contentKey = randomBytes(32);
@@ -172,21 +203,36 @@ class Send {
         const manifestHash = b64(await sha256(sealedManifest));
         signal.throwIfAborted();
         this.transfer = {
-            id, sealer, pieces, hashes: [], created: false,
+            id,
+            sealer,
+            pieces,
+            hashes: [],
+            created: false,
             done: new Set(), // chunks that are there: on the server, or safely on the destination
             confirmed: new Set(), // those of them the destination said it has. The server may not know yet
             unsure: new Map(), // pieces by chunk that were lost with a direct connection, or arrived just before
-            tried: new Map(), repeated: 0, problem: null,
+            tried: new Map(),
+            repeated: 0,
+            problem: null,
             compress: files.map((f) => worthCompressing(f) && destination.capabilities.codecs.includes('gzip') && 'CompressionStream' in window),
             request: {
-                id, destination_id: destination.id, key_no: destination.key_no, sealed_key: b64(sealedKey),
-                sealed_manifest: b64(sealedManifest), signature,
-                chunks: pieces.length, bytes: mostSealedBytes(pieces), direct: mayBeDirect,
+                id,
+                destination_id: destination.id,
+                key_no: destination.key_no,
+                sealed_key: b64(sealedKey),
+                sealed_manifest: b64(sealedManifest),
+                signature,
+                chunks: pieces.length,
+                bytes: mostSealedBytes(pieces),
+                direct: mayBeDirect,
             },
         };
         this.#count();
         Object.assign(this.record, {
-            transfer: id, keyNo: destination.key_no, destSignPub: destination.sign_pub, manifestHash,
+            transfer: id,
+            keyNo: destination.key_no,
+            destSignPub: destination.sign_pub,
+            manifestHash,
         });
         this.transfer.address = addressOf(this.record);
     }
@@ -255,7 +301,7 @@ class Send {
     note(piece, way, sent, total) {
         const before = this.#underway.get(piece.chunk);
         this.moved[way] += sent - (before?.way === way ? before.sent : 0);
-        this.#underway.set(piece.chunk, { way, sent, done: sent / total * piece.length });
+        this.#underway.set(piece.chunk, { way, sent, done: (sent / total) * piece.length });
         this.#pace.note(this.moved.server + this.moved.direct, this.#there);
     }
 
@@ -285,7 +331,15 @@ class Send {
         const readable = [];
         const lost = [];
         for (const file of this.content?.files ?? []) {
-            const works = file !== this.spoiled && await file.slice(0, 1).arrayBuffer().then(() => true, () => false);
+            const works =
+                file !== this.spoiled &&
+                (await file
+                    .slice(0, 1)
+                    .arrayBuffer()
+                    .then(
+                        () => true,
+                        () => false,
+                    ));
             (works ? readable : lost).push(file);
         }
         return { readable, lost };
@@ -293,8 +347,14 @@ class Send {
 
     async trailer() {
         const { sealer, pieces, hashes } = this.transfer;
-        const digests = await Promise.all(this.content.files.map((file, i) =>
-            fileDigest(file.size, pieces.filter((p) => p.file === i).map((p) => hashes[p.chunk]))));
+        const digests = await Promise.all(
+            this.content.files.map((file, i) =>
+                fileDigest(
+                    file.size,
+                    pieces.filter((p) => p.file === i).map((p) => hashes[p.chunk]),
+                ),
+            ),
+        );
         return b64(await sealer.sealJSON('trailer', { v: 1, digests }));
     }
 }
@@ -380,12 +440,13 @@ export class Outbox extends EventTarget {
                 continue;
             }
             // Either another tab is sending it, or Plop was closed and its files are gone.
-            if (record.state === 'sending' && !await isAbandoned(record.key)) continue;
+            if (record.state === 'sending' && !(await isAbandoned(record.key))) continue;
             const send = mine ?? new Send(this.account, record);
             if (mine) mine.record = record;
             else this.sends.push(send);
             if (record.state === 'sending') {
-                if (this.#isGivenUp(record.transfer)) { // Plop was closed just as the person canceled it
+                if (this.#isGivenUp(record.transfer)) {
+                    // Plop was closed just as the person canceled it
                     await this.#finish(send, 'canceled', null);
                     continue;
                 }
@@ -420,9 +481,18 @@ export class Outbox extends EventTarget {
     /** Sends a message and files to a device. The draft is kept with it, in case it fails. Without room for that it isn't sent. `more` is noted with it. Returns its key. */
     async send(destination, content, more = {}) {
         const record = {
-            key: b64(randomBytes(9)), at: Date.now(), state: 'sending', reason: null, destination: destination.id,
-            destinationName: destination.name, title: titleOf(content), files: content.files.length,
-            size: content.files.reduce((sum, f) => sum + f.size, 0), text: content.text, tags: content.tags, ...more,
+            key: b64(randomBytes(9)),
+            at: Date.now(),
+            state: 'sending',
+            reason: null,
+            destination: destination.id,
+            destinationName: destination.name,
+            title: titleOf(content),
+            files: content.files.length,
+            size: content.files.reduce((sum, f) => sum + f.size, 0),
+            text: content.text,
+            tags: content.tags,
+            ...more,
         };
         const send = new Send(this.account, record, content);
         this.sends.unshift(send);
@@ -455,10 +525,7 @@ export class Outbox extends EventTarget {
         this.#start(send);
     }
 
-    /**
-     * Sends something to another device instead, as a new transfer in the same place of the list. That begins
-     * only once the server canceled the old one. If it was delivered by then, nothing is sent twice.
-     */
+    /** Sends something to another device instead, only once the server canceled the old transfer, so nothing is sent twice. */
     async redirect(send, { id, name }, tags = send.content?.tags) {
         if (!send.canRedirect) return;
         const cancel = this.#cancelOf(send);
@@ -467,7 +534,14 @@ export class Outbox extends EventTarget {
         send.renewed = false;
         send.content = { ...send.content, tags };
         Object.assign(send.record, {
-            tags, ...takenBack(send.record), destination: id, destinationName: name, state: 'sending', reason: null, notSentTo: undefined, changedAt: Date.now(),
+            tags,
+            ...takenBack(send.record),
+            destination: id,
+            destinationName: name,
+            state: 'sending',
+            reason: null,
+            notSentTo: undefined,
+            changedAt: Date.now(),
         });
         send.attempt?.abort(AGAIN);
         await this.#save(send, cancel).catch((err) => console.warn("Where a send goes now couldn't be kept", err));
@@ -494,10 +568,11 @@ export class Outbox extends EventTarget {
 
     #start(send) {
         const { key } = send;
-        const run = () => this.#run(send).catch((err) => {
-            if (!(err instanceof ApiError)) console.error(err);
-            return this.#fail(send, err instanceof ApiError ? err.code : 'fault');
-        });
+        const run = () =>
+            this.#run(send).catch((err) => {
+                if (!(err instanceof ApiError)) console.error(err);
+                return this.#fail(send, err instanceof ApiError ? err.code : 'fault');
+            });
         if (navigator.locks) navigator.locks.request(lockName(key), run);
         else run();
     }
@@ -510,7 +585,9 @@ export class Outbox extends EventTarget {
         while (send.state === 'sending') {
             if (send.isPaused) {
                 send.trouble = null;
-                await new Promise((resolve) => { send.goOn = resolve; });
+                await new Promise((resolve) => {
+                    send.goOn = resolve;
+                });
                 continue;
             }
             const before = send.transfer?.done.size ?? 0;
@@ -570,7 +647,8 @@ export class Outbox extends EventTarget {
             const { stored, received } = await account.call('GET', `${path}/chunks`);
             signal.throwIfAborted();
             send.setDone(chunksIn([...stored, ...received]));
-            if (send.needsDirect) { // nothing else would tell that it's over
+            if (send.needsDirect) {
+                // nothing else would tell that it's over
                 await this.#ask(send);
                 signal.throwIfAborted();
                 if (send.state !== 'sending') return;
@@ -607,7 +685,16 @@ export class Outbox extends EventTarget {
             this.dispatchEvent(new CustomEvent('progress', { detail: send }));
         };
         const { account, connections } = this;
-        return new Carrying({ send, account, connections, lane, signal, onProgress, onChange: () => this.changed(), rest: (ms, stop) => this.#rest(ms, stop) }).run();
+        return new Carrying({
+            send,
+            account,
+            connections,
+            lane,
+            signal,
+            onProgress,
+            onChange: () => this.changed(),
+            rest: (ms, stop) => this.#rest(ms, stop),
+        }).run();
     }
 
     /** Tells the server that all of it is there. Returns its answer, or null if something is missing after all. */
@@ -734,7 +821,11 @@ export class Outbox extends EventTarget {
 
     /** Calls made meanwhile for the same transfer share the answer. */
     #tellCancel(transfer) {
-        if (!this.#telling.has(transfer)) this.#telling.set(transfer, this.#tell(transfer).finally(() => this.#telling.delete(transfer)));
+        if (!this.#telling.has(transfer))
+            this.#telling.set(
+                transfer,
+                this.#tell(transfer).finally(() => this.#telling.delete(transfer)),
+            );
         return this.#telling.get(transfer);
     }
 
@@ -743,7 +834,7 @@ export class Outbox extends EventTarget {
         if (!this.#cancels.has(transfer)) return; // told or forgotten meanwhile
         try {
             // The person may have canceled it while it was being asked about.
-            const goesOn = await this.#goesOn(transfer) && this.#cancels.get(transfer)?.cutShort;
+            const goesOn = (await this.#goesOn(transfer)) && this.#cancels.get(transfer)?.cutShort;
             if (!goesOn) await account.call('POST', `/transfers/${transfer}/cancel`);
         } catch (err) {
             if (passes(err) || !(err instanceof ApiError)) throw err;
@@ -753,10 +844,7 @@ export class Outbox extends EventTarget {
         this.changed();
     }
 
-    /**
-     * Perhaps all of a send was on the server when Plop was closed. Then it goes on, instead of being canceled
-     * just as the other device takes it, and sent a second time.
-     */
+    /** Goes on with a send that was all on the server when Plop was closed, instead of canceling it just as the other device takes it. */
     async #goesOn(transfer) {
         const record = this.#cancels.get(transfer);
         const send = this.sends.find((s) => s.key === record.key);
@@ -825,14 +913,17 @@ export class Outbox extends EventTarget {
         const { record } = send;
         if (!record.takenBack?.some(({ transfer }) => transfer === address.transfer)) return; // told or taken over meanwhile
         record.takenBack = record.takenBack.filter(({ transfer }) => transfer !== address.transfer);
-        if (hasIt) record.alsoReceivedBy = [...record.alsoReceivedBy ?? [], { id: address.destination, name: address.destinationName }];
+        if (hasIt) record.alsoReceivedBy = [...(record.alsoReceivedBy ?? []), { id: address.destination, name: address.destinationName }];
         await this.#save(send);
     }
 
     async #onEvent({ id, state }) {
         for (const send of state === 'delivered' ? this.sends : []) {
             const address = send.record.takenBack?.find(({ transfer }) => transfer === id);
-            if (address) return this.#askWhetherReceived(send, address).catch((err) => { if (!passes(err)) throw err; });
+            if (address)
+                return this.#askWhetherReceived(send, address).catch((err) => {
+                    if (!passes(err)) throw err;
+                });
         }
         const send = this.sends.find((s) => s.record.transfer === id);
         if (!send || state === send.state || !(ENDED.includes(state) || state === 'ready')) return;
@@ -869,7 +960,7 @@ export class Outbox extends EventTarget {
         const { record } = send;
         if (transfer.state === 'delivered') {
             if (record.state === 'delivered' && !record.reason) return;
-            return this.#finish(send, 'delivered', await this.#isProven(record, transfer.receipt) ? null : 'unproven');
+            return this.#finish(send, 'delivered', (await this.#isProven(record, transfer.receipt)) ? null : 'unproven');
         }
         if (transfer.state === 'ready' && record.state === 'sending') {
             Object.assign(record, { state: 'ready', paused: false });
@@ -884,7 +975,11 @@ export class Outbox extends EventTarget {
     /** Whether a receipt was signed by the device a send went to, for exactly what was sent. */
     async #isProven(record, receipt) {
         const route = {
-            account: this.account.id, transfer: record.transfer, sender: this.account.me, destination: record.destination, keyNo: record.keyNo,
+            account: this.account.id,
+            transfer: record.transfer,
+            sender: this.account.me,
+            destination: record.destination,
+            keyNo: record.keyNo,
         };
         try {
             return await receiptIsValid(route, unb64(record.destSignPub, 32), unb64(record.manifestHash, 32), 'delivered', unb64(receipt, 64));

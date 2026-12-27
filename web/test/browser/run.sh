@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Runs the browser tests in containers, against the real server and a database that's thrown away:
-#   web/test/browser/run.sh [chromium|webkit] [receiving panes …]
-# JOBS files run at once with CPUS each, ONLY picks tests by name, SEED the order of what orders.test.mjs does, and MEASURE=1
-# also times direct connections. What it makes is in .dev/browser.
+# Runs the browser tests in containers: run.sh [chromium|webkit] [files...]. JOBS at once with CPUS each; ONLY picks tests, MEASURE=1 times.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/../../.."

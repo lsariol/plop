@@ -47,7 +47,11 @@ test('removing another device says what becomes of what it received', async () =
     const page = await h.joined(home);
     const desktop = await h.joined(home, { desktop: true });
     await page.click('#settingsButton');
-    const remove = (name) => page.locator('#deviceList .row', { has: page.locator('.row-title', { hasText: name }) }).getByRole('button', { name: /^Remove/ }).click();
+    const remove = (name) =>
+        page
+            .locator('#deviceList .row', { has: page.locator('.row-title', { hasText: name }) })
+            .getByRole('button', { name: /^Remove/ })
+            .click();
     await remove('Desk PC');
     assert.match(await page.locator('#removeDialog').innerText(), /What it received stays on it\./);
     assert.equal(await page.locator('#removeInbox').isVisible(), false);
@@ -97,15 +101,21 @@ test('what an earlier account left behind is never shown to the next', async () 
     const page = await h.joined(home);
     await receivedOne(home, page);
     // As a version from before there was an Inbox leaves it, when this account signs out with it.
-    await page.evaluate(() => new Promise((ok) => {
-        const request = indexedDB.open('plop');
-        request.onsuccess = () => {
-            const change = request.result.transaction(['values', 'sends'], 'readwrite');
-            change.objectStore('values').clear();
-            change.objectStore('sends').clear();
-            change.oncomplete = () => { request.result.close(); ok(); };
-        };
-    }));
+    await page.evaluate(
+        () =>
+            new Promise((ok) => {
+                const request = indexedDB.open('plop');
+                request.onsuccess = () => {
+                    const change = request.result.transaction(['values', 'sends'], 'readwrite');
+                    change.objectStore('values').clear();
+                    change.objectStore('sends').clear();
+                    change.oncomplete = () => {
+                        request.result.close();
+                        ok();
+                    };
+                };
+            }),
+    );
     await page.reload();
     await page.locator('#signInView').waitFor();
     await h.sleep(500);

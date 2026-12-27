@@ -13,10 +13,15 @@ const test = (name, act) => nodeTest(name, { timeout: 15 * 60_000 }, act);
 
 before(() => h.setup({ serve: V070 }));
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     Object.assign(h.line, { rate: 0, down_rate: 0, requests: [] });
-    assert.deepEqual(h.complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')), []);
+    assert.deepEqual(
+        h.complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')),
+        [],
+    );
     for (const c of h.browser.contexts()) await c.close();
     fs.rmSync('/tmp/files', { recursive: true, force: true });
 });
@@ -40,7 +45,10 @@ test('a tab of v0.7.0 and this version send each other files through the server,
     await serve(NOW);
     const phone = await joined(home);
     assert.deepEqual([await release(laptop), await release(phone)], ['0.7.0', '0.9.0']);
-    for (const [from, to, name, words] of [[phone, laptop, 'Laptop', 'film.bin'], [laptop, phone, 'iPhone', 'other.bin']]) {
+    for (const [from, to, name, words] of [
+        [phone, laptop, 'Laptop', 'film.bin'],
+        [laptop, phone, 'iPhone', 'other.bin'],
+    ]) {
         const film = fileOf(words, 40 * MB);
         await sendTo(from, name, [film]);
         for (const page of [from, to]) await go(page, 'activity').catch(() => {});
@@ -52,14 +60,19 @@ test('a tab of v0.7.0 and this version send each other files through the server,
         assert.deepEqual([how.repeated, how.problem], [0, null]);
     }
     assert.deepEqual([(await linksOf(phone)).made, (await linksOf(laptop)).made], [0, 0]);
-    assert.equal(h.line.requests.some((r) => /signals/.test(r)), false);
+    assert.equal(
+        h.line.requests.some((r) => /signals/.test(r)),
+        false,
+    );
 });
 
 test('back to v0.7.0 with something half received directly, and forth again: it arrives', async () => {
     await serve(NOW);
     const { phone, laptop } = await twoBrowsers();
     const film = fileOf('film.bin', 100 * MB);
-    await laptop.evaluate(() => { window.storeDelay = 400; });
+    await laptop.evaluate(() => {
+        window.storeDelay = 400;
+    });
     h.line.rate = 2e6; // it isn't done before there's a connection
     await sendTo(phone, 'Laptop', [film]);
     await go(phone, 'activity');
@@ -73,7 +86,15 @@ test('back to v0.7.0 with something half received directly, and forth again: it 
     await shows(laptop, 'film.bin', /Received/);
     await serve(NOW);
     await reopen(laptop, '0.9.0');
-    await until('a direct connection to be possible again', async () => (await phone.evaluate(async () => (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.7.0' } })).json()).devices.find((d) => d.name === 'Laptop'))).capabilities.direct);
+    await until(
+        'a direct connection to be possible again',
+        async () =>
+            (
+                await phone.evaluate(async () =>
+                    (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.7.0' } })).json()).devices.find((d) => d.name === 'Laptop'),
+                )
+            ).capabilities.direct,
+    );
     assert.equal(Object.keys(own(await kept(laptop))).length, 1);
     const second = fileOf('second.bin', 60 * MB);
     h.line.rate = 2e6;

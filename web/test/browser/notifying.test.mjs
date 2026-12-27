@@ -1,5 +1,4 @@
-// Offering notifications: the last step of setting up a device, and once to those set up before. What a
-// real push service does is played by the page.
+// Offering notifications while setting up a device, and once to those set up before. The page plays the push service.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from './harness.mjs';
@@ -76,7 +75,11 @@ async function signIn(home, page) {
     await approve(home, page);
 }
 
-for (const [way, join] of [['a QR code', scan], ['a code', typeCode], ['a password', usePassword]]) {
+for (const [way, join] of [
+    ['a QR code', scan],
+    ['a code', typeCode],
+    ['a password', usePassword],
+]) {
     test(`set up with ${way}: the last step offers them, and the browser asks only after a tap`, only, async () => {
         const home = await h.household('Desk');
         const page = await phone();
@@ -183,7 +186,9 @@ test('a failure is told in the step, and it can be tried again', only, async () 
 test('no step where they cannot work', async () => {
     const home = await h.household('Desk');
     // An iPhone that has Plop in Safari only, and a browser without them.
-    const lacks = () => { delete window.PushManager; };
+    const lacks = () => {
+        delete window.PushManager;
+    };
     for (const options of [{}, { agent: h.ANDROID }]) {
         const page = await h.phone(options);
         await page.addInitScript(lacks);
@@ -244,7 +249,10 @@ test('on, off, and subscribed again when needed', only, async () => {
     const home = await h.household('Desk');
     const page = await phone();
     const sent = [];
-    h.line.onAny = (req) => { if (req.url.endsWith('/self/push')) sent.push(req.method); return false; };
+    h.line.onAny = (req) => {
+        if (req.url.endsWith('/self/push')) sent.push(req.method);
+        return false;
+    };
     await scan(home, page);
     await page.click('#notifyYes');
     await inside(page);
@@ -259,7 +267,7 @@ test('on, off, and subscribed again when needed', only, async () => {
     // The browser lost it, then the server forgot it, then the server has another key.
     await page.evaluate(() => localStorage.removeItem('test-push'));
     await page.reload();
-    await until('a new one', async () => sent.length === 2 && await subscribed(page));
+    await until('a new one', async () => sent.length === 2 && (await subscribed(page)));
     const second = await current();
     assert.notEqual(second.endpoint, first.endpoint);
     await as(page, 'DELETE', '/devices/self/push');
@@ -269,7 +277,7 @@ test('on, off, and subscribed again when needed', only, async () => {
     await h.stopServer();
     await h.startServer({ push: `another ${SECRET}` });
     await page.reload();
-    await until('one for the new key', async () => await subscribed(page) && (await current()).key !== second.key);
+    await until('one for the new key', async () => (await subscribed(page)) && (await current()).key !== second.key);
     await page.locator('#notificationsButton', { hasText: 'Turn off' }).click();
     await page.locator('#notificationsButton', { hasText: 'Turn on' }).waitFor();
     assert.equal(await subscribed(page), false);

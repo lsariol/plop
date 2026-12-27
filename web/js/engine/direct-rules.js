@@ -7,10 +7,7 @@ import { Violation } from './direct-messages.js';
 const MOST_UNCONFIRMED = 16;
 const MOST_BYTES = MOST_UNCONFIRMED * (4 * 1024 * 1024 + 29);
 
-/**
- * Chunks that wait to be confirmed, by how long each is. A browser can't make the sender wait, so they may all be in
- * the destination's memory.
- */
+/** Chunks that wait to be confirmed, by length. A browser can't make the sender wait, so all may be in the destination's memory. */
 class Unconfirmed extends Map {
     #bytes = 0;
 
@@ -98,7 +95,7 @@ export class Arrivals {
     /** Takes a part. Returns how far its chunk is, with `sealed` once that's whole, or `again` if it was stored here before. */
     hear({ kind, chunk, offset, total, bytes }) {
         if (kind !== 'part') throw new Violation('a message only the destination may send');
-        const current = this.#current ??= this.#begin(chunk, total);
+        const current = (this.#current ??= this.#begin(chunk, total));
         if (current.chunk !== chunk || current.total !== total || current.received !== offset) throw new Violation("a part that doesn't follow the last one");
         if (bytes.length > total - offset) throw new Violation('more of a chunk than it has');
         current.sealed?.set(bytes, offset);

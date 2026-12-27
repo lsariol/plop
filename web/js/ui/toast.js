@@ -16,7 +16,13 @@ export function toastText(words, isDone = true) {
     // What's outside of an open dialog is behind it, and out of reach for a screen reader.
     const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
     (dialog ?? document.body).append(toast);
-    dialog?.addEventListener('close', () => { if (toast.parentElement === dialog) document.body.append(toast); }, { once: true });
+    dialog?.addEventListener(
+        'close',
+        () => {
+            if (toast.parentElement === dialog) document.body.append(toast);
+        },
+        { once: true },
+    );
     clearTimeout(hiding);
     clearTimeout(saying);
     setText(text, '');

@@ -37,9 +37,13 @@ async function setUp({ keeps = 30e6 } = {}) {
     const world = { pair, state: 'open', receipts: [] };
     Object.assign(account.events, { resting: false });
     Object.assign(account, {
-        me: identities.destination.id, inboxOwner: 'me', kept: null, refresh: async () => {}, renewTrust: async () => {},
+        me: identities.destination.id,
+        inboxOwner: 'me',
+        kept: null,
+        refresh: async () => {},
+        renewTrust: async () => {},
         info: { policy: { policy: 'queue', pending_bytes: keeps, max_transfer_bytes: 10e9 } },
-        call: async (method, path, body) => {
+        call: async (_method, path, body) => {
             if (path.startsWith('/transfers?')) return { transfers: world.state === 'open' ? [{ id: TRANSFER }] : [] };
             if (path.endsWith('/receipt')) world.receipts.push(body.reason);
             // Like the server, whatever the transfer's state is.
@@ -47,20 +51,21 @@ async function setUp({ keeps = 30e6 } = {}) {
             return { id: TRANSFER, sender_id: identities.sender.id, destination_id: identities.destination.id, state: world.state, reason: null, key_no: 1 };
         },
     });
-    const inbox = world.inbox = new Inbox(account, pair.down);
+    const inbox = (world.inbox = new Inbox(account, pair.down));
     await inbox.start();
     world.item = () => inbox.items[0];
     await passUntil(() => world.item() && inbox.progressOf(world.item()).stage === 'waiting_for_device');
     return world;
 }
 
-for (const state of ['expired', 'canceled']) test(`what waits for its sender hears that it was ${state} once this device is connected again`, async () => {
-    const world = await setUp();
-    pieces.push([0, 'A'.repeat(43)]);
-    world.state = state;
-    world.pair.pc.tell('connected');
-    await passUntil(() => world.item().state === state);
-});
+for (const state of ['expired', 'canceled'])
+    test(`what waits for its sender hears that it was ${state} once this device is connected again`, async () => {
+        const world = await setUp();
+        pieces.push([0, 'A'.repeat(43)]);
+        world.state = state;
+        world.pair.pc.tell('connected');
+        await passUntil(() => world.item().state === state);
+    });
 
 test('what ran out of time before any of it came is forgotten, since its sender starts it over', async () => {
     const world = await setUp();
@@ -72,8 +77,13 @@ test('what ran out of time before any of it came is forgotten, since its sender 
 });
 
 test('a piece that was sealed wrong ends what can only come directly, and else the server may have a better one', async () => {
-    worker.store = () => { throw new Unfit('invalid_chunk'); };
-    for (const [keeps, state] of [[30e6, 'failed'], [100e6, 'receiving']]) {
+    worker.store = () => {
+        throw new Unfit('invalid_chunk');
+    };
+    for (const [keeps, state] of [
+        [30e6, 'failed'],
+        [100e6, 'receiving'],
+    ]) {
         received.clear();
         const world = await setUp({ keeps });
         const link = noted(world.pair.up.offer({ transfer: TRANSFER, destination: identities.destination.id, chunks: 15 }));

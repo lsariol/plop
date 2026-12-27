@@ -33,11 +33,7 @@ export const tagKey = ({ id, name }) => id ?? nameKey(name);
 
 export const isEmptyQuery = ({ words, tag, sender, kind }) => !words.trim() && !tag && !sender && !kind;
 
-/**
- * The things that fit a query: {words, tag, sender, kind}, of which each may be ''. Every word has to be in
- * the message, a file's name, a tag's or the sender's. `tagsOf` and `senderOf` tell a thing's tags and its
- * sender's name.
- */
+/** The things that fit a query, whose parts may be ''. Every word has to be in the message, a file's name, a tag's or the sender's. */
 export function find(items, { words, tag, sender, kind }, { tagsOf, senderOf }) {
     const wanted = plain(words).split(/\s+/).filter(Boolean);
     const names = new Map(); // the same few again and again
@@ -50,7 +46,8 @@ export function find(items, { words, tag, sender, kind }, { tagsOf, senderOf }) 
         if (kind && !about(item).kinds.has(kind)) return false;
         const tags = tag || wanted.length > 0 ? tagsOf(item) : [];
         if (tag && !tags.some((t) => tagKey(t) === tag)) return false;
-        return wanted.every((word) => about(item).words.includes(word) || plainName(senderOf(item)).includes(word)
-            || tags.some(({ name }) => plainName(name).includes(word)));
+        return wanted.every(
+            (word) => about(item).words.includes(word) || plainName(senderOf(item)).includes(word) || tags.some(({ name }) => plainName(name).includes(word)),
+        );
     });
 }

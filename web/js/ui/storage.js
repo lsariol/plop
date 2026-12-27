@@ -21,7 +21,9 @@ function guarded(name) {
         remove(key) {
             try {
                 window[name].removeItem(key);
-            } catch { /* then nothing was kept either */ }
+            } catch {
+                /* then nothing was kept either */
+            }
         },
     };
 }

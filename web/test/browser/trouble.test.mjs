@@ -6,7 +6,9 @@ import { activity, change, damage, go, item, kept, own, ownId, receipt, records,
 
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     h.restore();
     Object.assign(h.line, { down_rate: 0, onAny: null, quiet: false, requests: [] });
@@ -29,16 +31,20 @@ const reopen = async (page) => {
 };
 const stateOf = async (home, transfer) => home.pc.do('transfer', { transfer });
 /** The hash of each piece of the first file. */
-const hashesHere = (page, id) => page.evaluate(async ([name, size]) => {
-    const folder = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('received')).getDirectoryHandle(name);
-    const file = await (await folder.getFileHandle('0')).getFile();
-    const all = [];
-    for (let at = 0; at < file.size; at += size) {
-        const hash = await crypto.subtle.digest('SHA-256', await file.slice(at, at + size).arrayBuffer());
-        all.push(Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join(''));
-    }
-    return all;
-}, [id, PIECE]);
+const hashesHere = (page, id) =>
+    page.evaluate(
+        async ([name, size]) => {
+            const folder = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('received')).getDirectoryHandle(name);
+            const file = await (await folder.getFileHandle('0')).getFile();
+            const all = [];
+            for (let at = 0; at < file.size; at += size) {
+                const hash = await crypto.subtle.digest('SHA-256', await file.slice(at, at + size).arrayBuffer());
+                all.push(Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join(''));
+            }
+            return all;
+        },
+        [id, PIECE],
+    );
 const isWhole = async (home, page, id) => assert.deepEqual(await hashesHere(page, id), (await home.pc.do('hashes', { transfer: id }))[0]);
 /** Has the first two chunks received, then closes Plop. */
 async function halfReceived(home, page, count = 3) {
@@ -60,11 +66,16 @@ async function lostWrite(home, page) {
         IDBObjectStore.prototype.put = function (value, ...key) {
             return put.call(this, this.name === 'received' && value.state === 'saved' ? { ...value, state: 'receiving', answered: false } : value, ...key);
         };
-        IDBObjectStore.prototype.delete = function (key) { return this.name === 'pieces' ? this.count() : remove.call(this, key); };
+        IDBObjectStore.prototype.delete = function (key) {
+            return this.name === 'pieces' ? this.count() : remove.call(this, key);
+        };
     });
     await page.reload();
     await page.locator('#sendView').waitFor();
-    const id = await send(home, await ownId(home), { text: 'nearly lost', files: [...clip(), { name: 'empty.txt', size: 0 }, { name: 'small.txt', size: 10 }] });
+    const id = await send(home, await ownId(home), {
+        text: 'nearly lost',
+        files: [...clip(), { name: 'empty.txt', size: 0 }, { name: 'small.txt', size: 10 }],
+    });
     await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid);
     await h.sleep(500);
     await close(page);
@@ -104,7 +115,9 @@ test("the server's word that something was delivered is not enough", async () =>
     const home = await h.household();
     const page = await h.joined(home);
     await lostWrite(home, page);
-    h.line.onAny = h.changing([oneTransfer], (t) => { t.receipt = t.receipt.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')); });
+    h.line.onAny = h.changing([oneTransfer], (t) => {
+        t.receipt = t.receipt.replace(/^./, (c) => (c === 'A' ? 'B' : 'A'));
+    });
     await reopen(page);
     await go(page, 'activity');
     await activity(page, "Didn't arrive").waitFor();
@@ -142,7 +155,10 @@ test('records are written so that a power cut keeps them', async () => {
     await page.locator('#inboxTab .count').waitFor();
     const written = (await page.evaluate(() => window.__written)).filter(([stores]) => /received|pieces/.test(stores));
     assert.ok(written.length >= 4);
-    assert.deepEqual(written.filter(([, durability]) => durability !== 'strict'), []);
+    assert.deepEqual(
+        written.filter(([, durability]) => durability !== 'strict'),
+        [],
+    );
 });
 
 // ─── Other tabs ───────────────────────────────────────────────────────────
@@ -238,7 +254,10 @@ test('"No connection" is said only without one', async () => {
     await activity(page, 'mine.bin').locator('text=Waiting').waitFor();
     assert.doesNotMatch(await activity(page, 'mine.bin').innerText(), /No connection/);
     h.cut();
-    await until('it to say so', async () => /No connection/.test(await activity(page, 'mine.bin').innerText()) && /No connection/.test(await activity(page, 'clip.bin').innerText()));
+    await until(
+        'it to say so',
+        async () => /No connection/.test(await activity(page, 'mine.bin').innerText()) && /No connection/.test(await activity(page, 'clip.bin').innerText()),
+    );
 });
 
 // ─── Full storage ─────────────────────────────────────────────────────────
@@ -251,14 +270,20 @@ const patching = (path, code) => async (req, res) => {
     res.writeHead(answer.status, headers).end(`${code}\n${await answer.text()}`);
     return true;
 };
-const saysItReceives = (page, id) => page.evaluate(async (me) =>
-    (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.6.0' } })).json()).devices.find((d) => d.id === me).capabilities.receive, id);
+const saysItReceives = (page, id) =>
+    page.evaluate(
+        async (me) =>
+            (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.6.0' } })).json()).devices.find((d) => d.id === me).capabilities.receive,
+        id,
+    );
 const WORKER = '/js/engine/files-worker.js';
 
 test('storage that is full at the start: it can receive, says there is no room, and goes on once there is', async () => {
     const home = await h.household();
     let full = true;
-    const patch = patching(WORKER, `{
+    const patch = patching(
+        WORKER,
+        `{
         const { write } = FileSystemSyncAccessHandle.prototype;
         FileSystemSyncAccessHandle.prototype.write = function (...args) {
             const ask = new XMLHttpRequest();
@@ -267,7 +292,8 @@ test('storage that is full at the start: it can receive, says there is no room, 
             if (ask.responseText === 'yes') throw new DOMException('No.', 'QuotaExceededError');
             return write.apply(this, args);
         };
-    }`);
+    }`,
+    );
     h.line.onAny = async (req, res) => {
         if (req.url !== '/api/is-it-full') return patch(req, res);
         res.writeHead(200, { 'Content-Type': 'text/plain' }).end(full ? 'yes' : 'no');
@@ -288,11 +314,14 @@ test('storage that is full at the start: it can receive, says there is no room, 
 
 test('a browser that takes long to answer is not one that cannot receive', async () => {
     const home = await h.household();
-    h.line.onAny = patching(WORKER, `{
+    h.line.onAny = patching(
+        WORKER,
+        `{
         const { getDirectory } = StorageManager.prototype;
         const ready = new Promise((resolve) => { setTimeout(resolve, 7000); });
         StorageManager.prototype.getDirectory = async function () { await ready; return getDirectory.call(this); };
-    }`);
+    }`,
+    );
     const page = await h.joined(home);
     const me = await ownId(home);
     assert.equal(await saysItReceives(page, me), true);
@@ -319,7 +348,9 @@ test('pieces that were lost here and on the server end it, instead of waiting fo
     const page = await h.joined(home);
     const id = await halfReceived(home, page);
     await damage(page, id, 5);
-    h.line.onAny = h.changing([chunkList], (list) => { list.stored = []; });
+    h.line.onAny = h.changing([chunkList], (list) => {
+        list.stored = [];
+    });
     await reopen(page);
     await until('it to fail', async () => (await stateOf(home, id)).reason === 'chunks_lost');
     assert.ok((await receipt(home, id, 'failed')).valid);
@@ -347,7 +378,9 @@ test('a sender that was removed at the very last moment: nothing is saved', asyn
     let asked;
     let replaying = false;
     let release;
-    const removed = new Promise((ok) => { release = ok; });
+    const removed = new Promise((ok) => {
+        release = ok;
+    });
     let held = false;
     h.line.onAny = async (req, res) => {
         if (/\/devices(\/|$)/.test(req.url)) return false;
@@ -401,7 +434,9 @@ test('what was deleted does not come back when the server offers it again', asyn
     };
     await send(home, await ownId(home), { text: 'only once' });
     await go(page, 'inbox');
-    await item(page, 'only once').getByRole('button', { name: /^Delete/ }).click();
+    await item(page, 'only once')
+        .getByRole('button', { name: /^Delete/ })
+        .click();
     await page.click('#askYes');
     await item(page, 'only once').waitFor({ state: 'detached' });
     let offered = 0;
@@ -415,20 +450,26 @@ test('what was deleted does not come back when the server offers it again', asyn
     await until('the offer', async () => offered > 0);
     await h.sleep(2000);
     assert.equal(await page.locator('#inboxList .item').count(), 0);
-    assert.deepEqual((await records(page, 'received')).map((r) => r.gone), [true]);
+    assert.deepEqual(
+        (await records(page, 'received')).map((r) => r.gone),
+        [true],
+    );
 });
 
 test('pieces are safely in a file before they are recorded', async () => {
     const home = await h.household();
     const page = await h.phone();
-    h.line.onAny = patching(WORKER, `{
+    h.line.onAny = patching(
+        WORKER,
+        `{
         const { write, flush } = FileSystemSyncAccessHandle.prototype;
         const log = [];
         const tell = (what) => { log.push([what, performance.timeOrigin + performance.now()]); };
         FileSystemSyncAccessHandle.prototype.write = function (data, options) { tell(options.at); return write.call(this, data, options); };
         FileSystemSyncAccessHandle.prototype.flush = function () { flush.call(this); tell('flush'); };
         new BroadcastChannel('test-log').onmessage = ({ target }) => target.postMessage(log);
-    }`);
+    }`,
+    );
     await page.addInitScript(() => {
         window.__recorded = [];
         const { put } = IDBObjectStore.prototype;
@@ -444,17 +485,23 @@ test('pieces are safely in a file before they are recorded', async () => {
     h.line.down_rate = 3e6;
     const id = await send(home, await ownId(home), { files: clip(8) });
     await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid, 60_000);
-    const log = await page.evaluate(() => new Promise((ok) => {
-        const channel = new BroadcastChannel('test-log');
-        channel.onmessage = ({ data }) => ok(data);
-        channel.postMessage('all of it');
-        setTimeout(ok, 3000, []);
-    }));
+    const log = await page.evaluate(
+        () =>
+            new Promise((ok) => {
+                const channel = new BroadcastChannel('test-log');
+                channel.onmessage = ({ data }) => ok(data);
+                channel.postMessage('all of it');
+                setTimeout(ok, 3000, []);
+            }),
+    );
     assert.ok(log.length > 0, 'the worker told nothing');
     const recorded = await page.evaluate(() => window.__recorded);
     assert.equal(recorded.length, 8);
     for (const [chunk, at] of recorded) {
         const [, written] = log.find(([what]) => what === chunk * PIECE);
-        assert.ok(log.some(([what, when]) => what === 'flush' && when >= written && when <= at), `chunk ${chunk} was recorded before it was safe`);
+        assert.ok(
+            log.some(([what, when]) => what === 'flush' && when >= written && when <= at),
+            `chunk ${chunk} was recorded before it was safe`,
+        );
     }
 });

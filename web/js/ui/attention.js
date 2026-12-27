@@ -9,7 +9,7 @@ export function createAttention({ inbox, panes, showInbox }) {
 
     async function closeNotifications() {
         const registration = await navigator.serviceWorker?.getRegistration();
-        (await registration?.getNotifications?.({ tag: TAG }) ?? []).forEach((n) => n.close());
+        ((await registration?.getNotifications?.({ tag: TAG })) ?? []).forEach((n) => n.close());
     }
 
     function render() {

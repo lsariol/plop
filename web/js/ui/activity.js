@@ -32,14 +32,20 @@ const FAILED = {
     unsupported_version: OUTDATED,
     unsupported_codec: OUTDATED,
     fault: 'Something went wrong on this device. Send it again.',
-    ...Object.fromEntries(['invalid_signature', 'cannot_open', 'invalid_manifest', 'invalid_chunk', 'wrong_size', 'invalid_trailer', 'digest_mismatch']
-        .map((reason) => [reason, 'It arrived damaged and was thrown away. Send it again.'])),
+    ...Object.fromEntries(
+        ['invalid_signature', 'cannot_open', 'invalid_manifest', 'invalid_chunk', 'wrong_size', 'invalid_trailer', 'digest_mismatch'].map((reason) => [
+            reason,
+            'It arrived damaged and was thrown away. Send it again.',
+        ]),
+    ),
 };
 
 /** Why something didn't get to a device, and what to do about it. */
 export function failedWords(reason, name) {
-    if (reason === 'no_direct') return `There was no direct connection to ${name} in time, and your server can't keep this much. Send it again once both devices are connected.`;
-    if (reason === 'direct_off') return `${name} takes no direct connections any more, and your server can't keep this much. Allow them there, or send it in parts.`;
+    if (reason === 'no_direct')
+        return `There was no direct connection to ${name} in time, and your server can't keep this much. Send it again once both devices are connected.`;
+    if (reason === 'direct_off')
+        return `${name} takes no direct connections any more, and your server can't keep this much. Allow them there, or send it in parts.`;
     return FAILED[reason] ?? `Something went wrong on ${name} or on the way.`;
 }
 
@@ -56,12 +62,22 @@ const NOT_RECEIVED = {
 const STAGES = { preparing: 'Preparing', waiting: 'Waiting', connecting: 'Connecting', moving: 'Moving', finishing: 'Finishing', paused: 'Paused' };
 /** What held something up, for its details. */
 const HELD = {
-    unreachable: 'No connection', cut_short: 'The connection was too slow', signed_out: 'Signed out', storage_full: 'No room on this device', storage_failed: "This device's storage didn't answer",
-    digest_mismatch: 'A part arrived damaged', untrusted: "The sender wasn't trusted", rate_limited: 'Too many requests at once', buffer_full: 'The server had no room for more',
-    quota_full: 'The server was full', unavailable: "The server wasn't available", internal: 'Something went wrong on the server',
+    unreachable: 'No connection',
+    cut_short: 'The connection was too slow',
+    signed_out: 'Signed out',
+    storage_full: 'No room on this device',
+    storage_failed: "This device's storage didn't answer",
+    digest_mismatch: 'A part arrived damaged',
+    untrusted: "The sender wasn't trusted",
+    rate_limited: 'Too many requests at once',
+    buffer_full: 'The server had no room for more',
+    quota_full: 'The server was full',
+    unavailable: "The server wasn't available",
+    internal: 'Something went wrong on the server',
 };
 /** What's in the way of something that waits. */
-const obstacle = (trouble) => ({ unreachable: OFFLINE, cut_short: `${SLOW} Plop keeps trying.`, quota_full: 'The server is full. Plop keeps trying.' })[trouble] ?? HELD_UP;
+const obstacle = (trouble) =>
+    ({ unreachable: OFFLINE, cut_short: `${SLOW} Plop keeps trying.`, quota_full: 'The server is full. Plop keeps trying.' })[trouble] ?? HELD_UP;
 const NEXT = 'It waits for its turn.';
 /** About something that's more than the server keeps. */
 function waitsForDirect(name, account) {
@@ -98,7 +114,12 @@ function describeWhereItWent(send, account, outbox) {
             if (send.trouble) return ['Waiting', obstacle(send.trouble), 'sending doubtful'];
             if (send.stage === 'paused') return ['Paused', isNotBegun(send) ? onceResumed(name) : `${route}. ${percent(send.progress)} is sent.`, 'sending'];
             if (send.waitsForDirect) return ['Waiting', waitsForDirect(name, account), 'sending'];
-            if (send.stage === 'waiting') return ['Waiting', send.holdup === 'buffer_full' ? `${name} has to get some of it first. It goes on by itself.` : send.holdup ? obstacle(send.holdup) : NEXT, 'sending'];
+            if (send.stage === 'waiting')
+                return [
+                    'Waiting',
+                    send.holdup === 'buffer_full' ? `${name} has to get some of it first. It goes on by itself.` : send.holdup ? obstacle(send.holdup) : NEXT,
+                    'sending',
+                ];
             return [percent(send.progress), send.isSlow ? `${route}. ${SLOW}` : route, 'sending'];
         case 'ready': {
             const device = account.device(destination);
@@ -106,8 +127,11 @@ function describeWhereItWent(send, account, outbox) {
             return ['Waiting', device?.push ? `${name} was told. It gets this once Plop is open there.` : `${name} gets it when it's back online.`];
         }
         case 'delivered':
-            if (send.record.notSentTo && !reason) return ['Delivered', `${name} received it already, so it didn't go to ${send.record.notSentTo}.`, 'delivered'];
-            return reason === 'unproven' ? ['Not confirmed', `The server says ${name} has it, but that couldn't be checked.`, 'doubtful'] : ['Delivered', route, 'delivered'];
+            if (send.record.notSentTo && !reason)
+                return ['Delivered', `${name} received it already, so it didn't go to ${send.record.notSentTo}.`, 'delivered'];
+            return reason === 'unproven'
+                ? ['Not confirmed', `The server says ${name} has it, but that couldn't be checked.`, 'doubtful']
+                : ['Delivered', route, 'delivered'];
         case 'canceled':
             if (outbox.isCanceling(send)) return ['Canceling', `This needs a connection. Until then ${name} may still get it.`, 'doubtful'];
             return reason === 'declined' ? ['Turned down', `${name} didn't take it.`] : ['Canceled', route];
@@ -126,44 +150,68 @@ function describeReceived(item, account, inbox) {
     switch (state) {
         case 'receiving': {
             const { part, trouble, details, stage, isSlow, keptUntil, needsDirect } = inbox.progressOf(item);
-            if (stage === 'paused') return ['Paused', `${route}. ${percent(part)} is here.${keptUntil ? ` Your server keeps the rest until ${moment(keptUntil)}.` : ''}`];
+            if (stage === 'paused')
+                return ['Paused', `${route}. ${percent(part)} is here.${keptUntil ? ` Your server keeps the rest until ${moment(keptUntil)}.` : ''}`];
             if (trouble === 'storage_full') {
                 const free = details.free > 0 ? `, and only ${size(details.free)} is free` : '';
-                return ['No room', `${details.needed ? `It needs ${size(details.needed)}${free}. ` : ''}Delete something in your Inbox, or free some space on this device. It goes on by itself then.`, 'failed'];
+                return [
+                    'No room',
+                    `${details.needed ? `It needs ${size(details.needed)}${free}. ` : ''}Delete something in your Inbox, or free some space on this device. It goes on by itself then.`,
+                    'failed',
+                ];
             }
             if (trouble === 'storage_failed') return ['Waiting', "This device's storage doesn't answer. Close Plop and open it again.", 'failed'];
-            if (trouble === 'untrusted') return ['Waiting', `This device doesn't trust ${name} any more. Approve it again in Settings, or decline this.`, 'doubtful'];
+            if (trouble === 'untrusted')
+                return ['Waiting', `This device doesn't trust ${name} any more. Approve it again in Settings, or decline this.`, 'doubtful'];
             if (trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'doubtful'];
             if (trouble === 'idle') return ['Waiting', route];
             if (trouble === 'displaced') return ['Waiting', 'Plop is open in another tab, which receives it.'];
             if (trouble) return ['Waiting', obstacle(trouble), 'doubtful'];
             if (stage === 'waiting_for_device' && needsDirect) {
-                return ['Waiting', account.allowsDirect ? `Waits for a direct connection to ${name}, since it's too large for your server. Keep Plop open on both devices.` : 'This is too large for your server. Turn on direct connections in Settings to get it.'];
+                return [
+                    'Waiting',
+                    account.allowsDirect
+                        ? `Waits for a direct connection to ${name}, since it's too large for your server. Keep Plop open on both devices.`
+                        : 'This is too large for your server. Turn on direct connections in Settings to get it.',
+                ];
             }
             if (stage === 'waiting_for_device') return ['Waiting', `${name} is still sending it.`];
             if (stage === 'waiting') return ['Waiting', NEXT];
             return [percent(part), isSlow ? `${route}. ${SLOW}` : route];
         }
-        case 'saved': return ['Received', route, 'delivered'];
-        case 'declined': return ['Declined', route];
-        case 'canceled': return ['Canceled', `${name} stopped sending it.`];
-        case 'expired': return ["Didn't arrive", "It wasn't received in time.", 'failed'];
-        default: return ["Didn't arrive", `${NOT_RECEIVED[reason] ?? 'Something went wrong here or on the way.'} Send it again from ${name}.`, 'failed'];
+        case 'saved':
+            return ['Received', route, 'delivered'];
+        case 'declined':
+            return ['Declined', route];
+        case 'canceled':
+            return ['Canceled', `${name} stopped sending it.`];
+        case 'expired':
+            return ["Didn't arrive", "It wasn't received in time.", 'failed'];
+        default:
+            return ["Didn't arrive", `${NOT_RECEIVED[reason] ?? 'Something went wrong here or on the way.'} Send it again from ${name}.`, 'failed'];
     }
 }
 
 const ACTIONS = {
-    pause: 'Pause', resume: 'Resume', wake: 'Try now', retry: 'Send again', redirect: 'Another device', edit: 'Edit', cancel: 'Cancel', decline: 'Decline',
+    pause: 'Pause',
+    resume: 'Resume',
+    wake: 'Try now',
+    retry: 'Send again',
+    redirect: 'Another device',
+    edit: 'Edit',
+    cancel: 'Cancel',
+    decline: 'Decline',
 };
 
 export function createActivity({ account, outbox, inbox, tags, composer, redirecting, panes }) {
     const open = new Set(); // the keys of those whose details are shown
 
     /** Everything that happened here, newest first. */
-    const entries = () => [
-        ...outbox.sends.map((send) => ({ key: send.key, at: send.record.at, title: send.record.title, send, isOver: !send.unfinished })),
-        ...inbox.listed.map((item) => ({ key: item.id, at: item.at, title: titleOf(item) || 'Something', item, isOver: item.state !== 'receiving' })),
-    ].sort((a, b) => b.at - a.at);
+    const entries = () =>
+        [
+            ...outbox.sends.map((send) => ({ key: send.key, at: send.record.at, title: send.record.title, send, isOver: !send.unfinished })),
+            ...inbox.listed.map((item) => ({ key: item.id, at: item.at, title: titleOf(item) || 'Something', item, isOver: item.state !== 'receiving' })),
+        ].sort((a, b) => b.at - a.at);
 
     /** What can be done with something, as it stands. */
     function actionsOf({ send, item }) {
@@ -199,7 +247,7 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
         retry: ({ send }) => outbox.retry(send, tags.namesOf(send.record)),
         decline: ({ item }) => inbox.decline(item.id),
         async edit({ send }) {
-            if (!composer.isEmpty && !await ask('Replace what you were writing?', 'Your unsent message and files make room for this one.', 'Replace')) return;
+            if (!composer.isEmpty && !(await ask('Replace what you were writing?', 'Your unsent message and files make room for this one.', 'Replace'))) return;
             await composer.edit(send);
             await outbox.dismiss(send);
             panes.go('send');
@@ -227,7 +275,7 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
     function factsOf(entry) {
         const { send, item } = entry;
         const progress = item ? inbox.progressOf(item) : null;
-        const how = (send ? send.how : progress.how ?? item.how) ?? {};
+        const how = (send ? send.how : (progress.how ?? item.how)) ?? {};
         const { saved, repeated, problem: held } = how;
         const isMoving = isUnderway(entry);
         const stage = send ? send.stage : isMoving && progress.stage;
@@ -251,7 +299,9 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
         const files = send ? send.content?.files : item.files;
         if (!isUnderway(entry) || !(files?.length > 1)) return [];
         const done = send ? send.filesDone : inbox.filesDone(item);
-        return files.slice(0, FILES_SHOWN).map((file, i) => ({ number: i, name: file.name, state: done[i] >= file.size ? 'Done' : `${size(Math.floor(done[i]))} of ${size(file.size)}` }));
+        return files
+            .slice(0, FILES_SHOWN)
+            .map((file, i) => ({ number: i, name: file.name, state: done[i] >= file.size ? 'Done' : `${size(Math.floor(done[i]))} of ${size(file.size)}` }));
     }
 
     function renderDetails(row, entry) {
@@ -262,9 +312,20 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
         if (!isOpen) return details.replaceChildren();
         if (!details.firstChild) details.append(el('dl', { className: 'facts' }), el('ul', { className: 'parts', 'aria-label': 'Files' }));
         const [facts, files] = details.children;
-        updateList(facts, factsOf(entry), ([name]) => name, ([name]) => el('div', {}, el('dt', {}, name), el('dd')), (fact, [, value]) => setText(fact.lastChild, value));
-        updateList(files, filesOf(entry), ({ number }) => String(number), ({ name }) => el('li', {}, el('bdi', { className: 'file-name' }, name), el('span', { className: 'size' })),
-            (line, { state }) => setText(line.lastChild, state));
+        updateList(
+            facts,
+            factsOf(entry),
+            ([name]) => name,
+            ([name]) => el('div', {}, el('dt', {}, name), el('dd')),
+            (fact, [, value]) => setText(fact.lastChild, value),
+        );
+        updateList(
+            files,
+            filesOf(entry),
+            ({ number }) => String(number),
+            ({ name }) => el('li', {}, el('bdi', { className: 'file-name' }, name), el('span', { className: 'size' })),
+            (line, { state }) => setText(line.lastChild, state),
+        );
         show(files, files.children.length > 0);
     }
 
@@ -275,28 +336,49 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
             if (!open.delete(key)) open.add(key);
             render();
         };
-        return el('li', {},
+        return el(
+            'li',
+            {},
             icon(send ? 'sent' : 'received'),
-            el('button', { type: 'button', className: 'row-main row-open', 'aria-expanded': 'false', 'aria-controls': id, onclick: toggle },
-                el('span', { className: 'row-title', dir: 'auto' }, title), el('span', { className: 'row-text' }), el('span', { className: 'row-text pace' })),
+            el(
+                'button',
+                { type: 'button', className: 'row-main row-open', 'aria-expanded': 'false', 'aria-controls': id, onclick: toggle },
+                el('span', { className: 'row-title', dir: 'auto' }, title),
+                el('span', { className: 'row-text' }),
+                el('span', { className: 'row-text pace' }),
+            ),
             el('span', { className: 'state' }),
-            el('button', { type: 'button', className: 'icon-button remove', 'aria-label': `Remove ${title} from the list`, onclick: () => remove(entry) }, icon('close')),
+            el(
+                'button',
+                { type: 'button', className: 'icon-button remove', 'aria-label': `Remove ${title} from the list`, onclick: () => remove(entry) },
+                icon('close'),
+            ),
             el('progress', { max: 100, value: 0, 'aria-label': `${send ? 'Sending' : 'Receiving'} ${title}` }),
             el('div', { className: 'details', id }),
-            el('div', { className: 'buttons' }));
+            el('div', { className: 'buttons' }),
+        );
     }
 
     function makeAction(action, entry, row) {
-        return el('button', { type: 'button', className: 'button small quiet', onclick: ({ currentTarget }) => busy(currentTarget, async () => {
-            try {
-                await DO[action](entry);
-            } catch (err) {
-                setText(row.querySelector('.row-text'), problem(err));
-                return;
-            }
-            render();
-            refocus(row.querySelector('.buttons button:enabled') ?? row.querySelector('.row-open'));
-        }) }, ACTIONS[action]);
+        return el(
+            'button',
+            {
+                type: 'button',
+                className: 'button small quiet',
+                onclick: ({ currentTarget }) =>
+                    busy(currentTarget, async () => {
+                        try {
+                            await DO[action](entry);
+                        } catch (err) {
+                            setText(row.querySelector('.row-text'), problem(err));
+                            return;
+                        }
+                        render();
+                        refocus(row.querySelector('.buttons button:enabled') ?? row.querySelector('.row-open'));
+                    }),
+            },
+            ACTIONS[action],
+        );
     }
 
     function update(row, entry) {
@@ -317,7 +399,13 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
         renderDetails(row, entry);
         const buttons = row.lastElementChild;
         const had = buttons.contains(document.activeElement);
-        updateList(buttons, actionsOf(entry), (action) => action, (action) => makeAction(action, entry, row), () => {});
+        updateList(
+            buttons,
+            actionsOf(entry),
+            (action) => action,
+            (action) => makeAction(action, entry, row),
+            () => {},
+        );
         show(buttons, buttons.children.length > 0);
         if (had) refocus(buttons.querySelector('button') ?? row.querySelector('.row-open'));
     }

@@ -3,8 +3,7 @@
 import { b64, tuple, u64, unb64 } from './bytes.js';
 import { deviceId, verify } from './keys.js';
 
-const statementBytes = (account, s) =>
-    tuple(s.kind, unb64(account, 16), unb64(s.by, 16), unb64(s.subject, 16), u64(s.issued_at));
+const statementBytes = (account, s) => tuple(s.kind, unb64(account, 16), unb64(s.by, 16), unb64(s.subject, 16), u64(s.issued_at));
 
 /** Signs an approval or revocation of another device. */
 export async function makeStatement(identity, account, kind, subject) {
@@ -37,7 +36,8 @@ export function trustedBy(me, statements) {
 
 function follow(me, approvals, without) {
     const found = new Set([me]);
-    for (const by of found) { // it also visits what's added on the way
+    for (const by of found) {
+        // it also visits what's added on the way
         for (const s of approvals) {
             if (s.by === by && !without.has(s.subject)) found.add(s.subject);
         }

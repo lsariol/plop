@@ -62,20 +62,23 @@ export class Connections extends EventTarget {
         this.#slow.set(device, Date.now() + SLOW);
     }
 
-    /**
-     * Offers a transfer's destination a connection, as an attempt of the direct route. Returns null if there can't be
-     * one now. `needsDirect` says that the transfer has no other way.
-     */
+    /** Offers a transfer's destination a connection, or returns null if there can't be one now. `needsDirect`: it has no other way. */
     offer({ transfer, destination, needsDirect = false, ...options }) {
         const { pause = 0, since: restsSince } = this.#rests.get(destination) ?? {};
         const rests = Date.now() < restsSince + Math.min(pause, needsDirect ? LONGEST_WAITING : Infinity);
         if (this.#sending || rests || this.#route.isBusy(transfer) || !this.canReach(destination)) return null;
         const attempt = this.#route.offer({
-            ...options, transfer, destination: this.account.device(destination), stun: this.account.stun, isTrusted: () => this.#isTrusted(destination),
+            ...options,
+            transfer,
+            destination: this.account.device(destination),
+            stun: this.account.stun,
+            isTrusted: () => this.#isTrusted(destination),
         });
         this.#sending = attempt;
         let since = null;
-        attempt.opened.then((isOpen) => { since = isOpen ? Date.now() : null; });
+        attempt.opened.then((isOpen) => {
+            since = isOpen ? Date.now() : null;
+        });
         attempt.over.then(({ why }) => {
             this.#sending = null;
             if (why === 'closed' || attempt.isDone) return;
@@ -91,10 +94,7 @@ export class Connections extends EventTarget {
         this.#rests.set(device, { pause, since: Date.now() });
     }
 
-    /**
-     * Answers the offer for a transfer that's being received, as an attempt of the direct route. Returns null if none
-     * waits, or if there can't be a connection now, which the sender is told.
-     */
+    /** Answers the offer for a transfer, or returns null if none waits or there can't be a connection now, which the sender is told. */
     answer({ transfer, sender, claimSession, ...options }) {
         const isTaken = this.#receiving && this.#receiving.ids.transfer !== transfer;
         if (isTaken || !this.#isAllowed) {
@@ -106,7 +106,9 @@ export class Connections extends EventTarget {
         const attempt = this.#route.answer({ ...options, ...checks, stun: this.account.stun });
         if (!attempt) return null;
         this.#receiving = attempt;
-        attempt.over.then(() => { if (this.#receiving === attempt) this.#receiving = null; });
+        attempt.over.then(() => {
+            if (this.#receiving === attempt) this.#receiving = null;
+        });
         return attempt;
     }
 

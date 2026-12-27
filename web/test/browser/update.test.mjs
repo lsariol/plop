@@ -4,7 +4,9 @@ import * as h from './harness.mjs';
 
 before(() => h.setup({ serve: { version: 'v0.5.0' } }));
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     h.restore();
     Object.assign(h.line, { rate: 0, onChunk: null, onAny: null, slowPage: 0 });
@@ -13,12 +15,15 @@ afterEach(async () => {
     await h.stopServer();
     await h.startServer({ version: 'v0.5.0' });
 });
-const deploy = async (version) => { await h.stopServer(); await h.startServer({ version }); };
+const deploy = async (version) => {
+    await h.stopServer();
+    await h.startServer({ version });
+};
 const release = (page) => page.locator('meta[name="plop-version"]').getAttribute('content');
 const comeBack = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 /** page.waitForFunction doesn't wait for a promise. */
 const until = async (page, check) => {
-    for (let i = 0; !await page.evaluate(check).catch(() => false); i++) {
+    for (let i = 0; !(await page.evaluate(check).catch(() => false)); i++) {
         assert.ok(i < 200, String(check));
         await h.sleep(50);
     }
@@ -57,7 +62,10 @@ test('it waits while files are chosen or on their way, then takes it', async () 
     const home = await h.household();
     const page = await h.joined(home);
     await settled(page);
-    await page.setInputFiles('#fileInput', [{ name: 'a.bin', mimeType: '', buffer: Buffer.alloc(20e6, 'x') }, { name: 'b.jpg', mimeType: 'image/jpeg', buffer: (await import('node:crypto')).randomBytes(20e6) }]);
+    await page.setInputFiles('#fileInput', [
+        { name: 'a.bin', mimeType: '', buffer: Buffer.alloc(20e6, 'x') },
+        { name: 'b.jpg', mimeType: 'image/jpeg', buffer: (await import('node:crypto')).randomBytes(20e6) },
+    ]);
     await deploy('v0.6.0');
     await comeBack(page);
     await h.sleep(1200);

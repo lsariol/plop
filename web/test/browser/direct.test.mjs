@@ -1,5 +1,4 @@
-// Direct connections between real browsers, and with the desktop app's half where its program is in .dev/browser/bin
-// as `peer` (its example of that name, built for Linux). It gets this container's address from ADDRESS.
+// Direct connections between real browsers, and with the desktop app's half if its example `peer`, built for Linux, is in .dev/browser/bin.
 import { spawn } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import fs from 'node:fs';
@@ -13,13 +12,29 @@ import { PIECE, answer, devicePage, heard, newTransfer, offer, over, pair as pai
 
 const { kind } = h;
 const PEER = '/bin-under-test/peer';
-const ADDRESS = Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal).address;
+const ADDRESS = Object.values(os.networkInterfaces())
+    .flat()
+    .find((a) => a.family === 'IPv4' && !a.internal).address;
 /** WebKit on Linux makes names for its addresses, but neither announces nor finds any, so its pages get addresses. */
-const withAddress = (event) => (event.kind === 'candidate' ? { ...event, data: { ...event.data, candidate: event.data.candidate.replace(/\S+\.local/, ADDRESS) } } : event);
+const withAddress = (event) =>
+    event.kind === 'candidate' ? { ...event, data: { ...event.data, candidate: event.data.candidate.replace(/\S+\.local/, ADDRESS) } } : event;
 const others = new Map(); // the browsers besides the one the harness runs
 /** This run's browser with itself, and with those that no other run tries it with. */
-const pairs = kind === 'webkit' ? [['webkit', 'webkit'], ['webkit', 'chromium'], ['webkit', 'firefox'], ['chromium', 'webkit'], ['firefox', 'webkit']]
-    : [['chromium', 'chromium'], ['chromium', 'firefox'], ['firefox', 'chromium'], ['firefox', 'firefox']];
+const pairs =
+    kind === 'webkit'
+        ? [
+              ['webkit', 'webkit'],
+              ['webkit', 'chromium'],
+              ['webkit', 'firefox'],
+              ['chromium', 'webkit'],
+              ['firefox', 'webkit'],
+          ]
+        : [
+              ['chromium', 'chromium'],
+              ['chromium', 'firefox'],
+              ['firefox', 'chromium'],
+              ['firefox', 'firefox'],
+          ];
 
 async function browserOf(name) {
     if (name === kind) return h.browser;
@@ -43,10 +58,15 @@ after(async () => {
     for (const browser of others.values()) await browser.close();
     await h.teardown();
 });
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     // WebKit writes this itself when the other end closes while something is being sent.
-    assert.deepEqual(h.complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')), []);
+    assert.deepEqual(
+        h.complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')),
+        [],
+    );
     for (const browser of [h.browser, ...others.values()]) for (const context of browser.contexts()) await context.close();
 });
 
@@ -100,7 +120,8 @@ test('a page that goes away ends it for the other', { timeout: 120_000 }, async 
 
 test('an answer that somebody changed opens nothing', { timeout: 120_000 }, async () => {
     const { sender, destination } = await pair(await contexts(kind, kind));
-    destination.meddle = (event) => (event.kind === 'answer' ? { ...event, data: event.data.replace(/(fingerprint:sha-256 )../i, '$100') } : withAddress(event));
+    destination.meddle = (event) =>
+        event.kind === 'answer' ? { ...event, data: event.data.replace(/(fingerprint:sha-256 )../i, '$100') } : withAddress(event);
     const transfer = newTransfer();
     await answer(destination, sender, transfer, [PIECE]);
     await offer(sender, destination, transfer, 1);
@@ -112,16 +133,29 @@ for (const name of kind === 'webkit' ? ['webkit'] : ['chromium', 'firefox']) {
     test(`${name} hides the addresses in the home network behind names`, { timeout: 60_000 }, async () => {
         const told = [];
         const { sender, destination } = await pair(await contexts(name, name));
-        for (const device of [sender, destination]) device.meddle = (event) => { told.push(event); return kind === 'webkit' ? withAddress(event) : event; };
+        for (const device of [sender, destination])
+            device.meddle = (event) => {
+                told.push(event);
+                return kind === 'webkit' ? withAddress(event) : event;
+            };
         const transfer = newTransfer();
         await answer(destination, sender, transfer, [PIECE]);
         await offer(sender, destination, transfer, 1);
         assert.equal(await sender.page.evaluate(() => window.attempt.opened), true);
         const hosts = told.filter((event) => event.kind === 'candidate').map((event) => event.data.candidate.split(' ')[4]);
         assert.ok(hosts.length > 0);
-        assert.deepEqual(hosts.filter((host) => !host.endsWith('.local')), []);
+        assert.deepEqual(
+            hosts.filter((host) => !host.endsWith('.local')),
+            [],
+        );
         const descriptions = told.filter((event) => event.kind !== 'candidate').map((event) => event.data);
-        assert.deepEqual(descriptions.join('\n').match(/\b\d+\.\d+\.\d+\.\d+\b/g).filter((ip) => !['0.0.0.0', '127.0.0.1'].includes(ip)), []);
+        assert.deepEqual(
+            descriptions
+                .join('\n')
+                .match(/\b\d+\.\d+\.\d+\.\d+\b/g)
+                .filter((ip) => !['0.0.0.0', '127.0.0.1'].includes(ip)),
+            [],
+        );
     });
 }
 
@@ -134,12 +168,21 @@ test('300 MB: how fast, how smooth and in how much memory', { timeout: 300_000, 
     const before = memory();
     let most = 0;
     let watching = true;
-    const watch = (async () => { while (watching) { most = Math.max(most, memory()); await h.sleep(100); } })();
-    await destination.page.evaluate(() => { window.isMeasuring = true; });
+    const watch = (async () => {
+        while (watching) {
+            most = Math.max(most, memory());
+            await h.sleep(100);
+        }
+    })();
+    await destination.page.evaluate(() => {
+        window.isMeasuring = true;
+    });
     const result = await sendAll(sender, sizes, { checks: false });
     watching = false;
     await watch;
-    t.diagnostic(`${kind}: ${JSON.stringify(result)}, destination's longest pause ${Math.round((await heard(destination)).longest)} ms, memory ${before} to ${most} MB`);
+    t.diagnostic(
+        `${kind}: ${JSON.stringify(result)}, destination's longest pause ${Math.round((await heard(destination)).longest)} ms, memory ${before} to ${most} MB`,
+    );
     assert.equal(result.all, true);
 });
 
@@ -150,7 +193,9 @@ function memory() {
         try {
             if (!/WebKit|MiniBrowser|--type=/i.test(fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'))) continue;
             sum += Number(fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/RssAnon:\s+(\d+)/)?.[1] ?? 0);
-        } catch { /* it ended */ }
+        } catch {
+            /* it ended */
+        }
     }
     return Math.round(sum / 1000);
 }
@@ -178,25 +223,37 @@ for (const name of kind === 'webkit' ? ['webkit'] : ['chromium', 'firefox']) {
             const [context] = await contexts(name);
             const device = await devicePage(context, PC.account);
             // It knows both devices by their keys, and one session.
-            await device.page.evaluate(async ({ pkcs8, sign_pub: signPub, id }) => {
-                const { identity } = window;
-                const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(pkcs8), 'Ed25519', false, ['sign']);
-                Object.assign(identity, { id, signKey: key, signPub: Uint8Array.from(atob(signPub.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0)) });
-                const random = crypto.getRandomValues.bind(crypto);
-                crypto.getRandomValues = (bytes) => (bytes.length === 16 ? bytes.fill(3) : random(bytes));
-            }, { ...mine, pkcs8: [...mine.pkcs8] });
+            await device.page.evaluate(
+                async ({ pkcs8, sign_pub: signPub, id }) => {
+                    const { identity } = window;
+                    const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(pkcs8), 'Ed25519', false, ['sign']);
+                    Object.assign(identity, {
+                        id,
+                        signKey: key,
+                        signPub: Uint8Array.from(atob(signPub.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0)),
+                    });
+                    const random = crypto.getRandomValues.bind(crypto);
+                    crypto.getRandomValues = (bytes) => (bytes.length === 16 ? bytes.fill(3) : random(bytes));
+                },
+                { ...mine, pkcs8: [...mine.pkcs8] },
+            );
             device.me = mine;
 
             const megabytes = 256;
             const chunks = megabytes / 4;
             const app = spawn(PEER, [isSender ? 'receive' : 'send', String(megabytes), seed], { stdio: ['pipe', 'pipe', 'inherit'], env: { ADDRESS } });
             t.after(() => app.kill());
-            const ended = new Promise((resolve) => { app.on('close', resolve); });
+            const ended = new Promise((resolve) => {
+                app.on('close', resolve);
+            });
             let report;
             createInterface({ input: app.stdout }).on('line', (line) => {
                 const message = JSON.parse(line);
                 if (!message.kind) report = message;
-                else device.take({ type: 'signal', from: theirs.id, to: mine.id, transfer_id: PC.transfer, ...message }).catch((err) => h.complaints.push(err.message));
+                else
+                    device
+                        .take({ type: 'signal', from: theirs.id, to: mine.id, transfer_id: PC.transfer, ...message })
+                        .catch((err) => h.complaints.push(err.message));
             });
             device.other = { take: async ({ session, kind: what, data, sig }) => app.stdin.write(`${JSON.stringify({ session, kind: what, data, sig })}\n`) };
 
@@ -205,27 +262,36 @@ for (const name of kind === 'webkit' ? ['webkit'] : ['chromium', 'firefox']) {
                 await offer(device, { me: theirs }, PC.transfer, chunks);
                 const sent = await device.page.evaluate(async (count) => {
                     const { attempt } = window;
-                    if (!await attempt.opened) return false;
+                    if (!(await attempt.opened)) return false;
                     for (let chunk = 0; chunk < count; chunk++) await attempt.send(chunk, new Uint8Array(4 << 20).fill(chunk));
                     return attempt.allConfirmed();
                 }, chunks);
                 if (!sent) assert.fail(JSON.stringify(await over(device)));
                 await device.page.evaluate(() => window.attempt.close());
             } else {
-                await device.page.evaluate(({ from, transfer, count }) => {
-                    const begin = () => {
-                        window.attempt = window.direct.answer({
-                            transfer, sender: from, have: [], pieces: Array.from({ length: count }, () => ({ length: 4 << 20 })), isTrusted: () => true, claimSession: window.claimSession, opensWithin: 60_000,
-                            onChunk: (chunk, sealed) => {
-                                window.state.arrived.push(chunk);
-                                if (sealed.length !== 4 << 20 || sealed.some((byte) => byte !== chunk % 256)) window.state.wrong.push(chunk);
-                                window.attempt.got(chunk);
-                            },
-                        });
-                        return window.attempt;
-                    };
-                    if (!begin()) window.direct.addEventListener('offer', begin, { once: true });
-                }, { from: theirs, transfer: PC.transfer, count: chunks });
+                await device.page.evaluate(
+                    ({ from, transfer, count }) => {
+                        const begin = () => {
+                            window.attempt = window.direct.answer({
+                                transfer,
+                                sender: from,
+                                have: [],
+                                pieces: Array.from({ length: count }, () => ({ length: 4 << 20 })),
+                                isTrusted: () => true,
+                                claimSession: window.claimSession,
+                                opensWithin: 60_000,
+                                onChunk: (chunk, sealed) => {
+                                    window.state.arrived.push(chunk);
+                                    if (sealed.length !== 4 << 20 || sealed.some((byte) => byte !== chunk % 256)) window.state.wrong.push(chunk);
+                                    window.attempt.got(chunk);
+                                },
+                            });
+                            return window.attempt;
+                        };
+                        if (!begin()) window.direct.addEventListener('offer', begin, { once: true });
+                    },
+                    { from: theirs, transfer: PC.transfer, count: chunks },
+                );
                 await device.page.waitForFunction(() => window.attempt);
             }
             const { why, confirmed } = await over(device);

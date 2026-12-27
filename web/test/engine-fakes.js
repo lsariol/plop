@@ -10,10 +10,21 @@ export const worker = {};
 
 const none = async () => {};
 const manifest = { v: 1, text: '', tags: [], chunk_size: 4 * 1024 * 1024, files: [{ name: 'film.bin', size: 60e6, type: '' }] };
-const fakes = globalThis.engineFakes = {
+const fakes = (globalThis.engineFakes = {
     'database.js': {
-        cancels: async () => [], allSends: async () => [], saveSend: none, saveSendAndCancel: none, saveCancel: none, removeCancel: none, removeSend: none, clearSends: none,
-        allReceived: async () => [...received.values()], oneReceived: async (id) => received.get(id), piecesHere: async () => pieces, removePieces: none, savePieces: none,
+        cancels: async () => [],
+        allSends: async () => [],
+        saveSend: none,
+        saveSendAndCancel: none,
+        saveCancel: none,
+        removeCancel: none,
+        removeSend: none,
+        clearSends: none,
+        allReceived: async () => [...received.values()],
+        oneReceived: async (id) => received.get(id),
+        piecesHere: async () => pieces,
+        removePieces: none,
+        savePieces: none,
         changeReceived: async (id, change) => {
             const next = change(received.get(id));
             if (next) received.set(id, next);
@@ -23,14 +34,17 @@ const fakes = globalThis.engineFakes = {
     'files.js': {
         FileWorker: class extends EventTarget {
             async open() {}
-            async call(operation, values) { return worker[operation]?.(values) ?? []; }
+            async call(operation, values) {
+                return worker[operation]?.(values) ?? [];
+            }
             stop() {}
         },
-        freeSpace: async () => Infinity, removeFiles: none,
+        freeSpace: async () => Infinity,
+        removeFiles: none,
     },
     'capabilities.js': { capabilities: async () => ({ receive: true }) },
     'opening.js': { openTransfer: async () => ({ manifest, manifestHash: 'A'.repeat(43), contentKey: null }) },
-};
+});
 
 registerHooks({
     load(url, context, next) {
@@ -42,7 +56,7 @@ registerHooks({
 });
 globalThis.window = globalThis;
 delete globalThis.BroadcastChannel; // it would keep the process alive
-Object.defineProperty(navigator, 'locks', { value: { request: async (name, options, hold = options) => hold({}) }, configurable: true });
+Object.defineProperty(navigator, 'locks', { value: { request: async (_name, options, hold = options) => hold({}) }, configurable: true });
 
 (await import('../js/engine/api.js')).setClientName('web/test');
 export const { Outbox } = await import('../js/engine/outbox.js');

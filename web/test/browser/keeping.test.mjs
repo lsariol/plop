@@ -67,7 +67,9 @@ test('whoever removes a phone chooses, and what it kept can be looked at and era
     assert.match(await item(page, 'just here').innerText(), /a\.bin/);
     await item(page, 'just here').getByRole('button', { name: /^Save/ }).waitFor();
     await h.shot(page, 'phone-kept-inbox');
-    await item(page, 'a second').getByRole('button', { name: /^Delete/ }).click();
+    await item(page, 'a second')
+        .getByRole('button', { name: /^Delete/ })
+        .click();
     await page.click('#askYes');
     await item(page, 'a second').waitFor({ state: 'detached' });
     await page.click('#backButton');
@@ -100,14 +102,17 @@ test('added to the same account again, everything is back, and the next removal 
     assert.equal(await files(page), 2);
     await home.pc.do('revoke', { device: again });
     await page.getByText("What was in Plop's Inbox here was erased.").waitFor();
-    await until('nothing left', async () => (await received(page)).length === 0 && await files(page) === 0);
+    await until('nothing left', async () => (await received(page)).length === 0 && (await files(page)) === 0);
 });
 
 test('the sign-in form of a removed device that keeps its Inbox is there at once, and does not move under a finger', async () => {
     const { home, page, id } = await phoneWithOne();
     await page.evaluate(() => {
         const shown = (window.shown = []);
-        const text = (id) => { const e = document.getElementById(id); return e.hidden ? '' : e.textContent.trim(); };
+        const text = (id) => {
+            const e = document.getElementById(id);
+            return e.hidden ? '' : e.textContent.trim();
+        };
         new MutationObserver(() => {
             if (document.getElementById('signInView').hidden) return;
             const now = `${text('signInWhy')} ${text('keptText') && !document.getElementById('keptHere').hidden ? text('keptText') : ''}`;
@@ -158,7 +163,7 @@ test('a download that was underway is dropped, not shown', async () => {
     await until('underway', async () => (await received(page)).some((r) => r.state === 'receiving'));
     await home.pc.do('revoke', { device: id, keep: 'yes' });
     await here(page, '1 thing');
-    await until('only what was whole', async () => (await received(page)).length === 1 && await files(page) === 1);
+    await until('only what was whole', async () => (await received(page)).length === 1 && (await files(page)) === 1);
     await page.click('#keptShow');
     await item(page, 'just here').waitFor();
     assert.equal(await page.locator('#inboxList .item').count(), 1);
@@ -224,7 +229,7 @@ test('whoever removed it changes their mind: what stayed is erased once Plop is 
     await home.pc.do('revoke', { device: id });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.getByText("What was in Plop's Inbox here was erased.").waitFor();
-    await until('nothing left', async () => (await received(page)).length === 0 && await files(page) === 0);
+    await until('nothing left', async () => (await received(page)).length === 0 && (await files(page)) === 0);
 });
 
 test('a phone added again keeps what it had, whatever is said about the device it was before', async () => {
@@ -258,7 +263,11 @@ test('a lost answer, then another choice: all that were removed erase', async ()
         const parts = [];
         for await (const part of req) parts.push(part);
         const { cookie, 'plop-client': client } = req.headers;
-        await fetch(`http://127.0.0.1:${h.PORT + 1}${req.url}`, { method: 'POST', body: Buffer.concat(parts), headers: { cookie, 'plop-client': client, 'content-type': 'application/json' } });
+        await fetch(`http://127.0.0.1:${h.PORT + 1}${req.url}`, {
+            method: 'POST',
+            body: Buffer.concat(parts),
+            headers: { cookie, 'plop-client': client, 'content-type': 'application/json' },
+        });
         res.writeHead(502).end();
         return true;
     };
@@ -275,7 +284,9 @@ test('a lost answer, then another choice: all that were removed erase', async ()
 test("a server that doesn't know the choice: it isn't offered, and the text says what happens", async () => {
     const home = await h.household();
     await h.joined(home);
-    h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = ['direct', 'push']; });
+    h.line.onAny = h.changing(['/api/v1/server'], (body) => {
+        body.features = ['direct', 'push'];
+    });
     const desktop = await h.joined(home, { desktop: true });
     await desktop.click('#settingsButton');
     await desktop.getByRole('button', { name: 'Remove iPhone' }).click();

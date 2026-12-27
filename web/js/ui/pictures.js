@@ -39,7 +39,9 @@ async function loadFrame(url) {
                 act();
             };
             video.onerror = done(() => reject(new Error("The browser can't show this video.")));
-            video.onloadeddata = () => { video.currentTime = Math.min(FRAME_AT, (video.duration || 0) / 2); };
+            video.onloadeddata = () => {
+                video.currentTime = Math.min(FRAME_AT, (video.duration || 0) / 2);
+            };
             video.onseeked = done(resolve);
             Object.assign(video, { muted: true, playsInline: true, preload: 'auto', src: url });
             video.load();
@@ -74,13 +76,13 @@ async function draw(file, fit, load = loadPicture) {
     }
 }
 
-const toBlob = (canvas, type, quality) => new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The picture couldn't be made."))), type, quality);
-});
+const toBlob = (canvas, type, quality) =>
+    new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The picture couldn't be made."))), type, quality);
+    });
 
 /** A received picture as PNG, the only kind every clipboard takes. */
-export const toPNG = async (file) =>
-    toBlob(await draw(file, (width, height) => Math.sqrt(LARGEST_COPY / (width * height))), 'image/png');
+export const toPNG = async (file) => toBlob(await draw(file, (width, height) => Math.sqrt(LARGEST_COPY / (width * height))), 'image/png');
 
 export function createPictures({ inbox }) {
     const made = new Map(); // by transfer, the addresses of its small pictures
@@ -93,13 +95,19 @@ export function createPictures({ inbox }) {
         try {
             const kept = await fileOf(id, name);
             if (kept.size > 0) return URL.createObjectURL(new Blob([kept], { type: 'image/jpeg' }));
-        } catch { /* it wasn't made yet */ }
+        } catch {
+            /* it wasn't made yet */
+        }
         const ofVideo = isVideo(file);
         if (!ofVideo && file.size > LARGEST_FILE) return null;
         const give = await (ofVideo ? videoSlot : pictureSlot).take();
         try {
             const full = new Blob([await fileOf(id, file.number)], { type: safeType(file) });
-            const small = await toBlob(await draw(full, (width, height) => SIDE / Math.min(width, height), ofVideo ? loadFrame : loadPicture), 'image/jpeg', 0.8);
+            const small = await toBlob(
+                await draw(full, (width, height) => SIDE / Math.min(width, height), ofVideo ? loadFrame : loadPicture),
+                'image/jpeg',
+                0.8,
+            );
             inbox.keepBeside(id, name, new Uint8Array(await small.arrayBuffer())).catch(() => {}); // it's made again next time
             return URL.createObjectURL(small);
         } catch {

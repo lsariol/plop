@@ -28,7 +28,7 @@ export class Push extends EventTarget {
     }
 
     async start() {
-        this.showsWhat = !await database.get(HIDDEN);
+        this.showsWhat = !(await database.get(HIDDEN));
         this.#settle(isSupported() ? 'unknown' : isApple() && !isInstalled() ? 'install' : 'browser');
     }
 
@@ -76,7 +76,9 @@ export class Push extends EventTarget {
         }
         subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(key, 65) });
         await this.account.call('PUT', '/devices/self/push', {
-            endpoint: subscription.endpoint, p256dh: b64(new Uint8Array(subscription.getKey('p256dh'))), auth: b64(new Uint8Array(subscription.getKey('auth'))),
+            endpoint: subscription.endpoint,
+            p256dh: b64(new Uint8Array(subscription.getKey('p256dh'))),
+            auth: b64(new Uint8Array(subscription.getKey('auth'))),
         });
         await database.set(WANTED, { key, endpoint: subscription.endpoint });
     }

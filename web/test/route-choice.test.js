@@ -45,7 +45,11 @@ test('one slower than the server is given up', () => {
 });
 
 test('a slow one is compared once with a server of unknown speed', () => {
-    for (const [server, stays] of [[MB, true], [2.5 * MB, true], [4 * MB, false]]) {
+    for (const [server, stays] of [
+        [MB, true],
+        [2.5 * MB, true],
+        [4 * MB, false],
+    ]) {
         const line = lineOf(server, 2 * MB);
         line.choice.directOpened();
         const time = line.run(60);

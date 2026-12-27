@@ -33,16 +33,26 @@ const buttons = (place) => place.locator('.buttons button:visible').allInnerText
 const button = (page, words, name) => item(page, words).locator('.buttons').getByText(name, { exact: true });
 const said = (page, words) => page.locator('.toast', { hasText: words }).waitFor();
 const shared = (page) => page.evaluate(() => window.shared);
-const closeSheet = (page, isClosed) => page.evaluate((value) => { window.closeSheet = value; }, isClosed);
-const file = (page, name) => page.locator('#inboxList').getByRole('button', { name: new RegExp(`${name.replace('.', '\\.')}`) }).first();
+const closeSheet = (page, isClosed) =>
+    page.evaluate((value) => {
+        window.closeSheet = value;
+    }, isClosed);
+const file = (page, name) =>
+    page
+        .locator('#inboxList')
+        .getByRole('button', { name: new RegExp(`${name.replace('.', '\\.')}`) })
+        .first();
 const isSelected = (page, words) => page.locator('#selectionText').getByText(words, { exact: true }).waitFor();
 const selectionButton = (page, name) => page.locator('#selection .buttons').getByText(name, { exact: true });
 const besideIt = (page) => page.mouse.click(5, 5);
 
 test('an iPhone saves photos to Photos and other files to Files, says how once, and what came of it', async () => {
     const { page } = await phoneWith((pictures) => [
-        { text: 'three photos', files: pictures }, { text: 'one paper', files: [FILE('letter.pdf')] },
-        { files: [...pictures.slice(0, 2), FILE('mixed.pdf')] }, { text: 'the odd one', files: [FILE('odd.bin')] }, { text: 'only words' },
+        { text: 'three photos', files: pictures },
+        { text: 'one paper', files: [FILE('letter.pdf')] },
+        { files: [...pictures.slice(0, 2), FILE('mixed.pdf')] },
+        { text: 'the odd one', files: [FILE('odd.bin')] },
+        { text: 'only words' },
     ]);
     const mixed = item(page, 'mixed.pdf');
     await button(page, 'three photos', 'Save to Photos').click();
@@ -78,7 +88,9 @@ test('an iPhone saves photos to Photos and other files to Files, says how once, 
 
     // What the sheet doesn't take is a download, which may show a page without a way back.
     let downloads = 0;
-    page.on('download', () => { downloads++; });
+    page.on('download', () => {
+        downloads++;
+    });
     await button(page, 'the odd one', 'Save to Files').click();
     await page.locator('#askText', { hasText: 'close Plop and open it again' }).waitFor();
     await page.locator('#askDialog button[value=no]').click();
@@ -102,17 +114,25 @@ test('text is copied or saved to Notes, and a computer without Notes only copies
     await said(page, 'Done. The text went where you chose.');
     assert.deepEqual([await page.evaluate(() => window.copied), await shared(page)], [['milk and bread'], ['milk and bread']]);
 
-    const { page: computer } = await phoneWith([{ text: 'milk' }, { text: 'a paper', files: [FILE('letter.pdf')] }], { options: { desktop: true }, navigator: {} });
+    const { page: computer } = await phoneWith([{ text: 'milk' }, { text: 'a paper', files: [FILE('letter.pdf')] }], {
+        options: { desktop: true },
+        navigator: {},
+    });
     assert.deepEqual(await buttons(item(computer, 'milk')), ['Copy', 'Tags', 'Delete']);
     assert.equal((await buttons(item(computer, 'a paper')))[0], 'Download');
 });
 
 test('Android saves straight away, and can still share files', async () => {
-    const { page } = await phoneWith((pictures) => [{ text: 'two photos', files: pictures.slice(0, 2) }, { text: 'milk' }], { options: { agent: h.ANDROID }, navigator: {} });
+    const { page } = await phoneWith((pictures) => [{ text: 'two photos', files: pictures.slice(0, 2) }, { text: 'milk' }], {
+        options: { agent: h.ANDROID },
+        navigator: {},
+    });
     assert.deepEqual(await buttons(item(page, 'milk')), ['Copy', 'Save to Notes', 'Tags', 'Delete']);
     assert.deepEqual(await buttons(item(page, 'two photos')), ['Download', 'Copy text', 'Share', 'Tags', 'Delete']);
     const names = [];
-    page.on('download', async (download) => { names.push(download.suggestedFilename()); });
+    page.on('download', async (download) => {
+        names.push(download.suggestedFilename());
+    });
     await button(page, 'two photos', 'Download').click();
     await said(page, 'Downloading 2 photos.');
     await until('both', async () => names.length === 2);
@@ -144,18 +164,27 @@ test('a tap beside an opened picture closes it, and so do Escape and a swipe dow
     await page.keyboard.press('Escape');
     await closed();
     await open();
-    const swipe = (dx, dy) => page.evaluate(([across, down]) => {
-        const target = document.querySelector('#filePreview img');
-        const event = (type, x, y) => {
-            const touch = { identifier: 1, target, clientX: x, clientY: y };
-            const made = new Event(type, { bubbles: true });
-            Object.defineProperties(made, { touches: { value: type === 'touchend' ? [] : [touch] }, changedTouches: { value: [touch] } });
-            target.dispatchEvent(made);
-        };
-        event('touchstart', 100, 200);
-        event('touchend', 100 + across, 200 + down);
-    }, [dx, dy]);
-    for (const [across, down] of [[0, 40], [200, 100], [0, -200]]) await swipe(across, down);
+    const swipe = (dx, dy) =>
+        page.evaluate(
+            ([across, down]) => {
+                const target = document.querySelector('#filePreview img');
+                const event = (type, x, y) => {
+                    const touch = { identifier: 1, target, clientX: x, clientY: y };
+                    const made = new Event(type, { bubbles: true });
+                    Object.defineProperties(made, { touches: { value: type === 'touchend' ? [] : [touch] }, changedTouches: { value: [touch] } });
+                    target.dispatchEvent(made);
+                };
+                event('touchstart', 100, 200);
+                event('touchend', 100 + across, 200 + down);
+            },
+            [dx, dy],
+        );
+    for (const [across, down] of [
+        [0, 40],
+        [200, 100],
+        [0, -200],
+    ])
+        await swipe(across, down);
     await h.sleep(200);
     assert.equal(await dialog.isVisible(), true, 'only a swipe down closes it');
     await swipe(10, 200);
@@ -173,7 +202,10 @@ test('a tap beside an opened picture closes it, and so do Escape and a swipe dow
 
 test('whole things and single files are picked together, and saved together', async () => {
     const { page } = await phoneWith((pictures) => [
-        { text: 'From Sunday', files: [...pictures, FILE('menu.pdf')] }, { text: 'Two papers', files: [FILE('a.pdf'), FILE('b.pdf')] }, { text: 'only words' }, { text: 'stays' },
+        { text: 'From Sunday', files: [...pictures, FILE('menu.pdf')] },
+        { text: 'Two papers', files: [FILE('a.pdf'), FILE('b.pdf')] },
+        { text: 'only words' },
+        { text: 'stays' },
     ]);
     await page.click('#inboxSelect');
     await page.locator('#selectionText', { hasText: 'Tap things, or single photos and files in them.' }).waitFor();
@@ -186,7 +218,12 @@ test('whole things and single files are picked together, and saved together', as
     await item(page, 'only words').locator('.item-text').click();
     await isSelected(page, '1 thing and 3 files selected');
     await item(page, 'From Sunday').locator('.some', { hasText: '2 of 5' }).waitFor();
-    assert.equal(await item(page, 'From Sunday').locator('.pick input').evaluate((box) => box.indeterminate), true);
+    assert.equal(
+        await item(page, 'From Sunday')
+            .locator('.pick input')
+            .evaluate((box) => box.indeterminate),
+        true,
+    );
     assert.equal(await file(page, 'IMG_0.jpg').getAttribute('aria-pressed'), 'true');
     assert.equal(await file(page, 'IMG_1.jpg').getAttribute('aria-pressed'), 'false');
     await h.shot(page, 'phone-select-parts');
@@ -235,7 +272,7 @@ test('deleting one file leaves the rest of what it came with', async () => {
     await selectionButton(page, 'Delete').click();
     await page.click('#askYes');
     await file(page, 'b.pdf').waitFor({ state: 'detached' });
-    await until('its place is free again', async () => await bytes() === before - 5000);
+    await until('its place is free again', async () => (await bytes()) === before - 5000);
     await page.reload();
     await page.locator('#sendView').waitFor();
     await go(page, 'inbox');
@@ -265,7 +302,10 @@ test('deleting one file leaves the rest of what it came with', async () => {
 
 test('a single file is moved to the PC, and only that is deleted here, once the PC has it', async () => {
     const { home, page } = await phoneWith([{ text: 'three papers', tags: ['work'], files: [FILE('a.pdf', 1), FILE('b.pdf', 2), FILE('c.pdf', 3)] }]);
-    h.line.onChunk = (req, res) => { res.writeHead(503, { 'Retry-After': '1' }).end(); return true; };
+    h.line.onChunk = (_req, res) => {
+        res.writeHead(503, { 'Retry-After': '1' }).end();
+        return true;
+    };
     await page.click('#inboxSelect');
     await file(page, 'b.pdf').click();
     await selectionButton(page, 'Move to a PC').click();
@@ -283,7 +323,7 @@ test('a single file is moved to the PC, and only that is deleted here, once the 
     h.line.onChunk = null;
     const [got] = await h.received(home.pc, 1);
     assert.deepEqual([got.files.map(({ name }) => name), got.text ?? '', got.tags], [['b.pdf'], '', ['work']]);
-    await until('it left', async () => await item(page, 'three papers').locator('.file').count() === 2);
+    await until('it left', async () => (await item(page, 'three papers').locator('.file').count()) === 2);
     assert.deepEqual(await item(page, 'three papers').locator('.file-name').allInnerTexts(), ['a.pdf', 'c.pdf']);
     assert.equal((await home.pc.do('received')).received.length, 1, 'only once');
 });
@@ -305,10 +345,18 @@ test('tags are for the whole thing, also when a file of it was picked', async ()
 
 test('what an iPhone can only download has a button each, however often the Inbox is drawn', async () => {
     const { page } = await phoneWith([{ text: 'both', files: [{ ...FILE('odd.mov', 1), type: 'video/quicktime' }, FILE('odd.pdf', 2)] }]);
-    const names = () => item(page, 'both').locator('.buttons button').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')));
-    const expected = ['Save to Files: odd.mov', 'Save to Files: odd.pdf', ...['Copy the text of', 'Tags of', 'Delete'].map((what) => `${what} odd.mov and 1 more`)];
+    const names = () =>
+        item(page, 'both')
+            .locator('.buttons button')
+            .evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')));
+    const expected = [
+        'Save to Files: odd.mov',
+        'Save to Files: odd.pdf',
+        ...['Copy the text of', 'Tags of', 'Delete'].map((what) => `${what} odd.mov and 1 more`),
+    ];
     await until('its buttons', async () => (await names()).length === expected.length);
-    for (let i = 0; i < 3; i++) { // each draws it again
+    for (let i = 0; i < 3; i++) {
+        // each draws it again
         await page.click('#inboxSelect');
         await page.click('#inboxSelect');
     }
@@ -316,9 +364,15 @@ test('what an iPhone can only download has a button each, however often the Inbo
 });
 
 test('a selection with a file that the browser removed says so, and saves the rest', async () => {
-    const { page } = await phoneWith([{ text: 'lost', files: [FILE('a.pdf')] }, { text: 'fine', files: [FILE('b.pdf')] }]);
+    const { page } = await phoneWith([
+        { text: 'lost', files: [FILE('a.pdf')] },
+        { text: 'fine', files: [FILE('b.pdf')] },
+    ]);
     const { id } = (await saved(page)).find(({ text }) => text === 'lost');
-    await page.evaluate(async (name) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('received')).removeEntry(name, { recursive: true }), id);
+    await page.evaluate(
+        async (name) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('received')).removeEntry(name, { recursive: true }),
+        id,
+    );
     await page.reload();
     await page.locator('#sendView').waitFor();
     await go(page, 'inbox');

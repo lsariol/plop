@@ -33,15 +33,17 @@ export function createNotifying({ inbox, push, onDone }) {
         return push.state !== 'off';
     }
 
-    $('notifyYes').addEventListener('click', () => busy($('notifyYes'), async () => {
-        setError($('notifyError'), null);
-        try {
-            if (await turnOn()) finish();
-            else setError($('notifyError'), 'The question was closed without an answer. Try again, or choose “Not now”.');
-        } catch (err) {
-            setError($('notifyError'), problem(err));
-        }
-    }));
+    $('notifyYes').addEventListener('click', () =>
+        busy($('notifyYes'), async () => {
+            setError($('notifyError'), null);
+            try {
+                if (await turnOn()) finish();
+                else setError($('notifyError'), 'The question was closed without an answer. Try again, or choose “Not now”.');
+            } catch (err) {
+                setError($('notifyError'), problem(err));
+            }
+        }),
+    );
     $('notifyNo').addEventListener('click', decline);
 
     return {
@@ -52,7 +54,9 @@ export function createNotifying({ inbox, push, onDone }) {
         begin() {
             step = 'looking';
             setError($('notifyError'), null);
-            setTimeout(() => { if (step === 'looking') finish(); }, PATIENCE);
+            setTimeout(() => {
+                if (step === 'looking') finish();
+            }, PATIENCE);
         },
         /** Whether the step is what to show now. */
         get isDue() {

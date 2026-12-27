@@ -1,5 +1,4 @@
-// Fetches, opens and writes what's received. It's a worker because Safari writes to a website's private
-// files only there, and so the page stays quick.
+// Fetches, opens and writes what's received. A worker, because Safari writes to a website's private files only there.
 
 import { ApiError, getChunk, setClientName } from './api.js';
 import { equal, sha256 } from './bytes.js';
@@ -109,7 +108,7 @@ class Incoming {
     async finish() {
         let right = true;
         for (const [number, { size }] of this.manifest.files.entries()) {
-            right &&= await this.#with(number, (handle) => handle.getSize()) === size;
+            right &&= (await this.#with(number, (handle) => handle.getSize())) === size;
             await this.flush();
         }
         return right;
@@ -157,7 +156,7 @@ const operations = {
     async open({ id, manifest, contentKey, client }) {
         setClientName(client);
         await forget(id);
-        incoming.set(id, new Incoming(id, manifest, contentKey && await Sealer.create(id, contentKey)));
+        incoming.set(id, new Incoming(id, manifest, contentKey && (await Sealer.create(id, contentKey))));
     },
 
     fetch: ({ id, chunk }) => incoming.get(id).fetch(chunk),

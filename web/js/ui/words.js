@@ -2,7 +2,11 @@
 
 import { isPhone, platform } from '../engine/platform.js';
 
-const SIZES = [[1e9, 'GB'], [1e6, 'MB'], [1e3, 'KB']];
+const SIZES = [
+    [1e9, 'GB'],
+    [1e6, 'MB'],
+    [1e3, 'KB'],
+];
 
 /** A size such as "3.1 MB". */
 export function size(bytes) {
@@ -51,7 +55,7 @@ export const presence = (device) => (device.online ? 'Online' : device.push ? 'R
 /** What to call the device this runs on. */
 export const thisDevice = () => (platform() === 'ipados' ? 'This iPad' : isPhone() ? 'This phone' : 'This computer');
 
-export const names = (list) => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
+export const names = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
 const PROBLEMS = {
     unreachable: "Couldn't reach the server. Check your connection and try again.",

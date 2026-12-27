@@ -1,5 +1,4 @@
-// Bringing a send's pieces to where they go: to the server from the start, and straight to the destination once
-// there's a connection, for as long as that's the better way.
+// Brings a send's pieces to where they go: to the server from the start, and straight to the destination while that's the better way.
 
 import { ApiError } from './api.js';
 import { mostSealed } from './content.js';
@@ -87,7 +86,10 @@ export class Carrying {
 
     /** Waits until something is so. Returns false if there's nothing left to do by then. */
     async #until(isSo) {
-        while (!this.#stop.aborted && !this.#isComplete && !isSo()) await new Promise((resolve) => { this.#waiting.push(resolve); });
+        while (!this.#stop.aborted && !this.#isComplete && !isSo())
+            await new Promise((resolve) => {
+                this.#waiting.push(resolve);
+            });
         return !this.#stop.aborted && !this.#isComplete;
     }
 
@@ -166,10 +168,14 @@ export class Carrying {
     #connect() {
         const { send, transfer, connections, destination } = this;
         const left = send.size * (1 - send.progress);
-        const isWorthIt = send.needsDirect || this.#refusal || transfer.problem === 'quota_full' || (left > SMALL && !this.#isEnding && !connections.isSlow(destination));
+        const isWorthIt =
+            send.needsDirect || this.#refusal || transfer.problem === 'quota_full' || (left > SMALL && !this.#isEnding && !connections.isSlow(destination));
         if (send.size <= SMALL || this.#opening || this.#link || !isWorthIt || this.#isComplete || this.#stop.aborted) return;
         const link = connections.offer({
-            transfer: transfer.id, destination, chunks: transfer.pieces.length, needsDirect: send.needsDirect,
+            transfer: transfer.id,
+            destination,
+            chunks: transfer.pieces.length,
+            needsDirect: send.needsDirect,
             onConfirmed: (chunk) => this.#arrived(transfer.pieces[chunk], 'direct'),
             onProgress: (chunk, bytes, total) => {
                 if (this.#link !== link) return;
@@ -179,7 +185,9 @@ export class Carrying {
         });
         if (!link) return;
         this.#opening = link;
-        link.opened.then((isOpen) => { if (isOpen && this.#opening === link) this.#opened(link); });
+        link.opened.then((isOpen) => {
+            if (isOpen && this.#opening === link) this.#opened(link);
+        });
         link.over.then(() => this.#ended(link));
     }
 
@@ -203,7 +211,7 @@ export class Carrying {
     async #carry(link) {
         const isGone = () => link.isOver || link.isLeaving;
         const hasMore = () => this.#choice.way === 'direct' && (this.#missing.length > 0 || this.#uploads.size > 0);
-        while (await link.room(this.largest) && await this.#until(() => isGone() || hasMore())) {
+        while ((await link.room(this.largest)) && (await this.#until(() => isGone() || hasMore()))) {
             if (isGone()) return;
             if (!hasMore()) continue; // the other one took the last piece just now
             const piece = this.#missing.shift() ?? this.#takeBack();
@@ -213,7 +221,8 @@ export class Carrying {
             try {
                 const wasSent = await link.send(chunk, await this.send.seal(piece, this.#stop));
                 if (link.has(chunk)) this.#arrived(piece, 'direct');
-                else if (!wasSent && !link.rules.unconfirmed.has(chunk)) { // else it may have arrived
+                else if (!wasSent && !link.rules.unconfirmed.has(chunk)) {
+                    // else it may have arrived
                     this.send.stopped(chunk, 'direct');
                     this.#putBack(piece);
                 }
@@ -257,10 +266,12 @@ export class Carrying {
 
     #askSoon() {
         this.#mayAsk = false;
-        this.#timers.push(setTimeout(() => {
-            this.#mayAsk = true;
-            this.#wake();
-        }, REPORTS));
+        this.#timers.push(
+            setTimeout(() => {
+                this.#mayAsk = true;
+                this.#wake();
+            }, REPORTS),
+        );
     }
 
     /** Asks which of the pieces that were on their way arrived before a connection ended. The others go again. */
@@ -299,7 +310,8 @@ export class Carrying {
         const link = this.#link;
         const hasMore = this.#missing.length > 0 || this.#uploads.size > 0;
         const isMoving = { server: this.#uploads.size > 0, direct: this.#carried > 0 || (link?.rules.unconfirmed.size ?? 0) > 0 };
-        if (this.#choice.way === 'direct' && !hasMore && this.#carried === 0) this.#choice.pause(); // confirmations may take a while
+        if (this.#choice.way === 'direct' && !hasMore && this.#carried === 0)
+            this.#choice.pause(); // confirmations may take a while
         else this.#choice.look({ moved: { server: send.moved.server, direct: link?.left ?? 0 }, isMoving, left: send.size * (1 - send.progress) });
         if (!link) return;
         if (!hasMore && link.stalled >= LAST_PIECES && !this.#refusal) return this.#finishThroughServer();

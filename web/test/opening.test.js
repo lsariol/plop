@@ -18,10 +18,14 @@ async function transferOf(manifest, { keyNo = to.keyNo, chunks, sealed, signed =
     const contentKey = randomBytes(32);
     const sealedKey = await sealKey(route, to.encPub, contentKey);
     const sealer = await Sealer.create(id, contentKey);
-    const sealedManifest = sealed ?? await sealer.sealJSON('manifest', manifest);
+    const sealedManifest = sealed ?? (await sealer.sealJSON('manifest', manifest));
     const signature = await signTransfer({ ...route, ...signed }, from, sealedKey, sealedManifest);
     return {
-        id, key_no: keyNo, sealed_key: b64(sealedKey), sealed_manifest: b64(sealedManifest), signature: b64(signature),
+        id,
+        key_no: keyNo,
+        sealed_key: b64(sealedKey),
+        sealed_manifest: b64(sealedManifest),
+        signature: b64(signature),
         chunks: chunks ?? piecesOf(manifest).length,
     };
 }
@@ -35,7 +39,7 @@ test('a transfer opens, and names what is wrong with it otherwise', async () => 
 
     await assert.rejects(open(right, { signed: { destination: b64(randomBytes(16)) } }), unfit('invalid_signature'));
     await assert.rejects(openTransfer(account, to, { ...sender, sign_pub: b64(to.signPub) }, await transferOf(right)), unfit('invalid_signature'));
-    await assert.rejects(openTransfer(account, to, sender, { ...await transferOf(right), signature: 'no' }), unfit('invalid_signature'));
+    await assert.rejects(openTransfer(account, to, sender, { ...(await transferOf(right)), signature: 'no' }), unfit('invalid_signature'));
     await assert.rejects(open(right, { keyNo: to.keyNo + 1 }), unfit('cannot_open'));
     await assert.rejects(open(right, { sealed: randomBytes(100) }), unfit('cannot_open'));
     await assert.rejects(open(right, { chunks: 1 }), unfit('invalid_manifest'));
@@ -47,13 +51,31 @@ test('a manifest that breaks a rule is refused', () => {
     assert.deepEqual(readManifest({ ...right, extra: 1 }), { text: 'hi', tags: [], chunk_size: 262144, files: [] });
     assert.equal(readManifest({ ...right, files: Array(1000).fill(file) }).files.length, 1000);
     for (const bad of [
-        null, 'text', {}, { ...right, v: '1' }, { ...right, created_at: undefined }, { ...right, text: '' }, { ...right, text: 7 },
-        { ...right, text: 'é'.repeat(131_073) }, { ...right, chunk_size: 262145 }, { ...right, chunk_size: 131072 }, { ...right, chunk_size: 33554432 },
-        { ...right, tags: 'work' }, { ...right, tags: [''] }, { ...right, tags: ['x'.repeat(51)] }, { ...right, tags: Array(21).fill('a') },
-        { ...right, files: {} }, { ...right, files: [null] }, { ...right, files: [{ size: 1 }] }, { ...right, files: [{ name: 'a', size: -1 }] },
-        { ...right, files: [{ name: 'a', size: 1.5 }] }, { ...right, files: [{ name: 'a', size: 2 ** 53 }] }, { ...right, files: Array(1001).fill(file) },
+        null,
+        'text',
+        {},
+        { ...right, v: '1' },
+        { ...right, created_at: undefined },
+        { ...right, text: '' },
+        { ...right, text: 7 },
+        { ...right, text: 'é'.repeat(131_073) },
+        { ...right, chunk_size: 262145 },
+        { ...right, chunk_size: 131072 },
+        { ...right, chunk_size: 33554432 },
+        { ...right, tags: 'work' },
+        { ...right, tags: [''] },
+        { ...right, tags: ['x'.repeat(51)] },
+        { ...right, tags: Array(21).fill('a') },
+        { ...right, files: {} },
+        { ...right, files: [null] },
+        { ...right, files: [{ size: 1 }] },
+        { ...right, files: [{ name: 'a', size: -1 }] },
+        { ...right, files: [{ name: 'a', size: 1.5 }] },
+        { ...right, files: [{ name: 'a', size: 2 ** 53 }] },
+        { ...right, files: Array(1001).fill(file) },
         { ...right, files: [{ name: 'a', size: Number.MAX_SAFE_INTEGER }] },
-    ]) assert.throws(() => readManifest(bad), unfit('invalid_manifest'), JSON.stringify(bad)?.slice(0, 100));
+    ])
+        assert.throws(() => readManifest(bad), unfit('invalid_manifest'), JSON.stringify(bad)?.slice(0, 100));
     assert.throws(() => readManifest({ ...right, v: 9 }), unfit('unsupported_version'));
 });
 
@@ -68,9 +90,15 @@ test('a chunk opens only to exactly its piece', async () => {
     assert.deepEqual(await openPiece(sealer, place, await seal(await encodePiece(data, false))), data);
 
     const cases = [
-        [concat(byte(0), data.subarray(1)), 'wrong_size'], [concat(byte(0), data, byte(1)), 'wrong_size'], [await encodePiece(concat(data, data), true), 'wrong_size'],
-        [await encodePiece(data.subarray(0, 5000), true), 'wrong_size'], [packed.subarray(0, 50), 'invalid_chunk'], [concat(packed, byte(1, 2, 3)), 'invalid_chunk'],
-        [concat(byte(1), data), 'invalid_chunk'], [concat(byte(7), data), 'unsupported_codec'], [new Uint8Array(0), 'invalid_chunk'],
+        [concat(byte(0), data.subarray(1)), 'wrong_size'],
+        [concat(byte(0), data, byte(1)), 'wrong_size'],
+        [await encodePiece(concat(data, data), true), 'wrong_size'],
+        [await encodePiece(data.subarray(0, 5000), true), 'wrong_size'],
+        [packed.subarray(0, 50), 'invalid_chunk'],
+        [concat(packed, byte(1, 2, 3)), 'invalid_chunk'],
+        [concat(byte(1), data), 'invalid_chunk'],
+        [concat(byte(7), data), 'unsupported_codec'],
+        [new Uint8Array(0), 'invalid_chunk'],
     ];
     for (const [i, [coded, reason]] of cases.entries()) await assert.rejects(openPiece(sealer, place, await seal(coded)), unfit(reason), `case ${i}`);
     await assert.rejects(openPiece(sealer, { ...place, chunk: 1 }, await seal(packed)), unfit('invalid_chunk'));

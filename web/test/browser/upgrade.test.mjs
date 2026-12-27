@@ -6,12 +6,21 @@ import * as h from './harness.mjs';
 before(() => h.setup({ serve: { exe: 'plop-v0.5.0', version: 'v0.5.0' } }));
 after(h.teardown);
 const release = (page) => page.locator('meta[name="plop-version"]').getAttribute('content');
-const within = (promise, what) => Promise.race([promise, h.sleep(h.PATIENCE).then(() => { throw new Error(`${what} took too long`); })]);
+const within = (promise, what) =>
+    Promise.race([
+        promise,
+        h.sleep(h.PATIENCE).then(() => {
+            throw new Error(`${what} took too long`);
+        }),
+    ]);
 
 test('from v0.5.0: by itself, with its draft, its worker, and receiving from then on', async () => {
     const home = await h.household();
     const page = await h.joined(home);
-    await within(page.evaluate(() => navigator.serviceWorker.ready.then(() => null)), 'the old worker');
+    await within(
+        page.evaluate(() => navigator.serviceWorker.ready.then(() => null)),
+        'the old worker',
+    );
     await page.waitForFunction(async () => (await caches.keys()).length > 0);
     const old = await page.evaluate(() => caches.keys());
     await page.fill('#message', 'a draft');
@@ -30,7 +39,9 @@ test('from v0.5.0: by itself, with its draft, its worker, and receiving from the
     }
     let me;
     for (let i = 0; i < 50 && !me?.capabilities.receive; i++) {
-        me = await page.evaluate(async () => (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.6.0' } })).json()).devices.find((d) => d.kind === 'web'));
+        me = await page.evaluate(async () =>
+            (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.6.0' } })).json()).devices.find((d) => d.kind === 'web'),
+        );
         await h.sleep(100);
     }
     assert.equal(me.capabilities.receive, true);

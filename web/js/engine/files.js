@@ -56,15 +56,14 @@ export class FileWorker extends EventTarget {
     }
 }
 
-/**
- * Whether this browser can keep received files. Private windows and older browsers can't. One that's full or
- * slow right now can: that shows, and passes, when something is received.
- */
+/** Whether this browser can keep received files. Private windows can't. One that's full or slow right now can. */
 export async function canKeepFiles() {
     if (!available()) return false;
     const worker = new FileWorker();
     let timer;
-    const patience = new Promise((resolve) => { timer = setTimeout(resolve, PATIENCE, true); });
+    const patience = new Promise((resolve) => {
+        timer = setTimeout(resolve, PATIENCE, true);
+    });
     try {
         return await Promise.race([worker.call('probe'), patience]);
     } catch (err) {
@@ -95,7 +94,9 @@ async function removeQuietly(folder, name) {
             if (err.name === 'NotFoundError') return;
             if (tries === MOST_TRIES) return console.warn(`storage: ${name} is left for the next cleanup`, err);
         }
-        await new Promise((resolve) => { setTimeout(resolve, 100); });
+        await new Promise((resolve) => {
+            setTimeout(resolve, 100);
+        });
     }
 }
 
@@ -112,11 +113,8 @@ export async function removeAllFiles() {
     if (available()) await removeQuietly(await navigator.storage.getDirectory(), FOLDER);
 }
 
-/**
- * How much Plop may still keep here besides the bytes it holds, or infinity where the browser doesn't say.
- * Safari's own count can't be trusted: it includes several times what was written to files that were just open.
- */
+/** How much Plop may still keep here besides the bytes it `held`. Safari's own count can't be trusted: it includes several times what was just written. */
 export async function freeSpace(held) {
-    const { quota, usage } = await navigator.storage.estimate?.() ?? {};
+    const { quota, usage } = (await navigator.storage.estimate?.()) ?? {};
     return quota === undefined ? Infinity : Math.max(0, quota - Math.min(usage, held));
 }

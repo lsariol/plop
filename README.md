@@ -25,6 +25,7 @@ This repository is the server and the web app. The Windows app is
 - Go 1.27.5
 - PostgreSQL 16
 - Docker, to run the test stage or the container
+- Node 22 or newer, to run the web app's tests
 
 ## Getting started
 
@@ -108,6 +109,10 @@ the chosen device has them or they expire, then deletes them.
   delete it there. Clearing the site's data deletes it too.
 - Devices check each other's keys themselves, so the server can't quietly add one of its own to
   what your phone trusts.
+- When a large file goes straight between two of your devices, each one sees the other's IP
+  addresses. The server passes these on so that they can find each other, and doesn't store them.
+  To learn its public address, a device asks Cloudflare's STUN service, which sees that address. No
+  device does either once direct connections are turned off in its settings.
 - With push notifications on, the server asks Apple's, Google's, Mozilla's or Microsoft's push
   service to wake a closed web app. That service sees that the browser was woken, when, and by
   whose server, but not what was sent.
@@ -121,7 +126,8 @@ the chosen device has them or they expire, then deletes them.
 ```bash
 go test -race ./...
 node --test "web/test/*.test.js"   # the web app's encryption, against protocol/vectors
-docker build --target test .   # gofmt, vet and all tests, as before a deploy
+docker build --target test .   # formatting, lints and all tests, as before a deploy
+npx @biomejs/biome@2.6.10 check --write   # formats and lints the web app's code
 ```
 
 Database tests run when `TEST_DATABASE_URL` points at a throwaway Postgres database; they

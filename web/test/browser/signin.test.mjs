@@ -2,15 +2,20 @@ import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from './harness.mjs';
 
-const { kind } = h;
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     assert.deepEqual(h.complaints, []);
     for (const c of h.browser.contexts()) await c.close();
 });
-const digits = (page, id) => page.locator(id).filter({ hasText: /\d{3} \d{3}/ }).textContent();
+const digits = (page, id) =>
+    page
+        .locator(id)
+        .filter({ hasText: /\d{3} \d{3}/ })
+        .textContent();
 
 test('create an account with an invite: the first device', async () => {
     const page = await h.phone({ desktop: true, agent: undefined });
@@ -145,7 +150,10 @@ test('the numbers differ: not added, and signing in again works', async () => {
     await page.click('#waitingDiffer');
     await page.locator('#signInWhy', { hasText: "This device wasn't added." }).waitFor();
     await h.shot(page, 'phone-not-added');
-    assert.equal((await home.pc.do('devices')).some((d) => d.state === 'pending'), false);
+    assert.equal(
+        (await home.pc.do('devices')).some((d) => d.state === 'pending'),
+        false,
+    );
     id = await signIn();
     // turned away by the PC without comparing
     await home.pc.do('reject', { device: id });
@@ -246,14 +254,17 @@ test('a browser that signed out returns without a new approval', async () => {
 test('a session without keys signs out', async () => {
     const home = await h.household();
     const page = await h.joined(home);
-    await page.evaluate(() => new Promise((r) => {
-        const open = indexedDB.open('plop');
-        open.onsuccess = () => {
-            const t = open.result.transaction('values', 'readwrite');
-            t.objectStore('values').delete('keys');
-            t.oncomplete = r;
-        };
-    }));
+    await page.evaluate(
+        () =>
+            new Promise((r) => {
+                const open = indexedDB.open('plop');
+                open.onsuccess = () => {
+                    const t = open.result.transaction('values', 'readwrite');
+                    t.objectStore('values').delete('keys');
+                    t.oncomplete = r;
+                };
+            }),
+    );
     await page.reload();
     await page.locator('#signInView').waitFor();
     await h.sleep(500);
@@ -261,7 +272,17 @@ test('a session without keys signs out', async () => {
     assert.equal(cookies.length, 0);
 });
 
-const own = (page) => page.evaluate(() => new Promise((r) => { const o = indexedDB.open('plop'); o.onsuccess = () => { o.result.transaction('values').objectStore('values').get('keys').onsuccess = (e) => r(btoa(String.fromCharCode(...e.target.result.signPub))); }; }));
+const own = (page) =>
+    page.evaluate(
+        () =>
+            new Promise((r) => {
+                const o = indexedDB.open('plop');
+                o.onsuccess = () => {
+                    o.result.transaction('values').objectStore('values').get('keys').onsuccess = (e) =>
+                        r(btoa(String.fromCharCode(...e.target.result.signPub)));
+                };
+            }),
+    );
 const signInWith = async (page, home, password = home.password) => {
     await page.fill('#username', home.username);
     await page.fill('#password', password);
@@ -302,7 +323,11 @@ test('the account was reset, and this browser comes back first with old statemen
     await page.click('#signOut');
     const code = h.resetCode(home.username);
     // someone sets the password with the code but registers no device
-    await fetch(h.ORIGIN + '/api/v1/auth/reset', { method: 'POST', headers: { 'Plop-Client': 'desktop/0.1.0', 'Content-Type': 'application/json' }, body: JSON.stringify({ username: home.username, code, password: 'after the reset', transport: 'bearer' }) });
+    await fetch(h.ORIGIN + '/api/v1/auth/reset', {
+        method: 'POST',
+        headers: { 'Plop-Client': 'desktop/0.1.0', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: home.username, code, password: 'after the reset', transport: 'bearer' }),
+    });
     await signInWith(page, home, 'after the reset');
     await page.locator('#settingsView, #sendView').locator('visible=true').first().waitFor();
     await page.locator('#deviceList li').first().waitFor({ state: 'attached' });
@@ -326,4 +351,3 @@ test('trusted before, and now it joins with a code: asks for another code', asyn
     await page.click('#codeButton');
     await page.locator('#waitingView').waitFor();
 });
-

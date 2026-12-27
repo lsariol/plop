@@ -44,16 +44,30 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     // ─── One item ─────────────────────────────────────────────────────────
 
     /** A button that runs its own `act`, which changes with what the thing still has. */
-    const button = ({ name, label: spoken, kind = 'quiet' }) => el('button', {
-        type: 'button', className: `button small ${kind}`, 'aria-label': spoken, onclick: ({ currentTarget }) => run(currentTarget, currentTarget.act),
-    }, name);
+    const button = ({ name, label: spoken, kind = 'quiet' }) =>
+        el(
+            'button',
+            {
+                type: 'button',
+                className: `button small ${kind}`,
+                'aria-label': spoken,
+                onclick: ({ currentTarget }) => run(currentTarget, currentTarget.act),
+            },
+            name,
+        );
 
     /** Shows what can be done as buttons: {name, act}, with a `key` where two have the same name. What would take fewer things at once can't be pressed. */
     function renderButtons(list, actions) {
-        updateList(list, actions, ({ key, name }) => key ?? name, button, (element, { act, isTooMuch }) => {
-            element.act = act;
-            element.disabled = Boolean(element.isRunning || isTooMuch);
-        });
+        updateList(
+            list,
+            actions,
+            ({ key, name }) => key ?? name,
+            button,
+            (element, { act, isTooMuch }) => {
+                element.act = act;
+                element.disabled = Boolean(element.isRunning || isTooMuch);
+            },
+        );
     }
 
     /** Runs what a button does, and says what came of it. A problem is told in the item, or in the open dialog. */
@@ -74,8 +88,10 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     }
 
     /** A text as it was written, with its web addresses as links. */
-    const linked = (text) => findLinks(text).map((part) => (part.link
-        ? el('a', { href: part.link, target: '_blank', rel: 'noopener noreferrer', dir: 'ltr' }, part.text) : part.text));
+    const linked = (text) =>
+        findLinks(text).map((part) =>
+            part.link ? el('a', { href: part.link, target: '_blank', rel: 'noopener noreferrer', dir: 'ltr' }, part.text) : part.text,
+        );
 
     /** The address, if a message is nothing else. */
     function onlyLink({ text }) {
@@ -83,15 +99,28 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         return rest.length === 0 ? first?.link : null;
     }
 
-    const makeLink = (address) => el('a', { className: 'link-card', href: address, target: '_blank', rel: 'noopener noreferrer' },
-        icon('link'), el('span', { className: 'row-main' }, el('strong', {}, new URL(address).host.replace(/^www\./, '')), el('span', { className: 'address', dir: 'ltr' }, address)));
+    const makeLink = (address) =>
+        el(
+            'a',
+            { className: 'link-card', href: address, target: '_blank', rel: 'noopener noreferrer' },
+            icon('link'),
+            el(
+                'span',
+                { className: 'row-main' },
+                el('strong', {}, new URL(address).host.replace(/^www\./, '')),
+                el('span', { className: 'address', dir: 'ltr' }, address),
+            ),
+        );
 
     /** The message with what's in it to tap. A mark beside it picks it alone, if there's more to pick. */
     function makeText(item) {
         const address = onlyLink(item);
-        return el('div', { className: 'item-message', 'data-part': 'text' },
+        return el(
+            'div',
+            { className: 'item-message', 'data-part': 'text' },
             el('div', { className: 'message-body' }, ...(address ? [makeLink(address)] : makeWords(item))),
-            el('button', { type: 'button', className: 'pick-message', 'aria-label': 'Select the message', hidden: true }, mark()));
+            el('button', { type: 'button', className: 'pick-message', 'aria-label': 'Select the message', hidden: true }, mark()),
+        );
     }
 
     function makeWords(item) {
@@ -107,24 +136,36 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         }
         showShort();
         let isOpen = false;
-        const toggle = el('button', { type: 'button', className: 'link', 'aria-expanded': 'false', onclick: () => {
-            isOpen = !isOpen;
-            if (isOpen) text.replaceChildren(...linked(item.text));
-            else showShort();
-            setText(toggle, isOpen ? 'Show less' : 'Show all');
-            toggle.setAttribute('aria-expanded', isOpen);
-        } }, 'Show all');
+        const toggle = el(
+            'button',
+            {
+                type: 'button',
+                className: 'link',
+                'aria-expanded': 'false',
+                onclick: () => {
+                    isOpen = !isOpen;
+                    if (isOpen) text.replaceChildren(...linked(item.text));
+                    else showShort();
+                    setText(toggle, isOpen ? 'Show less' : 'Show all');
+                    toggle.setAttribute('aria-expanded', isOpen);
+                },
+            },
+            'Show all',
+        );
         return [text, toggle];
     }
 
     /** Small pictures are made only once they come near what's in view. */
-    const inView = new IntersectionObserver((entries) => {
-        for (const { target, isIntersecting } of entries) {
-            if (!isIntersecting) continue;
-            inView.unobserve(target);
-            target.load();
-        }
-    }, { root: $('inboxView'), rootMargin: '400px 0px' });
+    const inView = new IntersectionObserver(
+        (entries) => {
+            for (const { target, isIntersecting } of entries) {
+                if (!isIntersecting) continue;
+                inView.unobserve(target);
+                target.load();
+            }
+        },
+        { root: $('inboxView'), rootMargin: '400px 0px' },
+    );
 
     const mark = () => el('span', { className: 'mark', hidden: true }, icon('check'));
 
@@ -134,13 +175,22 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     /** A photo, or a video with a play mark on one of its first frames. Without a picture there's its name. */
     function makePicture(item, file) {
         const ofVideo = isVideo(file);
-        const tile = el('button', { type: 'button', className: 'picture', 'data-part': String(file.number), 'aria-label': nameOf(file), onclick: () => openFile(item.id, file) },
-            icon(ofVideo ? 'video' : 'picture'), mark());
+        const tile = el(
+            'button',
+            { type: 'button', className: 'picture', 'data-part': String(file.number), 'aria-label': nameOf(file), onclick: () => openFile(item.id, file) },
+            icon(ofVideo ? 'video' : 'picture'),
+            mark(),
+        );
         tile.load = async () => {
             const url = await pictures.small(item, file);
             if (!tile.isConnected) return;
             if (!url) tile.append(el('bdi', { className: 'picture-name' }, file.name));
-            else tile.replaceChildren(el('img', { src: url, alt: '', draggable: false }), ofVideo ? el('span', { className: 'play' }, icon('play')) : '', tile.querySelector('.mark'));
+            else
+                tile.replaceChildren(
+                    el('img', { src: url, alt: '', draggable: false }),
+                    ofVideo ? el('span', { className: 'play' }, icon('play')) : '',
+                    tile.querySelector('.mark'),
+                );
         };
         inView.observe(tile);
         return el('li', {}, tile);
@@ -148,9 +198,18 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
 
     const makeFile = (item, file) => {
         const ending = file.name.match(ENDING)?.[1];
-        return el('li', {}, el('button', { type: 'button', className: 'file', 'data-part': String(file.number), onclick: () => openFile(item.id, file) },
-            el('span', { className: 'ending', 'aria-hidden': 'true' }, ending?.toUpperCase() ?? icon('file')), el('bdi', { className: 'file-name' }, file.name),
-            el('span', { className: 'size' }, size(file.size)), mark()));
+        return el(
+            'li',
+            {},
+            el(
+                'button',
+                { type: 'button', className: 'file', 'data-part': String(file.number), onclick: () => openFile(item.id, file) },
+                el('span', { className: 'ending', 'aria-hidden': 'true' }, ending?.toUpperCase() ?? icon('file')),
+                el('bdi', { className: 'file-name' }, file.name),
+                el('span', { className: 'size' }, size(file.size)),
+                mark(),
+            ),
+        );
     };
 
     const isVisual = (file) => isPicture(file) || isVideo(file);
@@ -161,19 +220,29 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
             ['pictures', 'Photos and videos', item.files.filter(isVisual), PICTURES, makePicture],
             ['files', 'Files', item.files.filter((file) => !isVisual(file)), FILES, makeFile],
         ];
-        return groups.filter(([, , files]) => files.length > 0).flatMap(([className, label, files, most, make]) => {
-            const list = el('ul', { className, 'aria-label': label }, ...files.slice(0, most).map((file) => make(item, file)));
-            const rest = files.slice(most);
-            if (rest.length === 0) return [list];
-            const more = el('button', { type: 'button', className: 'link', onclick: () => {
-                const added = rest.map((file) => make(item, file));
-                list.append(...added);
-                more.remove();
-                render();
-                added[0].querySelector('button').focus();
-            } }, `Show ${rest.length} more`);
-            return [list, more];
-        });
+        return groups
+            .filter(([, , files]) => files.length > 0)
+            .flatMap(([className, label, files, most, make]) => {
+                const list = el('ul', { className, 'aria-label': label }, ...files.slice(0, most).map((file) => make(item, file)));
+                const rest = files.slice(most);
+                if (rest.length === 0) return [list];
+                const more = el(
+                    'button',
+                    {
+                        type: 'button',
+                        className: 'link',
+                        onclick: () => {
+                            const added = rest.map((file) => make(item, file));
+                            list.append(...added);
+                            more.remove();
+                            render();
+                            added[0].querySelector('button').focus();
+                        },
+                    },
+                    `Show ${rest.length} more`,
+                );
+                return [list, more];
+            });
     }
 
     // ─── Picking things, and parts of them ────────────────────────────────
@@ -206,8 +275,11 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     }
 
     /** What's picked, of which whole things are just themselves. Only what the search shows can be, so nothing is deleted or moved unseen. */
-    const picked = () => matching.filter((item) => selected.has(item.id))
-        .map((item) => (isAllPicked(item) ? item : pick(item, selected.get(item.id)))).filter((item) => item.text || item.files.length > 0);
+    const picked = () =>
+        matching
+            .filter((item) => selected.has(item.id))
+            .map((item) => (isAllPicked(item) ? item : pick(item, selected.get(item.id))))
+            .filter((item) => item.text || item.files.length > 0);
 
     /** Such as "2 things, 1 message and 3 files". */
     function amount(picks) {
@@ -215,7 +287,11 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         const files = some.reduce((sum, item) => sum + item.files.length, 0);
         const texts = some.filter(({ text }) => text).length;
         const whole = picks.length - some.length;
-        return names([whole > 0 && count(whole, 'thing', 'things'), texts > 0 && count(texts, 'message', 'messages'), files > 0 && count(files, 'file', 'files')].filter(Boolean));
+        return names(
+            [whole > 0 && count(whole, 'thing', 'things'), texts > 0 && count(texts, 'message', 'messages'), files > 0 && count(files, 'file', 'files')].filter(
+                Boolean,
+            ),
+        );
     }
 
     function renderPicks(row, item) {
@@ -263,14 +339,16 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         if (partial.some(({ id }) => isMoving(itemOf(id)))) throw new Error('Some of this is being moved to a PC. Wait until that is done, or stop it first.');
         const called = picks.slice(0, NAMED).map((item) => `“${titleOf(item)}”`);
         if (picks.length > NAMED) called.push(`${picks.length - NAMED} more`);
-        const [title, what] = picks.length > 1 ? [`Delete ${amount(picks)}?`, `${names(called)} are`]
-            : [`Delete ${partial.length > 0 && countParts(partial[0].parts) > 1 ? amount(picks) : called[0]}?`, whatItIs(picks[0])];
+        const [title, what] =
+            picks.length > 1
+                ? [`Delete ${amount(picks)}?`, `${names(called)} are`]
+                : [`Delete ${partial.length > 0 && countParts(partial[0].parts) > 1 ? amount(picks) : called[0]}?`, whatItIs(picks[0])];
         const rest = partial.length > 0 ? ' The rest of what came with it stays here.' : '';
         const stays = 'What was saved outside of Plop stays, and so does what is on your other devices.';
-        if (!await ask(title, `${what} deleted from this device for good.${rest} ${stays}`, 'Delete', true)) return;
+        if (!(await ask(title, `${what} deleted from this device for good.${rest} ${stays}`, 'Delete', true))) return;
         await inbox.delete(picks.filter(({ parts }) => !parts).map(({ id }) => id));
         for (const some of partial) {
-            if (!await inbox.deleteParts(some) && itemOf(some.id)) throw new Error('Some of this is being moved to a PC, so it was kept.');
+            if (!(await inbox.deleteParts(some)) && itemOf(some.id)) throw new Error('Some of this is being moved to a PC, so it was kept.');
         }
         announce('Deleted');
         render();
@@ -284,13 +362,23 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
             const place = visible().findIndex((i) => i.id === id);
             return () => refocus($('inboxList').children[Math.min(place, visible().length - 1)]?.querySelector('.buttons button') ?? $('inboxTitle'));
         };
-        const row = el('li', { className: 'card item' },
-            el('div', { className: 'item-head' },
-                el('label', { className: 'pick', hidden: true }, el('input', { type: 'checkbox', onchange: () => toggle(itemOf(id)) }), el('span', { className: 'unseen' }, `Select ${about}`)),
+        const row = el(
+            'li',
+            { className: 'card item' },
+            el(
+                'div',
+                { className: 'item-head' },
+                el(
+                    'label',
+                    { className: 'pick', hidden: true },
+                    el('input', { type: 'checkbox', onchange: () => toggle(itemOf(id)) }),
+                    el('span', { className: 'unseen' }, `Select ${about}`),
+                ),
                 el('p', { className: 'item-from' }, el('bdi', {}, item.senderName)),
                 el('span', { className: 'some', hidden: true }),
                 el('span', { className: 'new', hidden: true }, 'New'),
-                el('time', { className: 'size', dateTime: new Date(item.at).toISOString(), title: when(item.at) }, moment(item.at))),
+                el('time', { className: 'size', dateTime: new Date(item.at).toISOString(), title: when(item.at) }, moment(item.at)),
+            ),
             item.text && makeText(item),
             ...makeFiles(item),
             el('ul', { className: 'item-tags', 'aria-label': 'Tags' }),
@@ -298,22 +386,30 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
             el('p', { className: 'hint moves', hidden: true }),
             el('p', { className: 'hint too-much', hidden: true }, 'This is too much to save at once. With Select you can save it in parts.'),
             el('p', { className: 'error', role: 'alert', hidden: true }),
-            el('div', { className: 'buttons' }));
+            el('div', { className: 'buttons' }),
+        );
         row.dataset.id = id;
         row.addEventListener('click', (event) => onTap(event, id), { capture: true });
         const spoken = { Tags: `Tags of ${about}`, 'Copy text': `Copy the text of ${about}` };
-        row.actionsOf = (now) => [
-            ...handing.ways([now]),
-            ...(account.phase === 'ready' ? [{ name: 'Tags', act: () => editTags(id) }] : []),
-            { name: 'Delete', act: () => remove([now], others()), kind: 'danger' },
-        ].map((action) => ({ ...action, label: spoken[action.name] ?? action.label ?? `${action.name} ${about}` }));
+        row.actionsOf = (now) =>
+            [
+                ...handing.ways([now]),
+                ...(account.phase === 'ready' ? [{ name: 'Tags', act: () => editTags(id) }] : []),
+                { name: 'Delete', act: () => remove([now], others()), kind: 'danger' },
+            ].map((action) => ({ ...action, label: spoken[action.name] ?? action.label ?? `${action.name} ${about}` }));
         return row;
     }
 
     function update(row, item) {
         renderPicks(row, item);
         show(row.querySelector('.new'), (!item.seen || fresh.has(item.id)) && row.querySelector('.some').hidden); // there's room for one of them
-        updateList(row.querySelector('.item-tags'), tags.of(item), ({ id, name, color }) => `${id} ${name} ${color}`, label, () => {});
+        updateList(
+            row.querySelector('.item-tags'),
+            tags.of(item),
+            ({ id, name, color }) => `${id} ${name} ${color}`,
+            label,
+            () => {},
+        );
         const moves = moving.about(item);
         setText(row.querySelector('.moves'), moves);
         show(row.querySelector('.moves'), Boolean(moves));
@@ -343,10 +439,13 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     const editTags = (id) => openTags({ ids: [id], had: tags.of(itemOf(id)), title: 'Tags' });
 
     /** Gives several things more tags. Those they have stay. */
-    const addTags = (picks) => openTags({
-        ids: picks.map(({ id }) => id), had: [], title: `Add tags to ${count(picks.length, 'thing', 'things')}`,
-        note: picks.some(({ parts }) => parts) ? 'A tag is for everything that came together, not for a single file of it.' : '',
-    });
+    const addTags = (picks) =>
+        openTags({
+            ids: picks.map(({ id }) => id),
+            had: [],
+            title: `Add tags to ${count(picks.length, 'thing', 'things')}`,
+            note: picks.some(({ parts }) => parts) ? 'A tag is for everything that came together, not for a single file of it.' : '',
+        });
 
     $('itemTagsForm').addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -422,15 +521,21 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         render();
     });
     $('selectionTags').addEventListener('click', () => addTags(picked()));
-    $('selectionMove').addEventListener('click', () => run($('selectionMove'), async () => {
-        if (await moving.move(movable(), amount(movable())) !== 'yes') return;
-        select(false);
-        $('inboxTitle').focus();
-    }));
-    $('selectionDelete').addEventListener('click', () => run($('selectionDelete'), () => remove(picked(), () => {
-        select(false);
-        $('inboxTitle').focus();
-    })));
+    $('selectionMove').addEventListener('click', () =>
+        run($('selectionMove'), async () => {
+            if ((await moving.move(movable(), amount(movable()))) !== 'yes') return;
+            select(false);
+            $('inboxTitle').focus();
+        }),
+    );
+    $('selectionDelete').addEventListener('click', () =>
+        run($('selectionDelete'), () =>
+            remove(picked(), () => {
+                select(false);
+                $('inboxTitle').focus();
+            }),
+        ),
+    );
 
     $('keptErase').addEventListener('click', () => run($('keptErase'), () => deleteAll(inbox)));
 
@@ -448,9 +553,15 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         renderButtons($('selectionWays'), ways);
         const gone = picks.reduce((sum, item) => sum + handing.countGone(item), 0);
         const isAllGone = gone === picks.reduce((sum, { files }) => sum + files.length, 0);
-        setText($('selectionGone'), `The browser removed ${count(gone, 'file', 'files')} of these, so ${isAllGone ? 'nothing' : 'only the rest'} can be saved.`);
+        setText(
+            $('selectionGone'),
+            `The browser removed ${count(gone, 'file', 'files')} of these, so ${isAllGone ? 'nothing' : 'only the rest'} can be saved.`,
+        );
         show($('selectionGone'), gone > 0);
-        show($('selectionTooMuch'), ways.some(({ isTooMuch }) => isTooMuch));
+        show(
+            $('selectionTooMuch'),
+            ways.some(({ isTooMuch }) => isTooMuch),
+        );
         show($('selectionMove'), canMove());
         $('selectionMove').disabled = movable().length === 0;
         show($('selectionTags'), account.phase === 'ready');
@@ -494,7 +605,11 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         event.preventDefault();
         $('searchWords').blur(); // which puts a phone's keyboard away
     });
-    for (const [id, field] of [['searchTag', 'tag'], ['searchSender', 'sender'], ['searchKind', 'kind']]) {
+    for (const [id, field] of [
+        ['searchTag', 'tag'],
+        ['searchSender', 'sender'],
+        ['searchKind', 'kind'],
+    ]) {
         $(id).addEventListener('change', () => search({ [field]: $(id).value }));
     }
     ['searchClear', 'nothingClear'].forEach((id) => $(id).addEventListener('click', clearSearch));
@@ -503,7 +618,13 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
     function renderFilter(select, options, value) {
         if (document.activeElement !== select || select.value !== value) {
             const all = { key: '', name: select.options[0].text };
-            updateList(select, [all, ...options], ({ key }) => key, ({ key }) => el('option', { value: key }), (option, { name }) => setText(option, name));
+            updateList(
+                select,
+                [all, ...options],
+                ({ key }) => key,
+                ({ key }) => el('option', { value: key }),
+                (option, { name }) => setText(option, name),
+            );
             select.value = value;
         }
         show(select.parentElement, options.length > (value ? 0 : 1));
@@ -576,8 +697,12 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
         show($('inboxComing'), coming.length > 0);
         if (coming.length === 0) return;
         const [item] = coming;
-        setText($('inboxComing'), coming.length === 1
-            ? `On its way: ${titleOf(item)} from ${item.senderName}, ${Math.floor(inbox.progressOf(item).part * 100)}%` : `${count(coming.length, 'thing', 'things')} on their way. Activity shows how far they are.`);
+        setText(
+            $('inboxComing'),
+            coming.length === 1
+                ? `On its way: ${titleOf(item)} from ${item.senderName}, ${Math.floor(inbox.progressOf(item).part * 100)}%`
+                : `${count(coming.length, 'thing', 'things')} on their way. Activity shows how far they are.`,
+        );
     }
 
     function render() {
@@ -619,7 +744,15 @@ export function createInbox({ inbox, panes, account, tags, mover, moving }) {
 /** Empties the Inbox, if that's what the person wants. */
 export async function deleteAll(inbox) {
     const all = inbox.saved.map((item) => item.id);
-    if (!await ask('Delete everything received here?', `Your Inbox on this device is emptied for good: ${count(all.length, 'thing', 'things')}. Your other devices keep what they have.`, 'Delete all', true)) return false;
+    if (
+        !(await ask(
+            'Delete everything received here?',
+            `Your Inbox on this device is emptied for good: ${count(all.length, 'thing', 'things')}. Your other devices keep what they have.`,
+            'Delete all',
+            true,
+        ))
+    )
+        return false;
     await inbox.delete(all);
     return true;
 }

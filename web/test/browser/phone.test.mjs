@@ -2,10 +2,11 @@ import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from './harness.mjs';
 
-const { kind } = h;
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     assert.deepEqual(h.complaints, []);
     for (const c of h.browser.contexts()) await c.close();
@@ -27,14 +28,20 @@ test('iPhone: the icon takes the code along and joins by itself', async () => {
     await page.goto(h.ORIGIN + link);
     await page.getByText('It signs in by itself.').waitFor();
     assert.equal(page.url(), `${h.ORIGIN}/app#${code}`);
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('link[rel=manifest]')].map((l) => l.getAttribute('href'))), ['/static/manifest-setup.json']);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('link[rel=manifest]')].map((l) => l.getAttribute('href'))), [
+        '/static/manifest-setup.json',
+    ]);
     await h.shot(page, 'phone-steps');
     await page.reload();
     await page.getByText('It signs in by itself.').waitFor();
     assert.equal(page.url(), `${h.ORIGIN}/app#${code}`);
     await h.sleep(500);
     // nothing was used up, and the secret never left
-    assert.equal(h.line.requests.some((r) => r.includes('/api/') || r.includes(code) || r.includes(code.split('.')[2])), false, h.line.requests.join('\n'));
+    assert.equal(
+        h.line.requests.some((r) => r.includes('/api/') || r.includes(code) || r.includes(code.split('.')[2])),
+        false,
+        h.line.requests.join('\n'),
+    );
     assert.equal((await home.pc.do('devices')).length, 1);
 
     const app = await icon();
@@ -72,7 +79,9 @@ test('the icon opened without a connection: another try', async () => {
     const app = await icon();
     let away = true;
     let letGo;
-    const isSeen = new Promise((ok) => { letGo = ok; });
+    const isSeen = new Promise((ok) => {
+        letGo = ok;
+    });
     // not with app.route: WebKit's service worker passes it by
     h.line.onAny = async (req) => {
         if (!req.url.endsWith('/auth/join')) return false;
@@ -139,7 +148,10 @@ test('Android: joins at once, then offers installing', async () => {
     await h.shot(page, 'android-install');
     await page.evaluate(() => {
         const event = new Event('beforeinstallprompt');
-        event.prompt = () => { window.prompted = true; return Promise.resolve(); };
+        event.prompt = () => {
+            window.prompted = true;
+            return Promise.resolve();
+        };
         window.dispatchEvent(event);
     });
     await page.getByRole('button', { name: 'Install' }).click();

@@ -28,8 +28,16 @@ export function createTags({ account, inbox, tags }) {
     const colorName = (color) => (color === NO_COLOR ? 'None' : color[0].toUpperCase() + color.slice(1));
     const showColor = () => setText($('tagColorName'), colorName($('tagForm').elements.color.value));
 
-    $('tagColors').replaceChildren(...[NO_COLOR, ...COLORS].map((color) => el('label', { className: 'swatch' },
-        el('input', { type: 'radio', name: 'color', value: color, 'aria-label': colorName(color) }), dot(color === NO_COLOR ? null : color))));
+    $('tagColors').replaceChildren(
+        ...[NO_COLOR, ...COLORS].map((color) =>
+            el(
+                'label',
+                { className: 'swatch' },
+                el('input', { type: 'radio', name: 'color', value: color, 'aria-label': colorName(color) }),
+                dot(color === NO_COLOR ? null : color),
+            ),
+        ),
+    );
     $('tagColors').addEventListener('change', showColor);
 
     function open(tag) {
@@ -62,7 +70,7 @@ export function createTags({ account, inbox, tags }) {
         const id = editing;
         try {
             if (id) await tags.change(id, chosen);
-            const made = id ?? await tags.make(chosen.name, chosen);
+            const made = id ?? (await tags.make(chosen.name, chosen));
             close(made);
         } catch (err) {
             if (err.code !== 'taken' || !id) return setError($('tagError'), problem(err));
@@ -83,8 +91,12 @@ export function createTags({ account, inbox, tags }) {
     async function askToMerge(id, into, why = '') {
         const [tag, other] = [tags.current(id), tags.current(into)];
         if (!tag || !other) return false;
-        const isSure = await ask(`Merge “${tag.name}” into “${other.name}”?`,
-            `${why}“${tag.name}” is gone then. What has it gets “${other.name}” instead: ${everything(id)}. This can't be undone.`, 'Merge', true);
+        const isSure = await ask(
+            `Merge “${tag.name}” into “${other.name}”?`,
+            `${why}“${tag.name}” is gone then. What has it gets “${other.name}” instead: ${everything(id)}. This can't be undone.`,
+            'Merge',
+            true,
+        );
         if (isSure) await tags.merge(id, into);
         return isSure;
     }
@@ -96,16 +108,30 @@ export function createTags({ account, inbox, tags }) {
         $('mergeInto').replaceChildren(...tags.list.filter(({ id }) => id !== tag.id).map(({ id, name }) => el('option', { value: id }, name)));
         openDialog($('mergeDialog'), async (answer) => {
             const into = $('mergeInto').value;
-            if (answer === 'yes') await attempt(async () => { if (await askToMerge(editing, into)) close(into); });
+            if (answer === 'yes')
+                await attempt(async () => {
+                    if (await askToMerge(editing, into)) close(into);
+                });
         });
     });
 
-    $('tagDelete').addEventListener('click', () => attempt(async () => {
-        const tag = tags.current(editing);
-        if (!tag || !await ask(`Delete “${tag.name}”?`, `It's taken off ${everything(tag.id)}. The things themselves stay. This can't be undone.`, 'Delete tag', true)) return;
-        await tags.delete(tag.id);
-        close(null);
-    }));
+    $('tagDelete').addEventListener('click', () =>
+        attempt(async () => {
+            const tag = tags.current(editing);
+            if (
+                !tag ||
+                !(await ask(
+                    `Delete “${tag.name}”?`,
+                    `It's taken off ${everything(tag.id)}. The things themselves stay. This can't be undone.`,
+                    'Delete tag',
+                    true,
+                ))
+            )
+                return;
+            await tags.delete(tag.id);
+            close(null);
+        }),
+    );
 
     async function attempt(act) {
         try {
@@ -122,20 +148,41 @@ export function createTags({ account, inbox, tags }) {
     function render() {
         if (account.phase !== 'ready') return;
         const { list } = tags;
-        setText($('tagsSummary'), list.length === 0 ? 'You have no tags yet. Type one when you send something, or make one here.'
-            : `${count(list.length, 'tag', 'tags')}, the same on all your devices${list.length > 3 ? '' : `: ${names(list.map(({ name }) => name))}`}.`);
+        setText(
+            $('tagsSummary'),
+            list.length === 0
+                ? 'You have no tags yet. Type one when you send something, or make one here.'
+                : `${count(list.length, 'tag', 'tags')}, the same on all your devices${list.length > 3 ? '' : `: ${names(list.map(({ name }) => name))}`}.`,
+        );
         if ($('tagsView').hidden) return;
         const here = counts();
         show($('noTags'), list.length === 0);
-        updateList($('allTags'), list, ({ id }) => id,
-            ({ id }) => el('li', {}, el('button', { type: 'button', className: 'row tag-row', onclick: () => open(tags.current(id)) },
-                dot(null), el('span', { className: 'row-main' }, el('bdi', { className: 'row-title' }), el('span', { className: 'row-text' })), icon('next'))),
+        updateList(
+            $('allTags'),
+            list,
+            ({ id }) => id,
+            ({ id }) =>
+                el(
+                    'li',
+                    {},
+                    el(
+                        'button',
+                        { type: 'button', className: 'row tag-row', onclick: () => open(tags.current(id)) },
+                        dot(null),
+                        el('span', { className: 'row-main' }, el('bdi', { className: 'row-title' }), el('span', { className: 'row-text' })),
+                        icon('next'),
+                    ),
+                ),
             ({ firstChild: button }, { id, name, color, pinned }) => {
                 const n = here.get(id) ?? 0;
                 button.firstChild.className = `dot ${color ?? 'none'}`;
                 setText(button.querySelector('.row-title'), name);
-                setText(button.querySelector('.row-text'), [pinned ? 'Pinned' : '', n > 0 ? `on ${count(n, 'thing', 'things')} here` : ''].filter(Boolean).join(', '));
-            });
+                setText(
+                    button.querySelector('.row-text'),
+                    [pinned ? 'Pinned' : '', n > 0 ? `on ${count(n, 'thing', 'things')} here` : ''].filter(Boolean).join(', '),
+                );
+            },
+        );
     }
 
     /** What the server refused, for the notices: a name another tag has by now, or one tag too many. */
@@ -144,13 +191,38 @@ export function createTags({ account, inbox, tags }) {
             const dismiss = () => tags.dismiss(refusal);
             const [tag, other] = [refusal.id, refusal.other].map((id) => id && tags.current(id));
             if (refusal.why === 'unmerged') {
-                return { key: refusal.key, title: `“${tag?.name ?? refusal.name}” wasn't merged`, text: 'The other tag was deleted on another device first, so everything keeps the one it has.', actions: [['OK', dismiss]] };
+                return {
+                    key: refusal.key,
+                    title: `“${tag?.name ?? refusal.name}” wasn't merged`,
+                    text: 'The other tag was deleted on another device first, so everything keeps the one it has.',
+                    actions: [['OK', dismiss]],
+                };
             }
             if (refusal.why === 'full' || !tag || !other) {
-                return { key: refusal.key, title: `“${refusal.name}” wasn't kept as a tag`, text: refusal.why === 'full' ? 'You have as many tags as an account can have. What has it keeps its name, and it becomes a tag once you delete or merge others.' : 'That name was taken meanwhile.', actions: [['OK', dismiss]] };
+                return {
+                    key: refusal.key,
+                    title: `“${refusal.name}” wasn't kept as a tag`,
+                    text:
+                        refusal.why === 'full'
+                            ? 'You have as many tags as an account can have. What has it keeps its name, and it becomes a tag once you delete or merge others.'
+                            : 'That name was taken meanwhile.',
+                    actions: [['OK', dismiss]],
+                };
             }
-            return { key: refusal.key, title: `“${tag.name}” wasn't renamed`, text: `Another device made a tag called “${other.name}” first. You can merge the two.`, actions: [
-                ['Merge', async () => { if (await askToMerge(tag.id, other.id)) await dismiss(); }], ['Keep both', dismiss]] };
+            return {
+                key: refusal.key,
+                title: `“${tag.name}” wasn't renamed`,
+                text: `Another device made a tag called “${other.name}” first. You can merge the two.`,
+                actions: [
+                    [
+                        'Merge',
+                        async () => {
+                            if (await askToMerge(tag.id, other.id)) await dismiss();
+                        },
+                    ],
+                    ['Keep both', dismiss],
+                ],
+            };
         });
     }
 

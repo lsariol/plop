@@ -64,8 +64,17 @@ class Waiting extends Error {
 }
 
 /** What's kept of a transfer forever, so it's never saved twice. */
-const remembered = ({ id, account, state, reason, answered, sender, keyNo, manifestHash }) =>
-    ({ id, account, state, reason, answered, sender, keyNo, manifestHash, gone: true });
+const remembered = ({ id, account, state, reason, answered, sender, keyNo, manifestHash }) => ({
+    id,
+    account,
+    state,
+    reason,
+    answered,
+    sender,
+    keyNo,
+    manifestHash,
+    gone: true,
+});
 
 /** The hash a receipt names a sealed manifest by, or nothing if it isn't even base64. */
 async function hashOf(sealed) {
@@ -77,13 +86,18 @@ async function hashOf(sealed) {
 }
 
 /** Waits, but not once the signal says stop. */
-const pause = (ms, signal) => new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => {
-        clearTimeout(timer);
-        resolve();
-    }, { once: true });
-});
+const pause = (ms, signal) =>
+    new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener(
+            'abort',
+            () => {
+                clearTimeout(timer);
+                resolve();
+            },
+            { once: true },
+        );
+    });
 
 const inRanges = (ranges) => {
     const chunks = new Set();
@@ -227,10 +241,7 @@ export class Run {
     }
 }
 
-/**
- * Dispatches "change" when something was received, removed or changed state, "progress" while a file
- * comes in, and "arrived" when something was saved.
- */
+/** Dispatches "change" when something was received, removed or changed state, "progress" while a file comes in, and "arrived" once it's saved. */
 export class Inbox extends EventTarget {
     items = []; // newest first, everything that still has something to show
     canReceive = null; // unknown until the browser was tried
@@ -307,7 +318,13 @@ export class Inbox extends EventTarget {
         const isMoving = stage === 'moving' && run.pieces.length > 0;
         return {
             part: run && size > 0 ? Math.min(1, run.bytes / size) : 0,
-            trouble, stage, needsDirect: needsDirect(this.account, bytesToSend(list)), details: run?.details ?? {}, how: run?.how ?? null, isSlow: isMoving && !run.isDirect && this.#lane.isSlow, keptUntil: run?.keptUntil ?? null,
+            trouble,
+            stage,
+            needsDirect: needsDirect(this.account, bytesToSend(list)),
+            details: run?.details ?? {},
+            how: run?.how ?? null,
+            isSlow: isMoving && !run.isDirect && this.#lane.isSlow,
+            keptUntil: run?.keptUntil ?? null,
             pace: isMoving ? run.pace.look(size - run.bytes) : { speed: null, secondsLeft: null },
         };
     }
@@ -335,7 +352,10 @@ export class Inbox extends EventTarget {
         this.#owner = owner;
         const isKept = (r) => !r.gone && (r.state === 'saved' || r.state === 'receiving' || Date.now() - r.at < KEEP_LISTED);
         const all = await database.allReceived();
-        this.items = all.filter((r) => r.account === owner && isKept(r)).sort((a, b) => b.at - a.at).map(asItem);
+        this.items = all
+            .filter((r) => r.account === owner && isKept(r))
+            .sort((a, b) => b.at - a.at)
+            .map(asItem);
         this.changed();
         for (const record of all) {
             // A version from before there was an Inbox leaves these behind. Until somebody signs in, nobody knows whether they may go.
@@ -368,17 +388,19 @@ export class Inbox extends EventTarget {
         const asking = new AbortController();
         this.#asking = asking;
         let release = null;
-        const hold = () => new Promise((resolve) => {
-            clearTimeout(patience);
-            if (this.#asking !== asking) return resolve(); // another tab took over meanwhile
-            this.#asking = null;
-            this.#release = release = resolve;
-            this.#receiving = true;
-            this.#catchUp();
-        });
-        const ask = (options) => navigator.locks.request(LOCK, options, hold).catch(() => {
-            if (release && this.#release === release) this.#stop(); // another tab took the lock
-        });
+        const hold = () =>
+            new Promise((resolve) => {
+                clearTimeout(patience);
+                if (this.#asking !== asking) return resolve(); // another tab took over meanwhile
+                this.#asking = null;
+                this.#release = release = resolve;
+                this.#receiving = true;
+                this.#catchUp();
+            });
+        const ask = (options) =>
+            navigator.locks.request(LOCK, options, hold).catch(() => {
+                if (release && this.#release === release) this.#stop(); // another tab took the lock
+            });
         const patience = setTimeout(() => {
             if (this.#asking !== asking) return;
             asking.abort();
@@ -416,7 +438,7 @@ export class Inbox extends EventTarget {
             for (const { id, state, answered } of all) {
                 if (state === 'receiving' || !answered) this.#work(id);
             }
-            for (let after = ''; ;) {
+            for (let after = ''; ; ) {
                 const { transfers } = await this.account.call('GET', `/transfers?role=destination&state=open,ready${after}`);
                 transfers.toReversed().forEach(({ id }) => this.#work(id));
                 if (transfers.length < 100) return;
@@ -516,10 +538,12 @@ export class Inbox extends EventTarget {
         if (this.#runs.has(id)) return this.#runs.get(id).tell();
         const run = new Run();
         this.#runs.set(id, run);
-        this.#untilOver(id, run).catch((err) => console.error(err)).finally(() => {
-            if (this.#runs.get(id) === run) this.#runs.delete(id);
-            this.changed();
-        });
+        this.#untilOver(id, run)
+            .catch((err) => console.error(err))
+            .finally(() => {
+                if (this.#runs.get(id) === run) this.#runs.delete(id);
+                this.changed();
+            });
     }
 
     /** Works on a transfer until it's over for both sides, for as long as the trouble is one that passes. */
@@ -543,7 +567,7 @@ export class Inbox extends EventTarget {
                 if (!isKnown) console.error(err);
                 if (err.code === 'files_lost') run.checked = false;
                 if (run.progress > before) wait = FIRST_WAIT;
-                run.trouble = isKnown ? err.trouble ?? err.code : 'fault';
+                run.trouble = isKnown ? (err.trouble ?? err.code) : 'fault';
                 run.details = err.details ?? {};
                 run.retryAfter = err.retryAfter ?? 0;
                 if (run.trouble !== 'paused') run.problem = run.trouble;
@@ -593,7 +617,7 @@ export class Inbox extends EventTarget {
         // The last look at who is trusted, just before anything shows up in the Inbox.
         await account.renewTrust();
         await this.#trustedSender(sender);
-        if (!await this.#worker.call('finish', { id })) throw new ApiError('files_lost', 'A received file is gone.');
+        if (!(await this.#worker.call('finish', { id }))) throw new ApiError('files_lost', 'A received file is gone.');
         await this.#worker.call('close', { id });
         const saved = await this.#keep(id, false, run.how);
         if (saved) await this.#answer(saved);
@@ -622,8 +646,8 @@ export class Inbox extends EventTarget {
         }
         if (ENDED.includes(transfer.state)) {
             if (!known) return null;
-            if (transfer.state === 'delivered' && await this.#wasSaved(known, transfer)) await this.#keep(id, true);
-            else if (!await this.#cameToNothing(known, transfer)) await this.#end(id, transfer.state, transfer.reason);
+            if (transfer.state === 'delivered' && (await this.#wasSaved(known, transfer))) await this.#keep(id, true);
+            else if (!(await this.#cameToNothing(known, transfer))) await this.#end(id, transfer.state, transfer.reason);
             return null;
         }
         run.keptUntil = transfer.state === 'ready' ? transfer.expires_at : null;
@@ -658,15 +682,12 @@ export class Inbox extends EventTarget {
         return saved;
     }
 
-    /**
-     * Whether something delivered is all here, and only the record of that was lost, as in a crash. This
-     * device's own receipt proves it had checked everything, and the hashes that the files are still the same.
-     */
+    /** Whether something delivered is all here though its record was lost: this device's own receipt and the files' hashes prove it. */
     async #wasSaved({ id, sender, keyNo, manifestHash, files: list, chunkSize }, { receipt }) {
         const { me, identity } = this.account;
         const route = { account: this.account.id, transfer: id, sender, destination: me, keyNo };
         try {
-            if (!await receiptIsValid(route, identity.signPub, unb64(manifestHash, 32), 'delivered', unb64(receipt, 64))) return false;
+            if (!(await receiptIsValid(route, identity.signPub, unb64(manifestHash, 32), 'delivered', unb64(receipt, 64)))) return false;
         } catch {
             return false; // it isn't even base64
         }
@@ -675,7 +696,7 @@ export class Inbox extends EventTarget {
         const recorded = await database.piecesHere(id);
         if (recorded.length !== countChunks(manifest)) return false;
         await this.#worker.open(id, manifest);
-        const isWhole = (await this.#worker.call('check', { id, recorded })).length === 0 && await this.#worker.call('finish', { id });
+        const isWhole = (await this.#worker.call('check', { id, recorded })).length === 0 && (await this.#worker.call('finish', { id }));
         await this.#worker.call('close', { id });
         return isWhole;
     }
@@ -707,9 +728,23 @@ export class Inbox extends EventTarget {
     #record(sender, transfer, manifestHash, { text, tags, files: list, chunk_size: chunkSize }) {
         const names = safeNames(list.map((f) => f.name));
         return {
-            id: transfer.id, account: this.account.id, state: 'receiving', reason: null, answered: false, seen: false, listed: true, at: Date.now(),
-            sender: sender.id, senderName: sender.name, keyNo: transfer.key_no, manifestHash, text, tags: tags.map(plainText),
-            files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type, modifiedAt: f.modified_at })), size: list.reduce((sum, f) => sum + f.size, 0), chunkSize,
+            id: transfer.id,
+            account: this.account.id,
+            state: 'receiving',
+            reason: null,
+            answered: false,
+            seen: false,
+            listed: true,
+            at: Date.now(),
+            sender: sender.id,
+            senderName: sender.name,
+            keyNo: transfer.key_no,
+            manifestHash,
+            text,
+            tags: tags.map(plainText),
+            files: list.map((f, i) => ({ name: names[i], size: f.size, type: f.type, modifiedAt: f.modified_at })),
+            size: list.reduce((sum, f) => sum + f.size, 0),
+            chunkSize,
         };
     }
 
@@ -734,10 +769,15 @@ export class Inbox extends EventTarget {
         const total = manifest.files.reduce((sum, f) => sum + f.size, 0);
         await this.#makeRoom(total - run.progress);
         run.toKeep.clear();
-        Object.assign(run, { here, fault: null, needsDirect: needsDirect(this.account, bytesToSend(manifest.files)), answer: total > SMALL ? () => this.#connect(id, run, here, sender) : null });
+        Object.assign(run, {
+            here,
+            fault: null,
+            needsDirect: needsDirect(this.account, bytesToSend(manifest.files)),
+            answer: total > SMALL ? () => this.#connect(id, run, here, sender) : null,
+        });
         run.answer?.();
         try {
-            while (!await this.#fetchFromServer(id, run, here));
+            while (!(await this.#fetchFromServer(id, run, here)));
         } finally {
             run.here = run.answer = null;
             run.disconnect();
@@ -800,7 +840,7 @@ export class Inbox extends EventTarget {
     async #count(run, id, manifest) {
         const pieces = piecesOf(manifest);
         const here = new Map(await database.piecesHere(id));
-        const { directBytes = 0 } = await database.oneReceived(id) ?? {};
+        const { directBytes = 0 } = (await database.oneReceived(id)) ?? {};
         Object.assign(run, { pieces, fetchedHere: new Set(here.keys()), directBytes });
         run.progress = [...here.keys()].reduce((sum, chunk) => sum + pieces[chunk].length, 0);
         return here;
@@ -853,7 +893,10 @@ export class Inbox extends EventTarget {
                 }
                 if (rests > 0) await pause(rests, signal);
                 const isDue = batch.bytes >= CHECKPOINT_BYTES || Date.now() - batch.since >= CHECKPOINT_TIME;
-                if (isDue && !run.over) await save().catch((err) => { problem ??= err; });
+                if (isDue && !run.over)
+                    await save().catch((err) => {
+                        problem ??= err;
+                    });
             }
         };
         await Promise.all(Array.from({ length: CHUNKS_AT_ONCE }, work));
@@ -893,12 +936,15 @@ export class Inbox extends EventTarget {
     /** Answers the sender's offer of a direct connection, if one waits. */
     #connect(id, run, here, sender) {
         const link = this.connections.answer({
-            transfer: id, sender, pieces: run.pieces, have: [...here.keys()],
+            transfer: id,
+            sender,
+            pieces: run.pieces,
+            have: [...here.keys()],
             claimSession: (session) => this.#claimSession(id, session),
             onProgress: (chunk, bytes, total) => {
                 if (run.fetchedHere.has(chunk)) return;
                 if (!run.arriving.has(chunk)) run.expect(chunk);
-                run.note(chunk, bytes / total * run.pieces[chunk].length, bytes, run.arriving);
+                run.note(chunk, (bytes / total) * run.pieces[chunk].length, bytes, run.arriving);
                 this.dispatchEvent(new Event('progress'));
             },
             onChunk: (chunk, sealed) => this.#takeIn(id, run, here, link, chunk, sealed),
@@ -922,7 +968,7 @@ export class Inbox extends EventTarget {
         let isNew = false;
         await database.changeReceived(id, (r) => {
             isNew = r?.state === 'receiving' && !r.sessions?.includes(session);
-            return isNew ? { ...r, sessions: [...r.sessions ?? [], session] } : undefined;
+            return isNew ? { ...r, sessions: [...(r.sessions ?? []), session] } : undefined;
         });
         return isNew;
     }
@@ -937,7 +983,9 @@ export class Inbox extends EventTarget {
             if (run.here !== here) return;
             run.arrived(run.pieces[chunk], length);
             run.toKeep.set(chunk, hash);
-            run.keeping ??= this.#keepAll(id, run, here).finally(() => { run.keeping = null; });
+            run.keeping ??= this.#keepAll(id, run, here).finally(() => {
+                run.keeping = null;
+            });
         } catch (err) {
             if (run.here !== here) return;
             // If the sender sealed it wrong, the server's copy tells, unless there can't be one.
@@ -1038,14 +1086,13 @@ export class Inbox extends EventTarget {
 
     /** Records how a transfer ended here, unless it already ended another way. */
     async #end(id, state, reason) {
-        await this.#change(id, (r) => (r?.state === 'receiving' ? { ...r, state, reason, answered: !RESULTS[state], at: Date.now(), how: this.#runs.get(id)?.how } : undefined));
+        await this.#change(id, (r) =>
+            r?.state === 'receiving' ? { ...r, state, reason, answered: !RESULTS[state], at: Date.now(), how: this.#runs.get(id)?.how } : undefined,
+        );
         if (!RESULTS[state]) await this.#worker.call('remove', { id });
     }
 
-    /**
-     * Forgets a transfer whose time ran out before anything of it came. Its sender starts it over, or says there that
-     * it didn't go. Returns whether it was one.
-     */
+    /** Forgets a transfer whose time ran out before anything of it came, since its sender starts it over. Returns whether it was one. */
     async #cameToNothing(known, { id, state, ready_at: readyAt }) {
         if (state !== 'expired' || readyAt || known.paused || (await database.piecesHere(id)).length > 0) return false;
         await this.#change(id, (r) => (r?.state === 'receiving' ? { ...remembered(r), state, answered: true } : undefined));
@@ -1094,15 +1141,12 @@ export class Inbox extends EventTarget {
         this.wake(); // something may have waited for the room
     }
 
-    /**
-     * Deletes some parts of a thing, and the thing if nothing else is left of it. Returns false if that can't be
-     * now: because it's being moved, or for the move that brought these parts elsewhere, because that was stopped.
-     */
+    /** Deletes parts of a thing, and the thing once nothing is left of it. Returns false while that can't be, as during a move. */
     async deleteParts({ id, parts }, move = null) {
         let isAllowed = false;
         const left = await this.#change(id, (r) => {
             isAllowed = r?.state === 'saved' && !r.gone && (move ? r.partMove?.id === move : !isMoving(r));
-            return isAllowed ? without(r, parts) ?? remembered(r) : undefined;
+            return isAllowed ? (without(r, parts) ?? remembered(r)) : undefined;
         });
         if (!isAllowed) return false;
         if (left.gone) await files.removeFiles(id);
@@ -1135,12 +1179,26 @@ export class Inbox extends EventTarget {
 
     /** Something received as the outbox takes it, or null if its files aren't all here. They're read only as they're sent. */
     async contentOf({ id, text, tags, files: list, at }) {
-        const isWhole = await Promise.all(list.map((f) => files.fileOf(id, f.number).then((file) => file.size === f.size, () => false)));
+        const isWhole = await Promise.all(
+            list.map((f) =>
+                files.fileOf(id, f.number).then(
+                    (file) => file.size === f.size,
+                    () => false,
+                ),
+            ),
+        );
         if (isWhole.includes(false)) return null;
-        return { text, tags, files: list.map(({ name, size, type, modifiedAt, number }) => ({
-            name, size, type, lastModified: modifiedAt ? modifiedAt * 1000 : at,
-            slice: (from, to) => ({ arrayBuffer: async () => (await files.fileOf(id, number)).slice(from, to).arrayBuffer() }),
-        })) };
+        return {
+            text,
+            tags,
+            files: list.map(({ name, size, type, modifiedAt, number }) => ({
+                name,
+                size,
+                type,
+                lastModified: modifiedAt ? modifiedAt * 1000 : at,
+                slice: (from, to) => ({ arrayBuffer: async () => (await files.fileOf(id, number)).slice(from, to).arrayBuffer() }),
+            })),
+        };
     }
 
     /** Takes a transfer that's over off the list of what happened. What was received stays. */

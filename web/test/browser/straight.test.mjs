@@ -11,12 +11,17 @@ const test = (name, act) => nodeTest(name, { timeout: 5 * 60_000 }, act);
 
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     h.restore();
     Object.assign(h.line, { rate: 0, down_rate: 0, total: 0, onChunk: null, onAny: null, quiet: false, requests: [] });
     // WebKit writes this itself when the other end closes while something is being sent.
-    assert.deepEqual(h.complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')), []);
+    assert.deepEqual(
+        h.complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')),
+        [],
+    );
     for (const c of h.browser.contexts()) await c.close();
     fs.rmSync('/tmp/files', { recursive: true, force: true });
 });
@@ -30,7 +35,9 @@ const allClosed = (page) => until('the connections to be closed', async () => (a
 /** A film on its way from one page to the other, slowly enough to do something meanwhile. */
 async function underway(from, to, name, { megabytes = 160, part = /[1-9]\d%/ } = {}) {
     const film = fileOf('film.bin', megabytes * MB);
-    await to.evaluate(() => { window.storeDelay = 400; });
+    await to.evaluate(() => {
+        window.storeDelay = 400;
+    });
     await sendTo(from, name, [film]);
     for (const page of [from, to]) await go(page, 'activity').catch(() => {});
     await isDirect(from);
@@ -43,11 +50,17 @@ const openSettings = async (page) => {
     await page.click('#settingsButton');
     await page.locator('#connections').waitFor();
 };
-const hurry = (page) => page.evaluate(() => { window.storeDelay = 0; });
+const hurry = (page) =>
+    page.evaluate(() => {
+        window.storeDelay = 0;
+    });
 
 test('a phone and a laptop send each other files without the server', async () => {
     const { phone, laptop } = await twoBrowsers();
-    for (const [from, to, name, sender, words] of [[phone, laptop, 'Laptop', 'iPhone', 'film.bin'], [laptop, phone, 'iPhone', 'Laptop', 'other.bin']]) {
+    for (const [from, to, name, sender, words] of [
+        [phone, laptop, 'Laptop', 'iPhone', 'film.bin'],
+        [laptop, phone, 'iPhone', 'Laptop', 'other.bin'],
+    ]) {
         Object.assign(h.line, { rate: 2e6, down_rate: 2e6, requests: [] });
         const film = fileOf(words, 90 * MB);
         await sendTo(from, name, [film]);
@@ -71,14 +84,25 @@ test('small things, and a person who does not want it, never cause a connection'
     await sendTo(phone, 'Laptop', [small], 'a few words');
     await go(phone, 'activity');
     await shows(phone, 'small.bin', /Delivered/);
-    assert.deepEqual([await linksOf(phone), await linksOf(laptop)], [{ made: 0, open: 0 }, { made: 0, open: 0 }]);
+    assert.deepEqual(
+        [await linksOf(phone), await linksOf(laptop)],
+        [
+            { made: 0, open: 0 },
+            { made: 0, open: 0 },
+        ],
+    );
 
     await openSettings(laptop);
     assert.equal(await laptop.locator('#allowsDirect').isChecked(), true);
     await h.shot(laptop, 'desktop-connections');
     await laptop.locator('#allowsDirect').uncheck();
-    const capabilities = () => phone.evaluate(async () => (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.7.0' } })).json()).devices.find((d) => d.name === 'Laptop').capabilities.direct);
-    await until('the others to know', async () => await capabilities() === false);
+    const capabilities = () =>
+        phone.evaluate(
+            async () =>
+                (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.7.0' } })).json()).devices.find((d) => d.name === 'Laptop')
+                    .capabilities.direct,
+        );
+    await until('the others to know', async () => (await capabilities()) === false);
     const film = fileOf('film.bin', 30 * MB);
     await sendTo(phone, 'Laptop', [film]);
     await go(phone, 'activity');
@@ -92,43 +116,48 @@ test('small things, and a person who does not want it, never cause a connection'
     await laptop.locator('#connections').waitFor();
     assert.equal(await laptop.locator('#allowsDirect').isChecked(), false);
     await laptop.locator('#allowsDirect').check();
-    await until('the others to know', async () => await capabilities() === true);
+    await until('the others to know', async () => (await capabilities()) === true);
 });
 
-for (const which of ['sender', 'receiver']) test(`turned off by the ${which} in the middle, it goes on through the server`, async () => {
-    const { phone, laptop } = await twoBrowsers();
-    const film = await underway(phone, laptop, 'Laptop');
-    const page = which === 'sender' ? phone : laptop;
-    await openSettings(page);
-    await page.locator('#allowsDirect').uncheck();
-    await Promise.all([phone, laptop].map(allClosed));
-    await page.click('#backButton');
-    await hurry(laptop);
-    await shows(phone, 'film.bin', /Delivered/);
-    assert.ok(await holds(laptop, film));
-    assert.match(await routeOf(phone, 'film.bin'), /directly, .*through your server/);
-    assert.match(await routeOf(laptop, 'film.bin'), /directly, .*through your server/);
-    assert.equal((await linksOf(phone)).made, 1);
-});
+for (const which of ['sender', 'receiver'])
+    test(`turned off by the ${which} in the middle, it goes on through the server`, async () => {
+        const { phone, laptop } = await twoBrowsers();
+        const film = await underway(phone, laptop, 'Laptop');
+        const page = which === 'sender' ? phone : laptop;
+        await openSettings(page);
+        await page.locator('#allowsDirect').uncheck();
+        await Promise.all([phone, laptop].map(allClosed));
+        await page.click('#backButton');
+        await hurry(laptop);
+        await shows(phone, 'film.bin', /Delivered/);
+        assert.ok(await holds(laptop, film));
+        assert.match(await routeOf(phone, 'film.bin'), /directly, .*through your server/);
+        assert.match(await routeOf(laptop, 'film.bin'), /directly, .*through your server/);
+        assert.equal((await linksOf(phone)).made, 1);
+    });
 
-for (const which of ['sender', 'receiver']) test(`a connection that breaks at the ${which} is no error, and little is sent again`, async () => {
-    const { phone, laptop } = await twoBrowsers();
-    const film = await underway(phone, laptop, 'Laptop');
-    await (which === 'sender' ? phone : laptop).evaluate(() => window.breakLinks());
-    await hurry(laptop);
-    await shows(phone, 'film.bin', /Delivered/);
-    assert.ok(await holds(laptop, film));
-    const [send] = await records(phone, 'sends');
-    assert.equal(send.how.problem, null);
-    assert.ok(send.how.repeated <= 18, `${send.how.repeated} parts went again`);
-});
+for (const which of ['sender', 'receiver'])
+    test(`a connection that breaks at the ${which} is no error, and little is sent again`, async () => {
+        const { phone, laptop } = await twoBrowsers();
+        const film = await underway(phone, laptop, 'Laptop');
+        await (which === 'sender' ? phone : laptop).evaluate(() => window.breakLinks());
+        await hurry(laptop);
+        await shows(phone, 'film.bin', /Delivered/);
+        assert.ok(await holds(laptop, film));
+        const [send] = await records(phone, 'sends');
+        assert.equal(send.how.problem, null);
+        assert.ok(send.how.repeated <= 18, `${send.how.repeated} parts went again`);
+    });
 
 test('without a network it goes on directly, and is delivered once the server hears of it', async () => {
     const { phone, laptop } = await twoBrowsers();
     const film = await underway(phone, laptop, 'Laptop');
     h.cut();
     await hurry(laptop);
-    await until('all of it to be there', async () => Object.values(own(await kept(laptop))).includes(film.bytes) && /100%|Waiting/.test(await activity(phone, 'film.bin').innerText()));
+    await until(
+        'all of it to be there',
+        async () => Object.values(own(await kept(laptop))).includes(film.bytes) && /100%|Waiting/.test(await activity(phone, 'film.bin').innerText()),
+    );
     await h.sleep(2_000);
     h.restore();
     for (const page of [phone, laptop]) await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -136,23 +165,24 @@ test('without a network it goes on directly, and is delivered once the server he
     assert.ok(await holds(laptop, film));
 });
 
-for (const which of ['sender', 'receiver']) test(`paused by the ${which}, the connection is closed, and resumed it goes on with what is missing`, async () => {
-    const { phone, laptop } = await twoBrowsers();
-    const film = await underway(phone, laptop, 'Laptop');
-    const page = which === 'sender' ? phone : laptop;
-    await press(page, 'film.bin', 'Pause');
-    await Promise.all([phone, laptop].map(allClosed));
-    await shows(page, 'film.bin', /Paused/);
-    await hurry(laptop);
-    if (which === 'sender') {
-        const { length } = uploads();
-        await h.sleep(3_000);
-        assert.equal(uploads().length, length, 'nothing goes on');
-    }
-    await press(page, 'film.bin', 'Resume');
-    await shows(phone, 'film.bin', /Delivered/);
-    assert.ok(await holds(laptop, film));
-});
+for (const which of ['sender', 'receiver'])
+    test(`paused by the ${which}, the connection is closed, and resumed it goes on with what is missing`, async () => {
+        const { phone, laptop } = await twoBrowsers();
+        const film = await underway(phone, laptop, 'Laptop');
+        const page = which === 'sender' ? phone : laptop;
+        await press(page, 'film.bin', 'Pause');
+        await Promise.all([phone, laptop].map(allClosed));
+        await shows(page, 'film.bin', /Paused/);
+        await hurry(laptop);
+        if (which === 'sender') {
+            const { length } = uploads();
+            await h.sleep(3_000);
+            assert.equal(uploads().length, length, 'nothing goes on');
+        }
+        await press(page, 'film.bin', 'Resume');
+        await shows(phone, 'film.bin', /Delivered/);
+        assert.ok(await holds(laptop, film));
+    });
 
 test('canceled, declined or sent elsewhere, the connection is closed at once and nothing is left', async () => {
     const { home, phone, laptop } = await twoBrowsers();
@@ -168,7 +198,7 @@ test('canceled, declined or sent elsewhere, the connection is closed at once and
         const film = await underway(phone, laptop, 'Laptop', { megabytes: 120 });
         await act();
         const confirm = laptop.getByRole('button', { name: 'Decline', exact: true });
-        if (await laptop.locator('dialog[open]').count() > 0) await confirm.last().click();
+        if ((await laptop.locator('dialog[open]').count()) > 0) await confirm.last().click();
         await Promise.all([phone, laptop].map(allClosed));
         await hurry(laptop);
         await until('nothing of it to be left', async () => Object.keys(own(await kept(laptop))).length === 0);
@@ -201,52 +231,56 @@ test('removed while something comes through the server, a device keeps nothing o
     await until('nothing of it to be left', async () => Object.keys(own(await kept(laptop))).length === 0);
 });
 
-for (const which of ['sender', 'receiver']) test(`the ${which} is closed in the middle`, async () => {
-    const { phone, laptop } = await twoBrowsers();
-    const film = await underway(phone, laptop, 'Laptop');
-    if (which === 'sender') {
-        await phone.goto('about:blank');
-        await shows(laptop, 'film.bin', /Waiting|\d%/);
-        await phone.goto(`${h.ORIGIN}/app`);
-        await phone.locator('#tabs').waitFor();
-        await go(phone, 'activity');
-        await shows(phone, 'film.bin', /Plop was closed/);
-        await shows(laptop, 'film.bin', /Canceled/);
-        return;
-    }
-    await laptop.goto('about:blank');
-    await shows(phone, 'film.bin', /Waiting|On its way|gets it when/);
-    await laptop.goto(`${h.ORIGIN}/app`);
-    await shows(phone, 'film.bin', /Delivered/);
-    assert.ok(await holds(laptop, film));
-    await shows(laptop, 'film.bin', /Received/);
-    assert.match(await routeOf(laptop, 'film.bin'), /directly, .*through your server/);
-});
+for (const which of ['sender', 'receiver'])
+    test(`the ${which} is closed in the middle`, async () => {
+        const { phone, laptop } = await twoBrowsers();
+        const film = await underway(phone, laptop, 'Laptop');
+        if (which === 'sender') {
+            await phone.goto('about:blank');
+            await shows(laptop, 'film.bin', /Waiting|\d%/);
+            await phone.goto(`${h.ORIGIN}/app`);
+            await phone.locator('#tabs').waitFor();
+            await go(phone, 'activity');
+            await shows(phone, 'film.bin', /Plop was closed/);
+            await shows(laptop, 'film.bin', /Canceled/);
+            return;
+        }
+        await laptop.goto('about:blank');
+        await shows(phone, 'film.bin', /Waiting|On its way|gets it when/);
+        await laptop.goto(`${h.ORIGIN}/app`);
+        await shows(phone, 'film.bin', /Delivered/);
+        assert.ok(await holds(laptop, film));
+        await shows(laptop, 'film.bin', /Received/);
+        assert.match(await routeOf(laptop, 'film.bin'), /directly, .*through your server/);
+    });
 
-for (const which of ['sending', 'receiving']) test(`a phone that sleeps in the middle of ${which} goes on when it wakes`, async () => {
-    const { phone, laptop } = await twoBrowsers();
-    const [from, to, name] = which === 'sending' ? [phone, laptop, 'Laptop'] : [laptop, phone, 'iPhone'];
-    const pid = await processOf(phone);
-    const film = await underway(from, to, name);
-    process.kill(pid, 'SIGSTOP');
-    try {
-        await allClosed(laptop);
-        // What the phone misses waits for it on the server.
-        if (which === 'receiving') await shows(laptop, 'film.bin', /Waiting|gets it when/);
-        else await shows(laptop, 'film.bin', /\d%|Waiting/);
-    } finally {
-        process.kill(pid, 'SIGCONT');
-    }
-    await hurry(to);
-    await shows(from, 'film.bin', /Delivered/);
-    assert.ok(await holds(to, film));
-    if (which === 'sending') assert.equal((await records(phone, 'sends'))[0].how.problem, null);
-});
+for (const which of ['sending', 'receiving'])
+    test(`a phone that sleeps in the middle of ${which} goes on when it wakes`, async () => {
+        const { phone, laptop } = await twoBrowsers();
+        const [from, to, name] = which === 'sending' ? [phone, laptop, 'Laptop'] : [laptop, phone, 'iPhone'];
+        const pid = await processOf(phone);
+        const film = await underway(from, to, name);
+        process.kill(pid, 'SIGSTOP');
+        try {
+            await allClosed(laptop);
+            // What the phone misses waits for it on the server.
+            if (which === 'receiving') await shows(laptop, 'film.bin', /Waiting|gets it when/);
+            else await shows(laptop, 'film.bin', /\d%|Waiting/);
+        } finally {
+            process.kill(pid, 'SIGCONT');
+        }
+        await hurry(to);
+        await shows(from, 'film.bin', /Delivered/);
+        assert.ok(await holds(to, film));
+        if (which === 'sending') assert.equal((await records(phone, 'sends'))[0].how.problem, null);
+    });
 
 /** A server whose room is taken up by other things. */
 async function full(req, res) {
     req.resume();
-    await new Promise((ok) => { req.on('end', ok); });
+    await new Promise((ok) => {
+        req.on('end', ok);
+    });
     res.writeHead(507, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { code: 'quota_full', message: 'No.' } }));
     return true;
 }
@@ -282,7 +316,12 @@ test('more than the server keeps waits for a direct connection, and the app says
     await phone.click('#sendButton'); // that PC can't connect directly
     await phone.locator('#composerError', { hasText: /Up to 3\d MB can be sent at once\./ }).waitFor();
     await phone.locator('#destinationList .destination', { hasText: 'Laptop' }).click();
-    await phone.locator('#composerHint', { hasText: /Your server can keep 3\d MB\. This is larger, so it goes straight to “Laptop”, once both devices are connected\. Keep Plop open until it's sent\./ }).waitFor();
+    await phone
+        .locator('#composerHint', {
+            hasText:
+                /Your server can keep 3\d MB\. This is larger, so it goes straight to “Laptop”, once both devices are connected\. Keep Plop open until it's sent\./,
+        })
+        .waitFor();
     await h.shot(phone, 'phone-direct-only', false);
     await phone.click('#sendButton');
     await go(phone, 'activity');
@@ -307,7 +346,9 @@ test('more than the server keeps comes only once there is room for it here', asy
     await shows(phone, 'film.bin', /No room/);
     await shows(laptop, 'film.bin', /Waits for a direct connection to iPhone/);
     assert.deepEqual(own(await kept(phone)), {});
-    await phone.evaluate(() => { navigator.storage.estimate = window.estimate; });
+    await phone.evaluate(() => {
+        navigator.storage.estimate = window.estimate;
+    });
     await activity(phone, 'film.bin').getByRole('button', { name: 'Try now' }).dispatchEvent('click');
     await shows(phone, 'film.bin', /Received/);
     assert.ok(await holds(phone, film));
@@ -322,7 +363,9 @@ test('while it waits, turning direct connections off or on is said and heeded', 
         await page.locator('#allowsDirect').setChecked(isAllowed);
         await page.click('#backButton');
     };
-    await laptop.evaluate(() => { window.storeDelay = 400; });
+    await laptop.evaluate(() => {
+        window.storeDelay = 400;
+    });
     await sendTo(phone, 'Laptop', [film]);
     await go(phone, 'activity');
     await isDirect(phone);
@@ -342,7 +385,9 @@ test('while it waits, turning direct connections off or on is said and heeded', 
 
 test('declined while the sender could not hear it, that shows once it is connected again', async () => {
     const { phone, laptop } = await littleRoom();
-    await laptop.evaluate(() => { navigator.storage.estimate = async () => ({ quota: 100e6, usage: 40e6 }); });
+    await laptop.evaluate(() => {
+        navigator.storage.estimate = async () => ({ quota: 100e6, usage: 40e6 });
+    });
     await sendTo(phone, 'Laptop', [fileOf('film.bin', 60 * MB)]);
     for (const page of [phone, laptop]) await go(page, 'activity').catch(() => {});
     await shows(laptop, 'film.bin', /No room/);
@@ -351,10 +396,12 @@ test('declined while the sender could not hear it, that shows once it is connect
     h.hangUp();
     await press(laptop, 'film.bin', 'Decline');
     await shows(laptop, 'film.bin', /Declined/);
-    await until('the server to know', () => phone.evaluate(async () => {
-        const answer = await fetch('/api/v1/transfers?role=sender', { headers: { 'Plop-Client': 'web/0.9.0' } });
-        return (await answer.json()).transfers[0].state !== 'open';
-    }));
+    await until('the server to know', () =>
+        phone.evaluate(async () => {
+            const answer = await fetch('/api/v1/transfers?role=sender', { headers: { 'Plop-Client': 'web/0.9.0' } });
+            return (await answer.json()).transfers[0].state !== 'open';
+        }),
+    );
     h.line.quiet = false;
     await phone.evaluate(() => window.dispatchEvent(new Event('online')));
     await shows(phone, 'film.bin', /Turned down/);
@@ -363,12 +410,17 @@ test('declined while the sender could not hear it, that shows once it is connect
 test('with a full server, a connection that breaks once ends nothing', async () => {
     const { phone, laptop } = await twoBrowsers();
     h.line.onChunk = full;
-    await laptop.evaluate(() => { window.storeDelay = 300; });
+    await laptop.evaluate(() => {
+        window.storeDelay = 300;
+    });
     const film = fileOf('film.bin', 160 * MB);
     await sendTo(phone, 'Laptop', [film]);
     for (const page of [phone, laptop]) await go(page, 'activity').catch(() => {});
     await shows(phone, 'film.bin', /[5-9]\d%/);
-    await laptop.evaluate(() => { window.breakLinks(); window.storeDelay = 0; });
+    await laptop.evaluate(() => {
+        window.breakLinks();
+        window.storeDelay = 0;
+    });
     await shows(phone, 'film.bin', /Delivered/);
     assert.ok(await holds(laptop, film));
     assert.equal(await routeOf(phone, 'film.bin'), 'Directly to Laptop');

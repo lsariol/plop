@@ -1,5 +1,4 @@
-// Moving received things, or parts of them, to a PC: each is sent like anything else, and deleted here only once
-// the PC's own receipt proves it's there.
+// Moves received things to a PC: each is deleted here only once the PC's own receipt proves it's there.
 
 import { ApiError } from './api.js';
 import { b64, randomBytes } from './bytes.js';
@@ -35,7 +34,9 @@ export class Mover extends EventTarget {
     constructor({ account, inbox, outbox }) {
         super();
         Object.assign(this, { account, inbox, outbox });
-        account.addEventListener('forgotten', () => { this.finished = null; });
+        account.addEventListener('forgotten', () => {
+            this.finished = null;
+        });
         [account, inbox, outbox].forEach((part) => part.addEventListener('change', () => this.#look()));
         setInterval(() => {
             this.#held = null;
@@ -114,7 +115,7 @@ export class Mover extends EventTarget {
             const send = this.sendOf(unit);
             if (unit.parts && isThere(send)) await this.inbox.release(unit, send.record.move); // it was there before it could be stopped
         }
-        if (await this.inbox.setMove(items, move) === 0) throw new ApiError('gone', "That isn't here any more.");
+        if ((await this.inbox.setMove(items, move)) === 0) throw new ApiError('gone', "That isn't here any more.");
     }
 
     /** Leaves everything where it is. What the server has already still goes to the PC if `letGo`. */
@@ -146,10 +147,12 @@ export class Mover extends EventTarget {
     #look() {
         if (this.moving.length + this.#late.length === 0 && !this.#release) return;
         this.#lookAgain = true;
-        this.#looking ??= this.#lookUntilCurrent().catch((err) => console.error(err)).finally(() => {
-            this.#looking = null;
-            if (this.#lookAgain) this.#look();
-        });
+        this.#looking ??= this.#lookUntilCurrent()
+            .catch((err) => console.error(err))
+            .finally(() => {
+                this.#looking = null;
+                if (this.#lookAgain) this.#look();
+            });
     }
 
     async #lookUntilCurrent() {
@@ -186,19 +189,21 @@ export class Mover extends EventTarget {
             this.trouble = 'elsewhere';
             this.#changed();
         }, 1_000);
-        navigator.locks.request(LOCK, async () => {
-            clearTimeout(patience);
-            this.trouble = null;
-            await Promise.all([this.inbox.load(), this.outbox.load()]);
-            this.#asking = false;
-            await new Promise((resolve) => {
-                this.#release = resolve;
-                this.#look();
+        navigator.locks
+            .request(LOCK, async () => {
+                clearTimeout(patience);
+                this.trouble = null;
+                await Promise.all([this.inbox.load(), this.outbox.load()]);
+                this.#asking = false;
+                await new Promise((resolve) => {
+                    this.#release = resolve;
+                    this.#look();
+                });
+            })
+            .catch((err) => {
+                this.#asking = false;
+                console.error(err);
             });
-        }).catch((err) => {
-            this.#asking = false;
-            console.error(err);
-        });
     }
 
     async #step() {
@@ -238,7 +243,7 @@ export class Mover extends EventTarget {
     async #arrived(item, send) {
         const { of, name, id } = item.move;
         this.#held = null;
-        if (!await this.inbox.release(item, send.record.move)) return;
+        if (!(await this.inbox.release(item, send.record.move))) return;
         const hasMore = [...this.moving, ...this.stuck].some(({ move }) => move.id === id);
         if (!hasMore) this.finished = { count: of, name };
     }
@@ -268,7 +273,7 @@ export class Mover extends EventTarget {
             else if (sealed > most) await this.#fail(item, 'too_large');
             else if (isUnreachable(account, device)) this.trouble = 'offline';
             else if (!this.#held && uploads < UPLOADS_AT_ONCE && fits) {
-                if (!await this.#send(item, device)) continue;
+                if (!(await this.#send(item, device))) continue;
                 uploads++;
                 if (isLarge) direct++;
                 else {
@@ -283,7 +288,11 @@ export class Mover extends EventTarget {
         const content = await this.inbox.contentOf(item);
         // Meanwhile it may have been stopped, or its earlier transfer turned out to go on or to have arrived.
         this.#adoptProof(item);
-        if (!this.moving.some((unit) => keyOf(unit) === keyOf(item) && unit.move.id === item.move.id) || !['failed', undefined].includes(this.sendOf(item)?.state)) return false;
+        if (
+            !this.moving.some((unit) => keyOf(unit) === keyOf(item) && unit.move.id === item.move.id) ||
+            !['failed', undefined].includes(this.sendOf(item)?.state)
+        )
+            return false;
         if (!content) {
             await this.#fail(item, 'unreadable');
             return false;

@@ -1,5 +1,4 @@
-// The account's list of tags as this device knows it: what the server said last, with the changes made here
-// that it hasn't answered yet laid over it. Nothing here asks the server or stores anything.
+// The account's tags as this device knows them: the server's last answer, with the changes it hasn't answered yet laid over it.
 
 import { wellFormed } from './bytes.js';
 import { MAX_TAG_LENGTH } from './content.js';
@@ -29,10 +28,7 @@ export const nameKey = (name) => name.toLowerCase();
 
 const byName = (a, b) => a.name.localeCompare(b.name);
 
-/**
- * What's kept of an account's tags. `revision` is the server's, or null before it was asked. `unlisted` are
- * names that things here have, but that got no place in the list.
- */
+/** What's kept of an account's tags. `unlisted` are names that things here have, but that got no place in the list. */
 export const emptyList = (account) => ({ account, revision: null, live: {}, merged: {}, changes: [], refused: [], uses: {}, unlisted: {} });
 
 // ─── What it comes to ─────────────────────────────────────────────────────
@@ -137,8 +133,10 @@ export class TagView {
     suggest(typed) {
         const key = nameKey(typed);
         const place = (tag) => nameKey(tag.name).indexOf(key);
-        return this.list.filter((tag) => place(tag) >= 0)
-            .sort((a, b) => (place(a) > 0) - (place(b) > 0) || this.#useOf(b) - this.#useOf(a)).slice(0, MOST_SUGGESTED);
+        return this.list
+            .filter((tag) => place(tag) >= 0)
+            .sort((a, b) => (place(a) > 0) - (place(b) > 0) || this.#useOf(b) - this.#useOf(a))
+            .slice(0, MOST_SUGGESTED);
     }
 }
 
@@ -162,10 +160,7 @@ export function addUses(state, ids, at = Date.now()) {
 /** Whether the list can take one more. The server may have refused one though there seemed to be room. */
 export const hasRoom = (state, view = new TagView(state)) => view.size < Math.min(MOST_TAGS, state.most ?? MOST_TAGS);
 
-/**
- * What things here keep of their tags when this list is erased: the names as shown, and the IDs if the
- * server knows them all by those names. Else the names are all they'll be found by.
- */
+/** What things keep of their tags when this list is erased: the names, and the IDs if the server knows them all by those names. */
 export function withoutList(state) {
     const view = new TagView(state);
     return ({ tags, tagIds }) => {
@@ -178,10 +173,7 @@ export function withoutList(state) {
 
 // ─── The server's answers ─────────────────────────────────────────────────
 
-/**
- * The changes for the next request. It ends before one about a tag that's only made in it: if that name is
- * taken, the server answers with another tag, and then the change is meant for that one.
- */
+/** The changes for the next request. It ends before one about a tag made in it, since a taken name gets another tag as its answer. */
 export function nextChanges(changes) {
     const made = new Set();
     const isEarly = ({ op, id, into }) => made.has(into) || (op !== 'create' && made.has(id));

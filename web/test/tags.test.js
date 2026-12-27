@@ -29,15 +29,20 @@ test('names are cleaned and compared as the server does it', () => {
         [`${'x'.repeat(49)} y`, 'x'.repeat(49)],
         ['👩‍👧'.repeat(20), [...'👩‍👧'.repeat(20)].slice(0, 50).join('')],
         ['half \ud83d', 'half \ufffd'],
-    ]) assert.equal(cleanName(given), want, JSON.stringify(given));
+    ])
+        assert.equal(cleanName(given), want, JSON.stringify(given));
     assert.equal(nameKey('STRASSE Ünal ΟΔΟΣ'), 'strasse ünal οδος');
 });
 
 test('changes that were not sent yet are laid over what the server said', () => {
     const tags = [live('a', 'Work'), live('b', 'Home'), live('c', 'Car')];
-    const state = listOf(tags,
-        { op: 'create', id: 'd', name: 'Trip', color: 'blue' }, { op: 'change', id: 'a', name: 'Job', pinned: true },
-        { op: 'merge', id: 'b', into: 'd' }, { op: 'delete', id: 'c' });
+    const state = listOf(
+        tags,
+        { op: 'create', id: 'd', name: 'Trip', color: 'blue' },
+        { op: 'change', id: 'a', name: 'Job', pinned: true },
+        { op: 'merge', id: 'b', into: 'd' },
+        { op: 'delete', id: 'c' },
+    );
     assert.deepEqual(names(state), ['Job', 'Trip']);
     assert.equal(nameOf(state, 'b'), 'Trip');
     assert.equal(nameOf(state, 'c'), null);
@@ -52,18 +57,31 @@ test('nothing is laid over that the server would refuse or that comes too late',
     assert.deepEqual(names(listOf(tags, { op: 'change', id: 'a', name: 'WORK' })), ['Home', 'WORK']);
     assert.deepEqual(names(listOf(tags, { op: 'merge', id: 'a', into: 'gone' })), ['Home', 'Work']);
     assert.deepEqual(names(listOf([live('a', 'Work'), merged('b', 'a')], { op: 'merge', id: 'a', into: 'b' })), ['Work']);
-    assert.deepEqual(names(listOf([live('a', 'Work'), merged('b', 'a')], { op: 'change', id: 'b', name: 'Back' }, { op: 'create', id: 'b', name: 'Back' })), ['Work']);
+    assert.deepEqual(names(listOf([live('a', 'Work'), merged('b', 'a')], { op: 'change', id: 'b', name: 'Back' }, { op: 'create', id: 'b', name: 'Back' })), [
+        'Work',
+    ]);
 });
 
 test('a new tag whose name another device was faster with is that one', () => {
-    const state = listOf([live('x', 'work')], { op: 'create', id: 'a', name: 'Work' }, { op: 'change', id: 'a', color: 'red' }, { op: 'merge', id: 'x2', into: 'a' });
+    const state = listOf(
+        [live('x', 'work')],
+        { op: 'create', id: 'a', name: 'Work' },
+        { op: 'change', id: 'a', color: 'red' },
+        { op: 'merge', id: 'x2', into: 'a' },
+    );
     assert.equal(nameOf(state, 'a'), 'work');
     assert.equal(new TagView(state).current('x').color, 'red');
     // The rest waits until it's known which tag it's about.
     const sent = nextChanges(state.changes);
-    assert.deepEqual(sent.map(({ key }) => key), ['k0']);
+    assert.deepEqual(
+        sent.map(({ key }) => key),
+        ['k0'],
+    );
     takeResults(state, sent, [{ tag: live('x', 'work') }]);
-    assert.deepEqual(state.changes, [{ key: 'k1', op: 'change', id: 'x', color: 'red' }, { key: 'k2', op: 'merge', id: 'x2', into: 'x' }]);
+    assert.deepEqual(state.changes, [
+        { key: 'k1', op: 'change', id: 'x', color: 'red' },
+        { key: 'k2', op: 'merge', id: 'x2', into: 'x' },
+    ]);
     assert.equal(nameOf(state, 'a'), 'work');
 });
 
@@ -80,7 +98,10 @@ test('an answer takes away what was sent, and nothing that was added meanwhile',
     const sent = nextChanges(state.changes);
     state.changes.push({ key: 'later', op: 'change', id: 'a', color: 'red' });
     takeResults(state, sent, [{ tag: live('a', 'Job') }]);
-    assert.deepEqual(state.changes.map(({ key }) => key), ['later']);
+    assert.deepEqual(
+        state.changes.map(({ key }) => key),
+        ['later'],
+    );
     assert.deepEqual(new TagView(state).current('a'), { id: 'a', name: 'Job', color: 'red', pinned: false });
     assert.equal(state.revision, 10, 'another change may lie before that answer');
 });
@@ -89,10 +110,16 @@ test('a name that is taken is undone and told; a full list too', () => {
     const state = listOf([live('a', 'Work'), live('b', 'Home')], { op: 'change', id: 'a', name: 'Garden' }, { op: 'create', id: 'c', name: 'One more' });
     takeResults(state, [...state.changes], [{ error: { code: 'conflict' }, tag: live('z', 'garden') }, { error: { code: 'quota_full' } }]);
     assert.deepEqual(names(state), ['garden', 'Home', 'Work']);
-    assert.deepEqual(state.refused, [{ key: 'k0', why: 'taken', id: 'a', name: 'Garden', other: 'z' }, { key: 'k1', why: 'full', name: 'One more' }]);
+    assert.deepEqual(state.refused, [
+        { key: 'k0', why: 'taken', id: 'a', name: 'Garden', other: 'z' },
+        { key: 'k1', why: 'full', name: 'One more' },
+    ]);
     assert.deepEqual(state.changes, []);
     // What has the refused one keeps its name, though it's in no list.
-    assert.deepEqual(new TagView(state).of({ tags: [], tagIds: ['c', 'b'] }).map(({ name }) => name), ['One more', 'Home']);
+    assert.deepEqual(
+        new TagView(state).of({ tags: [], tagIds: ['c', 'b'] }).map(({ name }) => name),
+        ['One more', 'Home'],
+    );
     assert.equal(new TagView(state).findUnlisted('ONE MORE').id, 'c');
     // There seemed to be room, so it isn't tried again before there's more.
     assert.equal(hasRoom(state), false);
@@ -110,16 +137,29 @@ test('a merge into a tag that was deleted meanwhile is told, and changes nothing
 });
 
 test('a server set back to a backup: what it lacks is made again before what waits, and nothing is taken away', () => {
-    const state = listOf([live('a', 'Work', { color: 'red' }), live('b', 'Home', { pinned: true }), live('c', 'Car')], { op: 'create', id: 'd', name: 'Trip' }, { op: 'change', id: 'b', name: 'House' });
+    const state = listOf(
+        [live('a', 'Work', { color: 'red' }), live('b', 'Home', { pinned: true }), live('c', 'Car')],
+        { op: 'create', id: 'd', name: 'Trip' },
+        { op: 'change', id: 'b', name: 'House' },
+    );
     takeList(state, { revision: 4, complete: true, tags: [live('c', 'Old car'), live('e', 'From before')] });
-    assert.deepEqual(state.changes.map(({ key, ...change }) => change), [
-        { op: 'create', id: 'a', name: 'Work', color: 'red', pinned: false }, { op: 'create', id: 'b', name: 'Home', color: null, pinned: true },
-        { op: 'create', id: 'd', name: 'Trip' }, { op: 'change', id: 'b', name: 'House' }]);
+    assert.deepEqual(
+        state.changes.map(({ key, ...change }) => change),
+        [
+            { op: 'create', id: 'a', name: 'Work', color: 'red', pinned: false },
+            { op: 'create', id: 'b', name: 'Home', color: null, pinned: true },
+            { op: 'create', id: 'd', name: 'Trip' },
+            { op: 'change', id: 'b', name: 'House' },
+        ],
+    );
     assert.deepEqual(names(state), ['From before', 'House', 'Old car', 'Trip', 'Work']);
     assert.equal(state.revision, 4);
     // Set back again before it has them: each is still made once.
     takeList(state, { revision: 3, complete: true, tags: [live('c', 'Old car')] });
-    assert.deepEqual(state.changes.map(({ id }) => id), ['e', 'a', 'b', 'd', 'b']);
+    assert.deepEqual(
+        state.changes.map(({ id }) => id),
+        ['e', 'a', 'b', 'd', 'b'],
+    );
     // A complete list that isn't older takes away what it lacks.
     const other = listOf([live('a', 'Work')]);
     takeList(other, { revision: 10, complete: true, tags: [] });
@@ -127,8 +167,12 @@ test('a server set back to a backup: what it lacks is made again before what wai
 });
 
 test('what things keep without the list: names as shown, and IDs only if the server knows them by those names', () => {
-    const state = listOf([live('x', 'work'), live('b', 'Home'), live('c', 'Car'), merged('old', 'b')],
-        { op: 'create', id: 'new', name: 'Trip' }, { op: 'change', id: 'c', name: 'Bus' }, { op: 'merge', id: 'b', into: 'x' });
+    const state = listOf(
+        [live('x', 'work'), live('b', 'Home'), live('c', 'Car'), merged('old', 'b')],
+        { op: 'create', id: 'new', name: 'Trip' },
+        { op: 'change', id: 'c', name: 'Bus' },
+        { op: 'merge', id: 'b', into: 'x' },
+    );
     state.merged.mine = 'x'; // made here, but another device was faster
     state.unlisted.late = { name: 'No room' };
     const keep = withoutList(state);
@@ -139,7 +183,8 @@ test('what things keep without the list: names as shown, and IDs only if the ser
         [['c'], ['Bus'], undefined],
         [['late'], ['No room'], undefined],
         [['gone'], [], []],
-    ]) assert.deepEqual(keep({ tags: ['as it was'], tagIds }), { tags, tagIds: ids }, tagIds.join());
+    ])
+        assert.deepEqual(keep({ tags: ['as it was'], tagIds }), { tags, tagIds: ids }, tagIds.join());
     assert.deepEqual(keep({ tags: ['a name'] }), { tags: ['a name'], tagIds: undefined });
     // Before the server's list was here, IDs from an earlier time can't be judged.
     assert.deepEqual(withoutList(emptyList('me'))({ tags: ['a name'], tagIds: ['a'] }), { tags: ['a name'], tagIds: ['a'] });
@@ -147,7 +192,10 @@ test('what things keep without the list: names as shown, and IDs only if the ser
 
 test('the same name twice on one thing is one tag', () => {
     const view = new TagView(emptyList('me'));
-    assert.deepEqual(view.of({ tags: ['work', 'Work', ' work ', 'home'] }).map(({ name }) => name), ['work', 'home']);
+    assert.deepEqual(
+        view.of({ tags: ['work', 'Work', ' work ', 'home'] }).map(({ name }) => name),
+        ['work', 'home'],
+    );
 });
 
 test('a complete list: merges count before what is missing', () => {
@@ -201,5 +249,8 @@ test('suggestions: names that begin with it first, the most used before others',
 
 test('a color this version does not know counts as none', () => {
     const state = listOf([live('a', 'A', { color: 'magenta' }), live('b', 'B', { color: 'teal' })]);
-    assert.deepEqual(new TagView(state).list.map(({ color }) => color), [null, 'teal']);
+    assert.deepEqual(
+        new TagView(state).list.map(({ color }) => color),
+        [null, 'teal'],
+    );
 });

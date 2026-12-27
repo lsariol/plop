@@ -3,11 +3,26 @@ import { test } from 'node:test';
 
 import { asItem, isMoving, isWhole, keyOf, pick, without } from '../js/engine/parts.js';
 
-const record = { id: 'x', text: 'hello', size: 60, files: [{ name: 'a', size: 10 }, { name: 'b', size: 20 }, { name: 'c', size: 30 }] };
+const record = {
+    id: 'x',
+    text: 'hello',
+    size: 60,
+    files: [
+        { name: 'a', size: 10 },
+        { name: 'b', size: 20 },
+        { name: 'c', size: 30 },
+    ],
+};
 
 test('what was deleted is not shown, and the others keep their numbers', () => {
     const item = asItem(without(record, { text: false, files: [0] }));
-    assert.deepEqual(item.files.map(({ name, number }) => [name, number]), [['b', 1], ['c', 2]]);
+    assert.deepEqual(
+        item.files.map(({ name, number }) => [name, number]),
+        [
+            ['b', 1],
+            ['c', 2],
+        ],
+    );
     assert.equal(item.size, 50);
     assert.equal(item.text, 'hello');
     const less = asItem(without(without(record, { text: false, files: [0] }), { text: true, files: [2] }));
@@ -18,7 +33,14 @@ test('what was deleted is not shown, and the others keep their numbers', () => {
 
 test('a version before this one still finds every file by its place', () => {
     const left = without(record, { text: false, files: [1] });
-    assert.deepEqual(left.files.map(({ name, size }) => [name, size]), [['a', 10], ['Deleted', 0], ['c', 30]]);
+    assert.deepEqual(
+        left.files.map(({ name, size }) => [name, size]),
+        [
+            ['a', 10],
+            ['Deleted', 0],
+            ['c', 30],
+        ],
+    );
     assert.equal(left.size, 40);
 });
 

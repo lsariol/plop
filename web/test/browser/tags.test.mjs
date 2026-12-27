@@ -7,7 +7,9 @@ import { go, item, ownId, records, send, until } from './receive.mjs';
 
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     assert.deepEqual(h.complaints, []);
     h.restore();
@@ -24,7 +26,11 @@ async function make(home, ...tags) {
     return ids;
 }
 /** The names on the server, and what else is said about them. */
-const listed = async (home) => (await home.pc.do('tags')).tags.filter((t) => t.state === 'live').map((t) => [t.name, t.color, t.pinned]).sort();
+const listed = async (home) =>
+    (await home.pc.do('tags')).tags
+        .filter((t) => t.state === 'live')
+        .map((t) => [t.name, t.color, t.pinned])
+        .sort();
 const chips = (page) => page.locator('#tagList button').allInnerTexts();
 const showsChips = (page, ...names) => until(`the tags ${names}`, async () => (await chips(page)).join() === names.join());
 const pressed = (page) => page.locator('#tagList [aria-pressed="true"]').allInnerTexts();
@@ -59,7 +65,13 @@ const waiting = async (page) => (await records(page, 'values')).find((v) => v?.c
 
 test('sending: tags ready to tap, suggestions while typing, and a new one by typing it', async () => {
     const home = await h.household('Desk');
-    await make(home, { name: 'work', color: 'blue', pinned: true }, { name: 'recipes', color: 'orange' }, { name: 'reading' }, { name: 'zebra', color: 'pink' });
+    await make(
+        home,
+        { name: 'work', color: 'blue', pinned: true },
+        { name: 'recipes', color: 'orange' },
+        { name: 'reading' },
+        { name: 'zebra', color: 'pink' },
+    );
     const page = await h.joined(home);
     await showsChips(page, 'work', 'reading', 'recipes');
     assert.equal(await page.locator('#tagList .dot.blue').count(), 1);
@@ -154,7 +166,15 @@ test('the page of tags: making, renaming, coloring, pinning, merging and deletin
     await makeHere(page, '  weekend ');
     await hasRows(page, 'Rezepte', 'weekend');
     await edit(page, 'weekend', { to: 'Weekend', color: 'green', pin: true });
-    await until('the server knows', async () => JSON.stringify(await listed(home)) === JSON.stringify([['Rezepte', null, false], ['Weekend', 'green', true]]));
+    await until(
+        'the server knows',
+        async () =>
+            JSON.stringify(await listed(home)) ===
+            JSON.stringify([
+                ['Rezepte', null, false],
+                ['Weekend', 'green', true],
+            ]),
+    );
     assert.match(await rowOf(page, 'Weekend').innerText(), /Pinned/);
     assert.match(await rowOf(page, 'Rezepte').innerText(), /on 1 thing here/);
     await makeHere(page, 'recipes');
@@ -255,9 +275,14 @@ test('without a connection everything can be changed, survives closing Plop, and
     await hasRows(page, 'office', 'older', 'Trip', 'work');
     h.restore();
     await wake(page);
-    const expected = JSON.stringify([['Trip', 'teal', true], ['office', null, false], ['older', null, false], ['work', null, false]]);
+    const expected = JSON.stringify([
+        ['Trip', 'teal', true],
+        ['office', null, false],
+        ['older', null, false],
+        ['work', null, false],
+    ]);
     await until('the server has it all', async () => JSON.stringify(await listed(home)) === expected);
-    await until('nothing is left to send', async () => await waiting(page) === 0);
+    await until('nothing is left to send', async () => (await waiting(page)) === 0);
     await hasRows(page, 'office', 'older', 'Trip', 'work');
 });
 
@@ -266,9 +291,13 @@ test('a tag made here and elsewhere without a connection is one, and what has it
     const page = await h.joined(home);
     await send(home, await ownId(home), { text: 'a plan' });
     await go(page, 'inbox');
-    await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).waitFor();
+    await item(page, 'a plan')
+        .getByRole('button', { name: /^Tags of/ })
+        .waitFor();
     h.cut();
-    await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).click();
+    await item(page, 'a plan')
+        .getByRole('button', { name: /^Tags of/ })
+        .click();
     await page.fill('#itemTag', 'Ideas');
     await page.click('#itemTagsSave');
     await hasTags(page, 'a plan', 'Ideas');
@@ -294,7 +323,7 @@ test('a rename another device was faster with is undone, and merging the two is 
     h.restore();
     await make(home, { name: 'Office' });
     await wake(page);
-    const notice = page.locator('#notices .card', { hasText: '“work” wasn\'t renamed' });
+    const notice = page.locator('#notices .card', { hasText: "“work” wasn't renamed" });
     await notice.waitFor();
     await hasRows(page, 'Office', 'work');
     await h.shot(page, 'phone-tag-refused');
@@ -339,8 +368,17 @@ test('two tabs: a change is sent once, both show it, and neither undoes the othe
     h.restore();
     const sent = changesSent();
     await Promise.all([wake(page), wake(other)]);
-    await until('the server has both', async () => JSON.stringify(await listed(home)) === JSON.stringify([['one', 'red', false], ['two', 'blue', false], ['work', null, false]]));
-    await until('nothing is left to send', async () => await waiting(page) === 0);
+    await until(
+        'the server has both',
+        async () =>
+            JSON.stringify(await listed(home)) ===
+            JSON.stringify([
+                ['one', 'red', false],
+                ['two', 'blue', false],
+                ['work', null, false],
+            ]),
+    );
+    await until('nothing is left to send', async () => (await waiting(page)) === 0);
     await h.sleep(1000);
     assert.deepEqual(sent.sort(), ['change blue', 'change red', 'create one', 'create two']);
     for (const tab of [page, other]) await hasRows(tab, 'one', 'two', 'work');
@@ -349,7 +387,9 @@ test('two tabs: a change is sent once, both show it, and neither undoes the othe
 test('two tabs that cannot tell each other: each change is still sent once', async () => {
     const home = await h.household('Desk');
     const page = await h.joined(home);
-    await page.context().addInitScript(() => { delete window.BroadcastChannel; });
+    await page.context().addInitScript(() => {
+        delete window.BroadcastChannel;
+    });
     await page.reload();
     const other = await page.context().newPage();
     await other.goto(`${h.ORIGIN}/app`);
@@ -363,7 +403,7 @@ test('two tabs that cannot tell each other: each change is still sent once', asy
     h.restore();
     await Promise.all([wake(page), wake(other)]);
     await until('the server has both', async () => (await listed(home)).length === 2);
-    await until('nothing is left to send', async () => await waiting(page) === 0);
+    await until('nothing is left to send', async () => (await waiting(page)) === 0);
     await h.sleep(1000);
     assert.deepEqual(sent.sort(), ['create one', 'create two']);
 });
@@ -383,14 +423,19 @@ test('a removed phone that keeps its Inbox goes on showing its tags, and another
     await page.locator('#signInWhy').waitFor(); // it moves the button down
     await page.click('#keptShow');
     await hasTags(page, 'a plan', 'office');
-    assert.equal(await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).count(), 0);
+    assert.equal(
+        await item(page, 'a plan')
+            .getByRole('button', { name: /^Tags of/ })
+            .count(),
+        0,
+    );
     assert.ok(!JSON.stringify(await records(page, 'values')).includes('office'));
 
     // It comes back, with its tags.
     await page.click('#backButton');
     await h.joinByPassword(home, page);
     await go(page, 'inbox');
-    await until('its color is back', async () => await item(page, 'a plan').locator('.item-tags .dot.red').count() === 1);
+    await until('its color is back', async () => (await item(page, 'a plan').locator('.item-tags .dot.red').count()) === 1);
 
     // Then somebody else signs in here.
     await page.click('#settingsButton');
@@ -405,8 +450,14 @@ test('a removed phone that keeps its Inbox goes on showing its tags, and another
     await showsChips(page, 'theirs');
     await tagsPage(page);
     await hasRows(page, 'theirs');
-    assert.deepEqual((await listed(home)).map(([name]) => name), ['office']);
-    assert.deepEqual((await listed(next)).map(([name]) => name), ['theirs']);
+    assert.deepEqual(
+        (await listed(home)).map(([name]) => name),
+        ['office'],
+    );
+    assert.deepEqual(
+        (await listed(next)).map(([name]) => name),
+        ['theirs'],
+    );
 });
 
 test('a tag made without a connection stays on what has it, though the phone was removed meanwhile', async () => {
@@ -417,7 +468,9 @@ test('a tag made without a connection stays on what has it, though the phone was
     await go(page, 'inbox');
     await item(page, 'a plan').waitFor();
     h.cut();
-    await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).click();
+    await item(page, 'a plan')
+        .getByRole('button', { name: /^Tags of/ })
+        .click();
     await page.fill('#itemTag', 'ideas');
     await page.click('#itemTagsSave');
     await hasTags(page, 'a plan', 'ideas');
@@ -436,7 +489,9 @@ test('a tag made without a connection stays on what has it, though the phone was
 
 test('a server that has no list yet: tags go on as names, and join the list once there is one', async () => {
     const home = await h.household('Desk');
-    h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = body.features.filter((f) => f !== 'tags'); });
+    h.line.onAny = h.changing(['/api/v1/server'], (body) => {
+        body.features = body.features.filter((f) => f !== 'tags');
+    });
     const page = await h.joined(home);
     h.line.requests.length = 0;
     await page.fill('#message', 'a cake');
@@ -447,7 +502,10 @@ test('a server that has no list yet: tags go on as names, and join the list once
     await send(home, await ownId(home), { text: 'a plan', tags: ['work'] });
     await go(page, 'inbox');
     await hasTags(page, 'a plan', 'work');
-    assert.deepEqual(h.line.requests.filter((r) => r.includes('/tags')), []);
+    assert.deepEqual(
+        h.line.requests.filter((r) => r.includes('/tags')),
+        [],
+    );
     h.line.onAny = null;
     await page.reload();
     await until('both are in the list', async () => (await listed(home)).map(([name]) => name).join() === 'recipes,work');
@@ -458,7 +516,9 @@ test('a server that has no list yet: tags go on as names, and join the list once
 
 /** Puts tags on something in the Inbox by typing their names. */
 async function tag(page, words, ...names) {
-    await item(page, words).getByRole('button', { name: /^Tags of/ }).click();
+    await item(page, words)
+        .getByRole('button', { name: /^Tags of/ })
+        .click();
     for (const name of names) {
         await page.fill('#itemTag', name);
         await page.press('#itemTag', 'Enter');
@@ -493,11 +553,11 @@ test('a tag another device was faster with is still there after the phone was re
     h.restore();
     await wake(page);
     await hasTags(page, 'a plan', 'ideas');
-    await until('nothing is left to send', async () => await waiting(page) === 0);
+    await until('nothing is left to send', async () => (await waiting(page)) === 0);
     await removed(home, page, id);
     await hasTags(page, 'a plan', 'ideas');
     await added(home, page);
-    await until('its color is back', async () => await item(page, 'a plan').locator('.item-tags .dot.purple').count() === 1);
+    await until('its color is back', async () => (await item(page, 'a plan').locator('.item-tags .dot.purple').count()) === 1);
     await hasTags(page, 'a plan', 'ideas');
     assert.deepEqual(await listed(home), [['ideas', 'purple', false]]);
 });
@@ -543,13 +603,20 @@ function setBack(...tags) {
             const parts = [];
             for await (const part of req) parts.push(part);
             const { changes } = JSON.parse(Buffer.concat(parts));
-            asked.push(changes.map(({ op, name }) => `${op} ${name}`).sort().join(', '));
-            answer = { results: changes.map(({ op, ...change }) => {
-                let tag = list.find((t) => t.id === change.id);
-                if (!tag) list.push(tag = { color: null, pinned: false, merged_into: null, state: 'live' });
-                if (tag.name === undefined || op === 'change') Object.assign(tag, change, { revision: ++revision });
-                return { tag };
-            }) };
+            asked.push(
+                changes
+                    .map(({ op, name }) => `${op} ${name}`)
+                    .sort()
+                    .join(', '),
+            );
+            answer = {
+                results: changes.map(({ op, ...change }) => {
+                    let tag = list.find((t) => t.id === change.id);
+                    if (!tag) list.push((tag = { color: null, pinned: false, merged_into: null, state: 'live' }));
+                    if (tag.name === undefined || op === 'change') Object.assign(tag, change, { revision: ++revision });
+                    return { tag };
+                }),
+            };
             answer.revision = revision;
         } else asked.push('?');
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(answer));
@@ -571,7 +638,7 @@ test('a server set back to a backup takes no tag away: it gets them again before
     const asked = setBack({ id: newId(), name: 'from before' });
     h.restore();
     await wake(page);
-    await until('nothing is left to send', async () => asked.length >= 4 && await waiting(page) === 0);
+    await until('nothing is left to send', async () => asked.length >= 4 && (await waiting(page)) === 0);
     assert.deepEqual(asked.slice(0, 4), ['?', 'create more, create still more, create trip, create work', 'change office', '?']);
     await hasRows(page, 'from before', 'more', 'office', 'still more', 'trip');
     const [kept] = await records(page, 'received');
@@ -594,7 +661,9 @@ test('a tap on Send takes what is typed as a tag, and is no lost tap; the same g
 
     await send(home, await ownId(home), { text: 'a plan' });
     await go(page, 'inbox');
-    await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).tap();
+    await item(page, 'a plan')
+        .getByRole('button', { name: /^Tags of/ })
+        .tap();
     await page.locator('#itemTag').tap();
     await page.locator('#itemTag').pressSequentially('reci');
     await page.locator('#itemTagSuggestions li').nth(2).waitFor();
@@ -637,7 +706,9 @@ test('when the Inbox can’t be written, its tags wait instead of trying without
     await page.reload();
     const id = await ownId(home);
     await showsChips(page, 'work');
-    await page.evaluate(() => { window.lists = 0; });
+    await page.evaluate(() => {
+        window.lists = 0;
+    });
     await send(home, id, { text: 'a cake', tags: ['work'] });
     await until('it has its tag', async () => (await records(page, 'received'))[0]?.tagIds?.length === 1);
     await h.sleep(500);
@@ -646,7 +717,8 @@ test('when the Inbox can’t be written, its tags wait instead of trying without
     await send(home, id, { text: 'a plan', tags: ['work', 'ideas'] });
     await go(page, 'inbox');
     await hasTags(page, 'a plan', 'work', 'ideas');
-    for (const text of ['more', 'and more', 'still more']) { // what arrives meanwhile is no reason to try again
+    for (const text of ['more', 'and more', 'still more']) {
+        // what arrives meanwhile is no reason to try again
         await send(home, id, { text });
         await item(page, text).waitFor();
         await h.sleep(800);
@@ -654,7 +726,9 @@ test('when the Inbox can’t be written, its tags wait instead of trying without
     const { tries, lists } = await page.evaluate(() => ({ tries: window.tries, lists: window.lists }));
     assert.equal(tries, 2, 'once, and once more on a new connection');
     assert.ok(lists <= 4, `${lists} times`);
-    await page.evaluate(() => { window.full = false; });
+    await page.evaluate(() => {
+        window.full = false;
+    });
     await until('it has its tags', async () => (await records(page, 'received')).find((r) => r.text === 'a plan').tagIds, 45_000);
     h.complaints.length = 0; // about the storage that was full
 });
@@ -682,7 +756,7 @@ test('a merge that is refused takes no tag away, and is told', async () => {
     h.restore();
     await wake(page);
     await hasTags(page, 'a plan', 'old', 'ideas');
-    const notice = page.locator('#notices .card', { hasText: '“old” wasn\'t merged' });
+    const notice = page.locator('#notices .card', { hasText: "“old” wasn't merged" });
     await notice.waitFor();
     await h.shot(page, 'phone-merge-refused');
     await notice.getByRole('button', { name: 'OK' }).click();
@@ -705,7 +779,8 @@ test('told to wait, no way of asking the server goes before that time', async ()
     h.line.onAny = async (req, res) => {
         if (!req.url.startsWith('/api/v1/tags')) return false;
         asked++;
-        if (refusing) res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '9' }).end('{"error":{"code":"rate_limited","message":"Too often."}}');
+        if (refusing)
+            res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '9' }).end('{"error":{"code":"rate_limited","message":"Too often."}}');
         return refusing;
     };
     await makeHere(page, 'one');
@@ -727,7 +802,7 @@ test('told to wait, no way of asking the server goes before that time', async ()
 test('with 500 tags, a new name stays on what came with it, and joins the list once there is room', async () => {
     const home = await h.household('Desk');
     const ids = [];
-    for (let i = 0; i < 5; i++) ids.push(...await make(home, ...Array.from({ length: 100 }, (_, n) => ({ name: `tag ${i * 100 + n}` }))));
+    for (let i = 0; i < 5; i++) ids.push(...(await make(home, ...Array.from({ length: 100 }, (_, n) => ({ name: `tag ${i * 100 + n}` })))));
     const page = await h.joined(home);
     await showsChips(page, 'tag 0', 'tag 1', 'tag 10');
     await send(home, await ownId(home), { text: 'a plan', tags: ['tag 7', 'brand new'] });
@@ -736,7 +811,9 @@ test('with 500 tags, a new name stays on what came with it, and joins the list o
     await h.sleep(500);
     await hasTags(page, 'a plan', 'tag 7', 'brand new');
     assert.deepEqual((await records(page, 'received'))[0].tags, ['tag 7', 'brand new']);
-    await item(page, 'a plan').getByRole('button', { name: /^Tags of/ }).click();
+    await item(page, 'a plan')
+        .getByRole('button', { name: /^Tags of/ })
+        .click();
     await page.fill('#itemTag', 'one too many');
     await page.click('#itemTagsSave');
     await page.locator('#itemTagsError', { hasText: 'You have 500 tags, which is the most.' }).waitFor();
@@ -778,7 +855,9 @@ test('sent again, something goes with the names its tags have now', async () => 
 
 test('a message that names a tag twice shows it once', async () => {
     const home = await h.household('Desk');
-    h.line.onAny = h.changing(['/api/v1/server'], (body) => { body.features = body.features.filter((f) => f !== 'tags'); });
+    h.line.onAny = h.changing(['/api/v1/server'], (body) => {
+        body.features = body.features.filter((f) => f !== 'tags');
+    });
     const page = await h.joined(home);
     const id = await ownId(home);
     await send(home, id, { text: 'a plan', tags: ['work', 'Work', 'home', 'work'] });
@@ -794,7 +873,9 @@ test('signing out waits only so long for the tags, and nothing of them comes bac
     const page = await h.joined(home);
     await tagsPage(page);
     let answer;
-    const held = new Promise((ok) => { answer = ok; });
+    const held = new Promise((ok) => {
+        answer = ok;
+    });
     h.line.onAny = async (req, res) => {
         if (!req.url.startsWith('/api/v1/tags')) return false;
         const body = await (await h.upstream(req)).text(); // it's still signed in here

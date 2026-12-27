@@ -27,8 +27,13 @@ export function suggestedName() {
     const here = platform();
     if (isPhone()) return PLATFORM_NAMES[here];
     const agent = navigator.userAgent;
-    const [, browser] = [[/Edg\//, 'Edge'], [/OPR\//, 'Opera'], [/Firefox\//, 'Firefox'], [/Chrome\//, 'Chrome'], [/Safari\//, 'Safari']]
-        .find(([pattern]) => pattern.test(agent)) ?? [null, 'Browser'];
+    const [, browser] = [
+        [/Edg\//, 'Edge'],
+        [/OPR\//, 'Opera'],
+        [/Firefox\//, 'Firefox'],
+        [/Chrome\//, 'Chrome'],
+        [/Safari\//, 'Safari'],
+    ].find(([pattern]) => pattern.test(agent)) ?? [null, 'Browser'];
     return here === 'other' ? browser : `${browser} on ${PLATFORM_NAMES[here]}`;
 }
 

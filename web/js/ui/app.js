@@ -85,12 +85,15 @@ function renderConnection() {
 
 function currentView() {
     switch (account.phase) {
-        case 'signed-out': return history.state?.kept && inbox.saved.length > 0 ? 'panes' : 'signInView';
-        case 'waiting': return 'waitingView';
+        case 'signed-out':
+            return history.state?.kept && inbox.saved.length > 0 ? 'panes' : 'signInView';
+        case 'waiting':
+            return 'waitingView';
         case 'ready':
             if (notifying.isDue) return 'notifyView';
             return history.state?.tags ? 'tagsView' : history.state?.settings ? 'settingsView' : 'panes';
-        default: return null;
+        default:
+            return null;
     }
 }
 
@@ -108,7 +111,9 @@ function render() {
     show($('outdated'), account.outdated);
     renderConnection();
     show($('notices'), ready && view !== 'notifyView');
-    [signIn, waiting, compare, invite, notifying, notices, composer, inboxPane, moving, redirecting, activity, settings, tagsPage, attention].forEach((part) => part.render());
+    [signIn, waiting, compare, invite, notifying, notices, composer, inboxPane, moving, redirecting, activity, settings, tagsPage, attention].forEach((part) =>
+        part.render(),
+    );
     if (view !== shown) {
         const before = shown;
         shown = view;
@@ -132,8 +137,16 @@ function renderSoon() {
 }
 
 const updater = createUpdater({
-    canReload: () => !outbox.busy && !outbox.holdsFiles && !composer.holdsFiles && !signIn.inUse && !notifying.isDue && account.phase !== 'starting'
-        && !introductions.busy && !inbox.busy && !document.querySelector('dialog[open], input:focus, textarea:focus'),
+    canReload: () =>
+        !outbox.busy &&
+        !outbox.holdsFiles &&
+        !composer.holdsFiles &&
+        !signIn.inUse &&
+        !notifying.isDue &&
+        account.phase !== 'starting' &&
+        !introductions.busy &&
+        !inbox.busy &&
+        !document.querySelector('dialog[open], input:focus, textarea:focus'),
 });
 
 [account, introductions, outbox, inbox, push, mover, tags].forEach((part) => part.addEventListener('change', renderSoon));
@@ -161,10 +174,7 @@ function showInbox() {
     panes.go('inbox');
 }
 
-/**
- * Closes the connection while nobody looks and nothing is going on, so the server knows to send a
- * notification. A computer goes on receiving in the background, unless it's told by notifications.
- */
+/** Closes the connection while nobody looks and nothing is going on, so the server knows to send a notification. */
 function rest() {
     if (document.visibilityState === 'visible' || account.phase !== 'ready' || !(isPhone() || push.state === 'on')) return;
     if (!outbox.moving && !inbox.busy && !introductions.busy) account.events.rest();

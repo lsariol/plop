@@ -8,7 +8,9 @@ import { activity, go, own, kept, ownId, receipt, records, send as sendHere, unt
 
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     h.restore();
     Object.assign(h.line, { rate: 0, down_rate: 0, total: 0, onChunk: null, onAny: null, quiet: false, requests: [] });
@@ -29,7 +31,9 @@ const send = async (page, { text, files, to } = {}) => {
 const press = (page, words, name) => activity(page, words).getByRole('button', { name, exact: true }).click();
 const shows = async (page, words, pattern) => {
     let text;
-    await until(`${words} to say ${pattern}`, async () => pattern.test(text = await activity(page, words).innerText())).catch((err) => { throw new Error(`${err.message}; it says: ${text}`); });
+    await until(`${words} to say ${pattern}`, async () => pattern.test((text = await activity(page, words).innerText()))).catch((err) => {
+        throw new Error(`${err.message}; it says: ${text}`);
+    });
 };
 const requests = (pattern) => h.line.requests.filter((r) => pattern.test(r));
 const uploads = () => requests(/^PUT .*\/chunks\/\d+$/);
@@ -48,7 +52,8 @@ async function elsewhere(page, words, name) {
 }
 const has = (pc, n) => until(`${n} to be there`, async () => ((await pc.do('received')).received?.length ?? 0) === n);
 /** How the server says a transfer of this page's stands. */
-const stateOf = (page, id) => page.evaluate(async (transfer) => (await (await fetch(`/api/v1/transfers/${transfer}`, { headers: { 'Plop-Client': 'web/0.7.0' } })).json()).state, id);
+const stateOf = (page, id) =>
+    page.evaluate(async (transfer) => (await (await fetch(`/api/v1/transfers/${transfer}`, { headers: { 'Plop-Client': 'web/0.7.0' } })).json()).state, id);
 /** What the phone does when it needs the room: Plop is gone at once. */
 const close = (page) => page.goto('about:blank');
 async function reopen(page) {
@@ -103,7 +108,7 @@ test('a paused send that the server gave up starts again on Resume, not before',
     h.line.rate = 0;
     h.line.onAny = async (req, res) => {
         if (!req.url.includes(`/transfers/${first}`)) return false;
-        if (req.url.endsWith(first)) return answer(res, 200, { ...await (await h.upstream(req)).json(), state: 'expired', reason: null });
+        if (req.url.endsWith(first)) return answer(res, 200, { ...(await (await h.upstream(req)).json()), state: 'expired', reason: null });
         return refuse(res, 409, 'wrong_state');
     };
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -141,7 +146,10 @@ test('to another device while it is sent: the first gets nothing', async () => {
     assert.equal(got.files[0].sha256, hash(film.buffer));
     await shows(page, 'film.bin', /Delivered/);
     assert.equal(await stateOf(page, first), 'canceled');
-    assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a later one']);
+    assert.deepEqual(
+        (await h.received(home.pc)).map((r) => r.text),
+        ['a later one'],
+    );
     // It kept its place below what was sent after it.
     assert.match(await page.locator('#activityList li').nth(1).innerText(), /film\.bin/);
 });
@@ -185,27 +193,28 @@ test('to another device when the first already has it: nothing is sent twice', a
     h.line.quiet = false;
 });
 
-for (const isClosed of [false, true]) test(`to another device, and the first turns out to have it as well${isClosed ? ', while Plop was closed' : ''}: the list says so`, async () => {
-    const home = await h.household();
-    const laptop = await h.scanIn(home.pc, 'Laptop');
-    const page = await h.joined(home);
-    await home.pc.do('mode', { mode: 'late' });
-    await send(page, { text: 'for one', to: 'Desk PC' });
-    await has(home.pc, 1); // but the server doesn't know yet
-    await go(page, 'activity');
-    await elsewhere(page, 'for one', 'Laptop');
-    await has(laptop, 1);
-    await shows(page, 'for one', /Delivered/);
-    assert.doesNotMatch(await activity(page, 'for one').innerText(), /Desk PC/);
-    if (isClosed) await close(page);
-    await home.pc.do('confirm');
-    if (isClosed) await reopen(page);
-    await shows(page, 'for one', /To Laptop\. Desk PC received it too\.\s+Delivered/);
-    if (!isClosed) await h.shot(page, 'phone-both-have-it');
-    await close(page);
-    await reopen(page);
-    await shows(page, 'for one', /Desk PC received it too/);
-});
+for (const isClosed of [false, true])
+    test(`to another device, and the first turns out to have it as well${isClosed ? ', while Plop was closed' : ''}: the list says so`, async () => {
+        const home = await h.household();
+        const laptop = await h.scanIn(home.pc, 'Laptop');
+        const page = await h.joined(home);
+        await home.pc.do('mode', { mode: 'late' });
+        await send(page, { text: 'for one', to: 'Desk PC' });
+        await has(home.pc, 1); // but the server doesn't know yet
+        await go(page, 'activity');
+        await elsewhere(page, 'for one', 'Laptop');
+        await has(laptop, 1);
+        await shows(page, 'for one', /Delivered/);
+        assert.doesNotMatch(await activity(page, 'for one').innerText(), /Desk PC/);
+        if (isClosed) await close(page);
+        await home.pc.do('confirm');
+        if (isClosed) await reopen(page);
+        await shows(page, 'for one', /To Laptop\. Desk PC received it too\.\s+Delivered/);
+        if (!isClosed) await h.shot(page, 'phone-both-have-it');
+        await close(page);
+        await reopen(page);
+        await shows(page, 'for one', /Desk PC received it too/);
+    });
 
 test('canceled, and it turns out that the device has it while Plop is closed: the list says so', async () => {
     const home = await h.household();
@@ -235,7 +244,13 @@ test('to another device, and then Plop is closed: it never goes to the first', a
         if (isComplete && req.url.includes('/transfers/')) return refuse(res, 503, 'unavailable');
         if (!req.url.endsWith('/complete')) return false;
         await new Promise((ok, no) => {
-            req.pipe(http.request({ port: h.PORT + 1, method: 'POST', path: req.url, headers: { ...req.headers, 'cf-connecting-ip': '10.1.2.3' } }, (taken) => { taken.resume().on('end', ok); }).on('error', no));
+            req.pipe(
+                http
+                    .request({ port: h.PORT + 1, method: 'POST', path: req.url, headers: { ...req.headers, 'cf-connecting-ip': '10.1.2.3' } }, (taken) => {
+                        taken.resume().on('end', ok);
+                    })
+                    .on('error', no),
+            );
         });
         isComplete = true;
         return refuse(res, 503, 'unavailable');
@@ -248,11 +263,14 @@ test('to another device, and then Plop is closed: it never goes to the first', a
     await close(page);
     Object.assign(h.line, { onAny: null, quiet: false });
     await reopen(page);
-    await until('it to be canceled there', async () => await stateOf(page, first) === 'canceled');
+    await until('it to be canceled there', async () => (await stateOf(page, first)) === 'canceled');
     await shows(page, 'for the laptop', /Plop was closed before everything was sent/);
     await home.pc.do('mode', { mode: '' });
     await send(page, { text: 'a later one', to: 'Desk PC' });
-    assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a later one']);
+    assert.deepEqual(
+        (await h.received(home.pc)).map((r) => r.text),
+        ['a later one'],
+    );
 });
 
 test('paused and sent to another device: it stays paused, says so, and goes there once it may', async () => {
@@ -275,7 +293,7 @@ test('paused and sent to another device: it stays paused, says so, and goes ther
     await page.click('#redirectYes');
     await shows(page, 'film.bin', /It goes to Laptop once you resume it\.\s+Paused/);
     await h.shot(page, 'phone-paused-elsewhere');
-    await until('it to be canceled for the first', async () => await stateOf(page, first) === 'canceled');
+    await until('it to be canceled for the first', async () => (await stateOf(page, first)) === 'canceled');
     assert.equal(requests(/^POST \/api\/v1\/transfers$/).length, 1, 'nothing goes to the second yet');
     await press(page, 'film.bin', 'Resume');
     assert.equal((await h.received(laptop))[0].files[0].sha256, hash(film.buffer));
@@ -288,7 +306,9 @@ test('paused just as all of it was sent: it waits for the other device, and no l
     const page = await h.joined(home);
     await home.pc.do('mode', { mode: 'hold' });
     let letGo;
-    const isPaused = new Promise((ok) => { letGo = ok; });
+    const isPaused = new Promise((ok) => {
+        letGo = ok;
+    });
     h.line.onAny = async (req) => {
         if (req.url.endsWith('/complete')) await isPaused;
         return false;
@@ -302,7 +322,9 @@ test('paused just as all of it was sent: it waits for the other device, and no l
     await until('it to be paused', async () => (await records(page, 'sends'))[0].paused);
     letGo();
     await shows(page, 'film.bin', /On its way/);
-    await until('its lock to be free', () => page.evaluate(async () => !(await navigator.locks.query()).held.some(({ name }) => name.startsWith('plop-send-'))));
+    await until('its lock to be free', () =>
+        page.evaluate(async () => !(await navigator.locks.query()).held.some(({ name }) => name.startsWith('plop-send-'))),
+    );
 });
 
 test('Try now goes on at once, however long the server asked to wait', async () => {
@@ -338,11 +360,15 @@ test('an upload that the server cut short because the line is slow goes on with 
     const page = await h.joined(home);
     let underway = 0;
     let letGo;
-    const isSaid = new Promise((ok) => { letGo = ok; });
+    const isSaid = new Promise((ok) => {
+        letGo = ok;
+    });
     h.line.onChunk = async (req, res) => {
         if (underway > 0) return cutShort(req, res); // only one at a time is quick enough
         underway++;
-        res.on('close', () => { underway--; });
+        res.on('close', () => {
+            underway--;
+        });
         await isSaid;
         return false;
     };
@@ -359,13 +385,15 @@ test('an upload that the server cut short because the line is slow goes on with 
 
 test('a download that breaks off with several pieces at once goes on with fewer, and arrives', async () => {
     const home = await h.household();
-    const page = await h.joined(home);
+    await h.joined(home);
     let underway = 0;
     h.line.onAny = async (req, res) => {
         if (!/^\/api\/v1\/transfers\/[^/]+\/chunks\/\d+$/.test(req.url) || req.method !== 'GET') return false;
         if (underway === 0) {
             underway++;
-            res.on('close', () => { underway--; });
+            res.on('close', () => {
+                underway--;
+            });
             return false;
         }
         res.writeHead(200, { 'Content-Length': String(PIECE) });
@@ -380,7 +408,7 @@ test('removed while it was sending, then added again: what left the list is not 
     const home = await h.household();
     const page = await h.joined(home);
     let isBroken = true;
-    h.line.onChunk = (req, res) => isBroken && refuse(res, 503, 'unavailable');
+    h.line.onChunk = (_req, res) => isBroken && refuse(res, 503, 'unavailable');
     await send(page, { text: 'forgotten', files: [random('film.bin', 2 * PIECE)] });
     await go(page, 'activity');
     await shows(page, 'film.bin', /Plop keeps trying/);
@@ -389,9 +417,14 @@ test('removed while it was sending, then added again: what left the list is not 
     h.line.requests.length = 0;
     await h.joinByPassword(home, page);
     isBroken = false;
-    await until('nothing to be at work for it', () => page.evaluate(async () => !(await navigator.locks.query()).held.some(({ name }) => name.startsWith('plop-send-'))));
+    await until('nothing to be at work for it', () =>
+        page.evaluate(async () => !(await navigator.locks.query()).held.some(({ name }) => name.startsWith('plop-send-'))),
+    );
     await send(page, { text: 'a new one' });
-    assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a new one']);
+    assert.deepEqual(
+        (await h.received(home.pc)).map((r) => r.text),
+        ['a new one'],
+    );
     assert.equal(uploads().length, 0);
 });
 
@@ -417,7 +450,9 @@ test('small sends arrive while a big one takes up all that goes at once', async 
     const home = await h.household();
     const page = await h.joined(home);
     let letGo;
-    const isThere = new Promise((ok) => { letGo = ok; });
+    const isThere = new Promise((ok) => {
+        letGo = ok;
+    });
     let big;
     h.line.onChunk = async (req) => {
         big ??= req.url.split('/')[4];
@@ -497,7 +532,7 @@ test('what is paused here stays paused, also after a restart, and nothing that c
     await until('the other one', async () => (await receipt(home, other, 'delivered')).valid);
     await go(page, 'activity');
     await shows(page, 'film.bin', /Paused/);
-    assert.match(await activity(page, 'film.bin').innerText(), new RegExp(` ${Math.floor(safe / 8 * 100)}% is here\\. Your server keeps the rest until`));
+    assert.match(await activity(page, 'film.bin').innerText(), new RegExp(` ${Math.floor((safe / 8) * 100)}% is here\\. Your server keeps the rest until`));
     assert.equal(downloads().filter((r) => r.includes(id)).length, 0);
     await press(page, 'film.bin', 'Resume');
     await until('the receipt', async () => (await receipt(home, id, 'delivered')).valid);
@@ -524,7 +559,9 @@ test('a tap shows how far each file is, and later how it got there', async () =>
     h.line.rate = 1e6;
     let failed = 0;
     let letGo;
-    const looked = new Promise((ok) => { letGo = ok; });
+    const looked = new Promise((ok) => {
+        letGo = ok;
+    });
     h.line.onChunk = async (req, res) => {
         if (req.url.endsWith('/chunks/5')) await looked; // so it's still on its way
         if (failed > 0 || !req.url.endsWith('/chunks/1')) return false;
@@ -575,7 +612,13 @@ test('what compression saved counts too when the answer about a piece got lost',
         if (lost > 0 || !req.url.endsWith('/chunks/0')) return false;
         lost++;
         await new Promise((ok, no) => {
-            req.pipe(http.request({ port: h.PORT + 1, method: 'PUT', path: req.url, headers: { ...req.headers, 'cf-connecting-ip': '10.1.2.3' } }, (taken) => { taken.resume().on('end', ok); }).on('error', no));
+            req.pipe(
+                http
+                    .request({ port: h.PORT + 1, method: 'PUT', path: req.url, headers: { ...req.headers, 'cf-connecting-ip': '10.1.2.3' } }, (taken) => {
+                        taken.resume().on('end', ok);
+                    })
+                    .on('error', no),
+            );
         });
         return refuse(res, 502, 'internal'); // a connection that breaks is tried again by the browser itself
     };

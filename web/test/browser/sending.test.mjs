@@ -21,7 +21,9 @@ const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest
 
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     h.restore();
     Object.assign(h.line, { rate: 0, onChunk: null, onAny: null, quiet: false });
@@ -47,7 +49,10 @@ test('several files, an empty one, emoji, and text that looks like HTML', async 
     const [got] = await h.received(home.pc);
     assert.equal(got.text, text);
     assert.deepEqual(got.tags, ['<b>work</b>', 'zwei']);
-    assert.deepEqual(got.files.map((f) => f.name), names);
+    assert.deepEqual(
+        got.files.map((f) => f.name),
+        names,
+    );
     got.files.forEach((f, i) => assert.equal(f.sha256, crypto.createHash('sha256').update(bodies[i]).digest('hex')));
     await state(page, 'Delivered');
     assert.equal(await page.title(), 'Plop');
@@ -55,7 +60,13 @@ test('several files, an empty one, emoji, and text that looks like HTML', async 
     await send(page, { files: [{ name: 'a.bin', mimeType: '', buffer: Buffer.from('a') }] });
     await send(page, { text: 'just this' });
     const all = await h.received(home.pc, 3);
-    assert.deepEqual(all.slice(1).map((g) => g.text).sort(), ['', 'just this']);
+    assert.deepEqual(
+        all
+            .slice(1)
+            .map((g) => g.text)
+            .sort(),
+        ['', 'just this'],
+    );
 });
 
 test('nothing to send, too long a message', async () => {
@@ -122,7 +133,7 @@ test('a PC that is offline gets it later', async () => {
     const home = await h.household('Laptop');
     const page = await h.joined(home);
     await home.pc.do('online', { online: 'no' });
-    await page.getByText('“Laptop” is offline. This waits, and arrives when it\'s back, within 24 hours.').waitFor();
+    await page.getByText("“Laptop” is offline. This waits, and arrives when it's back, within 24 hours.").waitFor();
     await send(page, { text: 'for later' });
     await state(page, "Laptop gets it when it's back online");
     await h.shot(page, 'phone-pc-offline');
@@ -203,7 +214,19 @@ test('removed in the middle', async () => {
     const puts = h.line.chunkPuts;
     await h.sleep(2500);
     assert.ok(h.line.chunkPuts - puts <= 1, 'it went on sending');
-    const keys = await page.evaluate(() => new Promise((r) => { const o = indexedDB.open('plop'); o.onsuccess = () => { const t = o.result.transaction(['values', 'sends']); const out = []; t.objectStore('values').getAllKeys().onsuccess = (e) => out.push(...e.target.result); t.objectStore('sends').getAllKeys().onsuccess = (e) => out.push(...e.target.result); t.oncomplete = () => r(out); }; }));
+    const keys = await page.evaluate(
+        () =>
+            new Promise((r) => {
+                const o = indexedDB.open('plop');
+                o.onsuccess = () => {
+                    const t = o.result.transaction(['values', 'sends']);
+                    const out = [];
+                    t.objectStore('values').getAllKeys().onsuccess = (e) => out.push(...e.target.result);
+                    t.objectStore('sends').getAllKeys().onsuccess = (e) => out.push(...e.target.result);
+                    t.oncomplete = () => r(out);
+                };
+            }),
+    );
     assert.deepEqual(keys, []);
 });
 
@@ -242,7 +265,14 @@ test('quota full, and more than fits at all', async () => {
     const page = await h.joined(home);
     await home.pc.do('online', { online: 'no' });
     const big = file('big700.bin', 700);
-    h.line.onChunk = (req, res) => { req.resume(); req.on('end', () => { res.writeHead(503); res.end(); }); return true; };
+    h.line.onChunk = (req, res) => {
+        req.resume();
+        req.on('end', () => {
+            res.writeHead(503);
+            res.end();
+        });
+        return true;
+    };
     await send(page, { files: [big] }); // reserves 700 of 1000 MB
     await state(page, 'Something is holding it up.');
     await send(page, { text: 'and this', files: [file('cut400.bin', 400)] });
@@ -255,7 +285,10 @@ test('quota full, and more than fits at all', async () => {
     await h.shot(page, 'phone-too-large');
     // when there's room again, sending again works
     await h.pane(page, 'activity');
-    await Promise.all([page.waitForResponse(/\/cancel$/), page.locator('#activityList li', { hasText: 'big700' }).getByRole('button', { name: 'Cancel' }).click()]);
+    await Promise.all([
+        page.waitForResponse(/\/cancel$/),
+        page.locator('#activityList li', { hasText: 'big700' }).getByRole('button', { name: 'Cancel' }).click(),
+    ]);
     h.line.onChunk = null;
     await home.pc.do('online', { online: 'yes' });
     await h.sleep(500);
@@ -273,12 +306,19 @@ test('more than may wait on the server is refused before the draft is gone, also
     const page = await h.joined(home);
     const most = 40 * 1048576; // which the app shows as 42 MB, like a phone does
     let created = 0;
-    h.line.onAny = async (req) => { if (req.method === 'POST' && req.url === '/api/v1/transfers') created++; };
+    h.line.onAny = async (req) => {
+        if (req.method === 'POST' && req.url === '/api/v1/transfers') created++;
+    };
     const refused = async (bytes, text) => {
         await page.setInputFiles('#fileInput', [{ name: 'some.bin', mimeType: '', buffer: Buffer.alloc(bytes, 'x') }]);
         await page.fill('#message', 'still here');
         await page.click('#sendButton');
-        await page.locator('#composerError:not([hidden])').waitFor({ timeout: 4000 }).catch(async (e) => { throw new Error(await page.locator('#activityList, #filesTotal, #composerError').allInnerTexts() + e.message); });
+        await page
+            .locator('#composerError:not([hidden])')
+            .waitFor({ timeout: 4000 })
+            .catch(async (e) => {
+                throw new Error((await page.locator('#activityList, #filesTotal, #composerError').allInnerTexts()) + e.message);
+            });
         assert.equal(await page.locator('#composerError').innerText(), text);
         assert.equal(await page.inputValue('#message'), 'still here');
         assert.equal(await page.locator('#fileList li').count(), 1);
@@ -303,7 +343,9 @@ test('canceled before the server knew of it: nothing stays reserved', async () =
     const page = await h.joined(home);
     let created = false;
     let letGo;
-    const isCanceled = new Promise((ok) => { letGo = ok; });
+    const isCanceled = new Promise((ok) => {
+        letGo = ok;
+    });
     h.line.onAny = async (req) => {
         if (req.method !== 'POST' || req.url !== '/api/v1/transfers') return;
         created = true;
@@ -319,20 +361,26 @@ test('canceled before the server knew of it: nothing stays reserved', async () =
     letGo();
     while (cancels() === before + 1) await h.sleep(20);
     await state(page, 'Canceled');
-    const used = async () => (await page.evaluate(async () => (await (await fetch('/api/v1/account', { headers: { 'Plop-Client': 'web/0.5.0' } })).json()).used)).pending_bytes;
-    for (const until = Date.now() + h.PATIENCE; await used() > 0;) {
+    const used = async () =>
+        (await page.evaluate(async () => (await (await fetch('/api/v1/account', { headers: { 'Plop-Client': 'web/0.5.0' } })).json()).used)).pending_bytes;
+    for (const until = Date.now() + h.PATIENCE; (await used()) > 0; ) {
         assert.ok(Date.now() < until, 'it stays reserved');
         await h.sleep(100);
     }
 });
 
-for (const [how, act] of [['coming back', (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))], ['a few minutes', (page) => page.clock.fastForward(181_000)]]) {
+for (const [how, act] of [
+    ['coming back', (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))],
+    ['a few minutes', (page) => page.clock.fastForward(181_000)],
+]) {
     test(`the event of a delivery gets lost: asked again after ${how}`, async () => {
         const home = await h.household();
         const page = await h.joined(home);
         await page.routeWebSocket(/events/, (ws) => {
             const server = ws.connectToServer();
-            server.onMessage((m) => { if (!String(m).includes('delivered')) ws.send(m); });
+            server.onMessage((m) => {
+                if (!String(m).includes('delivered')) ws.send(m);
+            });
         });
         await page.clock.install();
         await page.reload();
@@ -359,7 +407,10 @@ test('too many uploads: waits and goes on', async () => {
         if (refused >= 6) return false;
         refused++;
         req.resume();
-        req.on('end', () => { res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '1' }); res.end('{"error":{"code":"rate_limited","message":"Too many uploads at once."}}'); });
+        req.on('end', () => {
+            res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '1' });
+            res.end('{"error":{"code":"rate_limited","message":"Too many uploads at once."}}');
+        });
         return true;
     };
     const p = file('restart.bin', 48);

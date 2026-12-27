@@ -8,7 +8,21 @@ const VIDEO_NAMES = /\.(mp4|m4v|mov|webm|mkv)$/i;
 export const isPicture = ({ name, type }) => (type ? PICTURE_TYPES.test(type) : PICTURE_NAMES.test(name));
 export const isVideo = ({ name, type }) => (type ? /^video\/[\w.+-]+$/.test(type) : VIDEO_NAMES.test(name));
 
-const TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', heic: 'image/heic', heif: 'image/heif', bmp: 'image/bmp', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+const TYPES = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    gif: 'image/gif',
+    webp: 'image/webp',
+    avif: 'image/avif',
+    heic: 'image/heic',
+    heif: 'image/heif',
+    bmp: 'image/bmp',
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    mov: 'video/quicktime',
+    webm: 'video/webm',
+};
 const HARMLESS = /^(audio\/[\w.+-]+|application\/pdf|text\/plain)$/;
 
 /** The type to hand a received file to the browser with. What it could run or show as a page is only data to it. */

@@ -11,7 +11,7 @@ const dialog = $('inviteDialog');
 
 function drawQR(text) {
     const squares = encodeQR(text, 'raw', { ecc: 'medium', border: QUIET });
-    const path = squares.flatMap((line, y) => line.map((dark, x) => dark ? `M${x} ${y}h1v1h-1z` : '')).join('');
+    const path = squares.flatMap((line, y) => line.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : ''))).join('');
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', `0 0 ${squares.length} ${squares.length}`);
     svg.setAttribute('shape-rendering', 'crispEdges');
@@ -51,16 +51,37 @@ export function createInvite({ account, introductions, compare, removeDevice }) 
             setText($('inviteTime'), `Works once, for ${left > 90 ? `${Math.ceil(left / 60)} more minutes` : `${left} more seconds`}.`);
         }
         const waiting = account.devices.filter((d) => d.state === 'pending' && d.id !== joined);
-        updateList($('inviteWaiting'), waiting, (d) => d.id,
-            (d) => el('li', { className: 'row' },
-                el('div', { className: 'row-main' }, el('p', { className: 'row-title' }), el('p', { className: 'row-text' })),
-                el('button', { type: 'button', className: 'button small', onclick: () => { dialog.close(); compare.start(d.id); } }, 'Approve')),
+        updateList(
+            $('inviteWaiting'),
+            waiting,
+            (d) => d.id,
+            (d) =>
+                el(
+                    'li',
+                    { className: 'row' },
+                    el('div', { className: 'row-main' }, el('p', { className: 'row-title' }), el('p', { className: 'row-text' })),
+                    el(
+                        'button',
+                        {
+                            type: 'button',
+                            className: 'button small',
+                            onclick: () => {
+                                dialog.close();
+                                compare.start(d.id);
+                            },
+                        },
+                        'Approve',
+                    ),
+                ),
             (row, d) => {
                 setText(row.querySelector('.row-title'), `“${d.name}” wants to join`);
                 setText(row.querySelector('.row-text'), deviceText(d));
-            });
-        setText($('inviteStatus'), joined ? `“${account.nameOf(joined)}” was added. If that isn't yours, remove it.`
-            : invitation && !open ? 'This code has run out.' : '');
+            },
+        );
+        setText(
+            $('inviteStatus'),
+            joined ? `“${account.nameOf(joined)}” was added. If that isn't yours, remove it.` : invitation && !open ? 'This code has run out.' : '',
+        );
         show($('inviteRemove'), Boolean(joined));
         show($('inviteAgain'), !open && !joined);
         setText($('inviteDone'), joined ? 'Done' : 'Close');

@@ -58,13 +58,20 @@ export function createCompare({ account, introductions }) {
         show($('compareDiffer'), Boolean(digits) && !comparison.agreed);
         show($('compareAgain'), !digits && (!comparison || comparison.ended === 'failed'));
         setText($('compareClose'), added ? 'Done' : 'Close');
-        setText($('compareText'),
-            added ? `“${name}” was added.`
-                : comparison?.agreed ? `Now choose “They match” on “${name}” too.`
-                    : digits ? `Does “${name}” show the same number?`
-                        : comparison?.ended === 'refused' ? `“${name}” was turned away.`
-                            : comparison && !comparison.ended ? `Open Plop on “${name}” and keep it open. A number appears here and there.`
-                                : "That didn't work.");
+        setText(
+            $('compareText'),
+            added
+                ? `“${name}” was added.`
+                : comparison?.agreed
+                  ? `Now choose “They match” on “${name}” too.`
+                  : digits
+                    ? `Does “${name}” show the same number?`
+                    : comparison?.ended === 'refused'
+                      ? `“${name}” was turned away.`
+                      : comparison && !comparison.ended
+                        ? `Open Plop on “${name}” and keep it open. A number appears here and there.`
+                        : "That didn't work.",
+        );
     }
 
     return {

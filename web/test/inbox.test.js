@@ -9,8 +9,10 @@ import { Run } from '../js/engine/inbox.js';
 
 test('where a new send goes', () => {
     const account = (own, common, ...receivers) => ({
-        own: { default_destination: own }, info: { default_destination: common },
-        canSendTo: (id) => receivers.includes(id), destinations: receivers.map((id) => ({ id, online: false })),
+        own: { default_destination: own },
+        info: { default_destination: common },
+        canSendTo: (id) => receivers.includes(id),
+        destinations: receivers.map((id) => ({ id, online: false })),
     });
     assert.equal(defaultDestination(account('pc', 'laptop', 'pc', 'laptop')), 'pc');
     assert.equal(defaultDestination(account(null, 'laptop', 'pc', 'laptop')), 'laptop');
@@ -57,7 +59,10 @@ test('nothing that could run is shown as a picture or handed on as a page', () =
 });
 
 test('links in a text', () => {
-    const linksIn = (text) => findLinks(text).filter((part) => part.link).map((part) => part.link);
+    const linksIn = (text) =>
+        findLinks(text)
+            .filter((part) => part.link)
+            .map((part) => part.link);
     for (const [text, ...want] of [
         ['nothing here'],
         ['See https://example.com/a?b=1#c.', 'https://example.com/a?b=1#c'],
@@ -68,7 +73,12 @@ test('links in a text', () => {
         ['https://example.com/\u202egpj.exe', 'https://example.com/'],
     ]) {
         assert.deepEqual(linksIn(text), want, text);
-        assert.equal(findLinks(text).map((part) => part.text).join(''), text);
+        assert.equal(
+            findLinks(text)
+                .map((part) => part.text)
+                .join(''),
+            text,
+        );
     }
     const started = performance.now();
     assert.deepEqual(linksIn(`https://example.com/${')'.repeat(200_000)}`), ['https://example.com/']);
