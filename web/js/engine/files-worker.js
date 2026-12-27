@@ -62,6 +62,13 @@ class Incoming {
             },
         });
         if (!sealed) throw new Unfit('invalid_chunk');
+        return this.store(chunk, sealed);
+    }
+
+    /** Checks a sealed chunk and writes its piece. Returns the same. */
+    async store(chunk, sealed) {
+        const piece = this.pieces[chunk];
+        const { signal } = this.stopped;
         const data = await openPiece(this.sealer, piece, sealed);
         const hash = await sha256(data);
         signal.throwIfAborted();
@@ -154,6 +161,7 @@ const operations = {
     },
 
     fetch: ({ id, chunk }) => incoming.get(id).fetch(chunk),
+    store: ({ id, chunk, sealed }) => incoming.get(id).store(chunk, sealed),
     flush: ({ id }) => incoming.get(id).flush(),
     check: ({ id, recorded }) => incoming.get(id).check(recorded),
     finish: ({ id }) => incoming.get(id).finish(),

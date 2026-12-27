@@ -86,6 +86,11 @@ export class EventStream {
         };
     }
 
+    /** Tells the server something, unless there's no connection right now: then it's lost. */
+    send(message) {
+        if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+    }
+
     disconnect() {
         clearTimeout(this.silence);
         clearTimeout(this.retry);

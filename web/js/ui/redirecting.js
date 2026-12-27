@@ -3,6 +3,7 @@
 import { bytesToSend } from '../engine/content.js';
 import { defaultDestination, isUnreachable, limitsOf } from '../engine/destinations.js';
 import { onceResumed } from './activity.js';
+import { goesStraight } from './composer.js';
 import { renderDevices } from './devicelist.js';
 import { $, busy, openDialog, setError, setText, show } from './dom.js';
 import { problem, size } from './words.js';
@@ -37,7 +38,7 @@ export function createRedirecting({ account, outbox, tags }) {
         });
         const device = account.device(chosen);
         const why = objection(device);
-        const note = why ?? (send.isPaused ? onceResumed(device.name) : null);
+        const note = why ?? (send.isPaused ? onceResumed(device.name) : goesStraight(account, device, send.content.files));
         setText($('redirectNote'), note ?? '');
         show($('redirectNote'), Boolean(note));
         $('redirectYes').disabled = Boolean(why);

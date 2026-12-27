@@ -6,6 +6,8 @@ import { Unfit } from './opening.js';
 const FOLDER = 'received';
 /** How long to wait for a browser to show that it can keep files. */
 const PATIENCE = 5_000;
+/** To remove something, a tenth of a second apart: a worker that was just stopped keeps its files locked for a moment. */
+const MOST_TRIES = 20;
 
 export const available = () => Boolean(navigator.storage?.getDirectory && navigator.locks && window.Worker);
 
@@ -31,12 +33,13 @@ export class FileWorker extends EventTarget {
         };
     }
 
-    call(operation, values = {}) {
+    /** What's in `moved` is handed over instead of copied. */
+    call(operation, values = {}, moved = []) {
         if (!this.#worker) this.#start();
         const call = this.#next++;
         return new Promise((resolve, reject) => {
             this.#calls.set(call, { resolve, reject });
-            this.#worker.postMessage({ call, operation, values });
+            this.#worker.postMessage({ call, operation, values }, moved);
         });
     }
 
@@ -85,10 +88,14 @@ export async function fileOf(id, name) {
 }
 
 async function removeQuietly(folder, name) {
-    try {
-        await folder.removeEntry(name, { recursive: true });
-    } catch (err) {
-        if (err.name !== 'NotFoundError') console.warn(`storage: ${name} is left for the next cleanup`, err);
+    for (let tries = 1; ; tries++) {
+        try {
+            return await folder.removeEntry(name, { recursive: true });
+        } catch (err) {
+            if (err.name === 'NotFoundError') return;
+            if (tries === MOST_TRIES) return console.warn(`storage: ${name} is left for the next cleanup`, err);
+        }
+        await new Promise((resolve) => { setTimeout(resolve, 100); });
     }
 }
 

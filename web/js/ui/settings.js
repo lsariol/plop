@@ -2,7 +2,8 @@
 
 import { clientName } from '../engine/api.js';
 import { shortId } from '../engine/account.js';
-import { hasDefaults } from '../engine/destinations.js';
+import { hasDefaults, limitsOf } from '../engine/destinations.js';
+import { canConnect } from '../engine/direct.js';
 import { platformName } from '../engine/platform.js';
 import { $, ask, busy, el, openDialog, refocus, setError, setText, show, updateList } from './dom.js';
 import { CANNOT_RECEIVE, deleteAll } from './inbox.js';
@@ -215,6 +216,14 @@ export function createSettings({ account, introductions, outbox, inbox, tags, pu
     }));
     $('showsWhat').addEventListener('change', () => push.showWhat($('showsWhat').checked));
 
+    // ─── Direct connections ───────────────────────────────────────────────
+
+    function renderConnections() {
+        show($('connections'), canConnect() && account.features.includes('direct'));
+        $('allowsDirect').checked = account.allowsDirect;
+    }
+    $('allowsDirect').addEventListener('change', () => account.allowDirect($('allowsDirect').checked).catch((err) => tell(problem(err))));
+
     // ─── What's kept here ─────────────────────────────────────────────────
 
     function renderReceived() {
@@ -309,7 +318,9 @@ export function createSettings({ account, introductions, outbox, inbox, tags, pu
             const { policy, used } = info;
             facts.push(['Waiting now', `${size(used.pending_bytes)} of ${size(policy.pending_bytes)}`]);
             facts.push(['Kept for', policy.hold_seconds === null ? 'Until delivered' : `${duration(policy.hold_seconds)}, if a device is offline`]);
-            facts.push(['At once', `Up to ${size(Math.min(policy.max_transfer_bytes, policy.policy === 'relay' ? Infinity : policy.pending_bytes))}`]);
+            const { kept } = limitsOf(account);
+            const isMoreDirectly = account.allowsDirect && canConnect() && account.features.includes('direct') && policy.max_transfer_bytes > kept;
+            facts.push(['At once', `Up to ${size(kept)}${isMoreDirectly ? `, or ${size(policy.max_transfer_bytes)} directly` : ''}`]);
         }
         updateList($('accountFacts'), facts.flatMap(([name, value]) => [{ tag: 'dt', key: name, text: name }, { tag: 'dd', key: `${name} value`, text: value }]),
             (f) => f.key, (f) => el(f.tag), (node, f) => setText(node, f.text));
@@ -323,6 +334,7 @@ export function createSettings({ account, introductions, outbox, inbox, tags, pu
             renderDevices();
             renderSending();
             renderNotifications();
+            renderConnections();
             renderReceived();
             renderFacts();
         },

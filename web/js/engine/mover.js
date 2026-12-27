@@ -11,7 +11,7 @@ import { titleOf } from './summary.js';
 /** Of several tabs, the one that holds this moves things. */
 const LOCK = 'plop-move';
 const UPLOADS_AT_ONCE = 2;
-/** So many may be on the server, waiting for the PC. The rest stays here until some have arrived. */
+/** So many may be on the server, waiting for the PC, and as many may wait for a direct connection. The rest stays here until some have arrived. */
 const WAITING_AT_ONCE = 10;
 /** The part of the account's room they may take up, so that other sends still fit. */
 const SHARE_OF_ROOM = 1 / 2;
@@ -252,21 +252,29 @@ export class Mover extends EventTarget {
     async #sendMore(queued, underway) {
         const { account } = this;
         this.trouble = this.#held;
-        let uploads = underway.filter((send) => send.state === 'sending').length;
-        let waiting = underway.length;
-        let bytes = underway.reduce((sum, send) => sum + send.size, 0);
+        let uploads = underway.filter((send) => send.state === 'sending' && !send.waitsForDirect).length;
+        const onServer = underway.filter((send) => !send.needsDirect);
+        let waiting = onServer.length;
+        let bytes = onServer.reduce((sum, send) => sum + send.size, 0);
+        let direct = underway.length - onServer.length;
         for (const item of queued) {
             const device = account.device(item.move.to);
-            const { most, mostPerFile } = limitsOf(account, device);
+            const { most, kept, mostPerFile } = limitsOf(account, device);
+            const sealed = bytesToSend(item.files);
+            const isLarge = sealed > kept; // it only goes directly
+            const fits = isLarge ? direct < WAITING_AT_ONCE : waiting < WAITING_AT_ONCE && (bytes === 0 || bytes + item.size <= kept * SHARE_OF_ROOM);
             if (!account.canSendTo(item.move.to)) await this.#fail(item, 'destination_gone');
             else if (item.files.some((f) => f.size > mostPerFile)) await this.#fail(item, 'too_large_there');
-            else if (bytesToSend(item.files) > most) await this.#fail(item, 'too_large');
+            else if (sealed > most) await this.#fail(item, 'too_large');
             else if (isUnreachable(account, device)) this.trouble = 'offline';
-            else if (!this.#held && uploads < UPLOADS_AT_ONCE && waiting < WAITING_AT_ONCE && (waiting === 0 || bytes + item.size <= most * SHARE_OF_ROOM)) {
+            else if (!this.#held && uploads < UPLOADS_AT_ONCE && fits) {
                 if (!await this.#send(item, device)) continue;
                 uploads++;
-                waiting++;
-                bytes += item.size;
+                if (isLarge) direct++;
+                else {
+                    waiting++;
+                    bytes += item.size;
+                }
             }
         }
     }

@@ -16,7 +16,7 @@ const HELD_UP = 'Something is holding it up. Plop keeps trying.';
 const SLOW = 'The connection is slow.';
 const OUTDATED = 'Plop on that device is too old. Update it there, then send it again.';
 
-export const FAILED = {
+const FAILED = {
     changed: 'A file changed or moved. Choose it again.',
     unreadable: "A file can't be read any more. Choose it again.",
     closed: 'Plop was closed before everything was sent.',
@@ -36,6 +36,13 @@ export const FAILED = {
         .map((reason) => [reason, 'It arrived damaged and was thrown away. Send it again.'])),
 };
 
+/** Why something didn't get to a device, and what to do about it. */
+export function failedWords(reason, name) {
+    if (reason === 'no_direct') return `There was no direct connection to ${name} in time, and your server can't keep this much. Send it again once both devices are connected.`;
+    if (reason === 'direct_off') return `${name} takes no direct connections any more, and your server can't keep this much. Allow them there, or send it in parts.`;
+    return FAILED[reason] ?? `Something went wrong on ${name} or on the way.`;
+}
+
 const DAMAGED = ['invalid_signature', 'cannot_open', 'invalid_manifest', 'invalid_chunk', 'wrong_size', 'invalid_trailer', 'digest_mismatch'];
 
 const NOT_RECEIVED = {
@@ -47,21 +54,31 @@ const NOT_RECEIVED = {
 };
 
 const STAGES = { preparing: 'Preparing', waiting: 'Waiting', connecting: 'Connecting', moving: 'Moving', finishing: 'Finishing', paused: 'Paused' };
-const ROUTES = { direct: 'Directly', server: 'Through your server', both: 'Directly and through your server' };
 /** What held something up, for its details. */
 const HELD = {
     unreachable: 'No connection', cut_short: 'The connection was too slow', signed_out: 'Signed out', storage_full: 'No room on this device', storage_failed: "This device's storage didn't answer",
     digest_mismatch: 'A part arrived damaged', untrusted: "The sender wasn't trusted", rate_limited: 'Too many requests at once', buffer_full: 'The server had no room for more',
-    unavailable: "The server wasn't available", internal: 'Something went wrong on the server',
+    quota_full: 'The server was full', unavailable: "The server wasn't available", internal: 'Something went wrong on the server',
 };
 /** What's in the way of something that waits. */
-const obstacle = (trouble) => ({ unreachable: OFFLINE, cut_short: `${SLOW} Plop keeps trying.` })[trouble] ?? HELD_UP;
+const obstacle = (trouble) => ({ unreachable: OFFLINE, cut_short: `${SLOW} Plop keeps trying.`, quota_full: 'The server is full. Plop keeps trying.' })[trouble] ?? HELD_UP;
 const NEXT = 'It waits for its turn.';
+/** About something that's more than the server keeps. */
+function waitsForDirect(name, account) {
+    if (!account.allowsDirect) return `This is too large for your server. Turn on direct connections in Settings, or send it in smaller parts.`;
+    return `Waits for a direct connection to ${name}. Keep Plop open on both devices.`;
+}
 
 const percent = (part) => `${Math.floor(part * 100)}%`;
 const withSize = (route, bytes) => (bytes > 0 ? `${route}, ${size(bytes)}` : route);
 
 export const onceResumed = (name) => `It goes to ${name} once you resume it.`;
+/** Which way something went or goes. */
+function routeWords({ route, directBytes, serverBytes }, name, isSent) {
+    if (route === 'direct') return `Directly ${isSent ? 'to' : 'from'} ${name}`;
+    if (route === 'both') return `${size(directBytes)} directly, ${size(serverBytes)} through your server`;
+    return 'Through your server';
+}
 /** Whether nothing of a send went to the device that was chosen instead of another. */
 const isNotBegun = ({ progress, record }) => progress === 0 && record.takenBack?.length > 0;
 
@@ -80,6 +97,7 @@ function describeWhereItWent(send, account, outbox) {
             if (send.trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'sending doubtful'];
             if (send.trouble) return ['Waiting', obstacle(send.trouble), 'sending doubtful'];
             if (send.stage === 'paused') return ['Paused', isNotBegun(send) ? onceResumed(name) : `${route}. ${percent(send.progress)} is sent.`, 'sending'];
+            if (send.waitsForDirect) return ['Waiting', waitsForDirect(name, account), 'sending'];
             if (send.stage === 'waiting') return ['Waiting', send.holdup === 'buffer_full' ? `${name} has to get some of it first. It goes on by itself.` : send.holdup ? obstacle(send.holdup) : NEXT, 'sending'];
             return [percent(send.progress), send.isSlow ? `${route}. ${SLOW}` : route, 'sending'];
         case 'ready': {
@@ -97,17 +115,17 @@ function describeWhereItWent(send, account, outbox) {
             if (reason === 'forgotten') return ['Not confirmed', `Whether ${name} has it couldn't be checked.`, 'doubtful'];
             return ["Didn't send", `${name} didn't come online in time.`, 'failed'];
         default:
-            return ["Didn't send", FAILED[reason] ?? `Something went wrong on ${name} or on the way.`, 'failed'];
+            return ["Didn't send", failedWords(reason, name), 'failed'];
     }
 }
 
 /** The same for something received. */
-function describeReceived(item, inbox) {
+function describeReceived(item, account, inbox) {
     const { state, reason, senderName: name } = item;
     const route = withSize(`From ${name}`, item.size);
     switch (state) {
         case 'receiving': {
-            const { part, trouble, details, stage, isSlow, keptUntil } = inbox.progressOf(item);
+            const { part, trouble, details, stage, isSlow, keptUntil, needsDirect } = inbox.progressOf(item);
             if (stage === 'paused') return ['Paused', `${route}. ${percent(part)} is here.${keptUntil ? ` Your server keeps the rest until ${moment(keptUntil)}.` : ''}`];
             if (trouble === 'storage_full') {
                 const free = details.free > 0 ? `, and only ${size(details.free)} is free` : '';
@@ -119,6 +137,9 @@ function describeReceived(item, inbox) {
             if (trouble === 'idle') return ['Waiting', route];
             if (trouble === 'displaced') return ['Waiting', 'Plop is open in another tab, which receives it.'];
             if (trouble) return ['Waiting', obstacle(trouble), 'doubtful'];
+            if (stage === 'waiting_for_device' && needsDirect) {
+                return ['Waiting', account.allowsDirect ? `Waits for a direct connection to ${name}, since it's too large for your server. Keep Plop open on both devices.` : 'This is too large for your server. Turn on direct connections in Settings to get it.'];
+            }
             if (stage === 'waiting_for_device') return ['Waiting', `${name} is still sending it.`];
             if (stage === 'waiting') return ['Waiting', NEXT];
             return [percent(part), isSlow ? `${route}. ${SLOW}` : route];
@@ -167,7 +188,7 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
         return [...(NOT_THERE.includes(reason) ? [] : ['retry']), ...elsewhere, 'edit'];
     }
 
-    const describe = ({ send, item }) => (send ? describeSent(send, account, outbox) : describeReceived(item, inbox));
+    const describe = ({ send, item }) => (send ? describeSent(send, account, outbox) : describeReceived(item, account, inbox));
 
     const DO = {
         pause: ({ send, item }) => (send ? outbox.pause(send) : inbox.setPaused(item.id, true)),
@@ -206,7 +227,8 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
     function factsOf(entry) {
         const { send, item } = entry;
         const progress = item ? inbox.progressOf(item) : null;
-        const { route, saved, repeated, problem: held } = (send ? send.how : progress.how ?? item.how) ?? {};
+        const how = (send ? send.how : progress.how ?? item.how) ?? {};
+        const { saved, repeated, problem: held } = how;
         const isMoving = isUnderway(entry);
         const stage = send ? send.stage : isMoving && progress.stage;
         const name = send ? send.record.destinationName : item.senderName;
@@ -216,7 +238,7 @@ export function createActivity({ account, outbox, inbox, tags, composer, redirec
             stage && ['Now', STAGES[stage] ?? `Waiting for ${name}`],
             [send || isMoving ? 'Started' : item.state === 'saved' ? 'Arrived' : 'Ended', when((send?.record ?? item).at)],
             total > 0 && (isMoving ? [send ? 'Sent' : 'Received', `${size(Math.floor(done))} of ${size(total)}`] : ['Size', size(total)]),
-            route && ['Route', ROUTES[route] ?? route],
+            how.route && ['Route', routeWords(how, name, Boolean(send))],
             saved >= 1000 && ['Compression saved', size(saved)],
             repeated > 0 && [send ? 'Sent again' : 'Fetched again', count(repeated, 'part', 'parts')],
             held && ['Last problem', HELD[held] ?? 'Something went wrong on this device'],

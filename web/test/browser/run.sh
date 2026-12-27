@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the browser tests in containers, against the real server and a database that's thrown away:
 #   web/test/browser/run.sh [chromium|webkit] [receiving panes …]
-# JOBS files run at once with CPUS each, ONLY picks tests by name, and SEED the order of what orders.test.mjs does. What it makes is in .dev/browser.
+# JOBS files run at once with CPUS each, ONLY picks tests by name, SEED the order of what orders.test.mjs does, and MEASURE=1
+# also times direct connections. What it makes is in .dev/browser.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/../../.."
@@ -62,7 +63,7 @@ one() {
   docker exec $db createdb -U postgres "$file"
   docker run --rm --init --name "$run-$file-${net##*-}" --label "plop-test=$net" --network $net --cpus="${CPUS:-2}" --shm-size=1g --add-host fcm.googleapis.com:127.0.0.1 \
     -v "$here/$tests:/tests:ro" -v "$here/$out/node_modules:/node_modules:ro" -v "$here/$out/bin:/bin-under-test:ro" -v "$here/$out/shots:/shots" \
-    -e BROWSER="$browser" -e SEED="${SEED:-}" -e DATABASE_URL="postgres://postgres:test@$db:5432/$file?sslmode=disable" -w /tests \
+    -e BROWSER="$browser" -e SEED="${SEED:-}" -e MEASURE="${MEASURE:-}" -e DATABASE_URL="postgres://postgres:test@$db:5432/$file?sslmode=disable" -w /tests \
     $PLAYWRIGHT timeout "${LIMIT:-900}" node --test --test-name-pattern="${ONLY:-.}" "$file.test.mjs" >"$log" 2>&1 && local failed= || local failed=yes
   grep -qa '^ℹ pass' "$log" || failed=yes
   echo "$browser $file:$(grep -aE '^ℹ (pass|fail) ' "$log" | sed 's/^ℹ//' | tr '\n' ',')${failed:+ FAILED, see $log}"

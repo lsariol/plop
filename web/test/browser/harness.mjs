@@ -93,8 +93,9 @@ const proxy = http.createServer(async (req, res) => {
         res.writeHead(answer.statusCode, answer.headers);
         if ((line.down_rate || line.total) && req.url.includes('/chunks/')) {
             (async () => {
+                const closed = new Promise((ok) => { res.once('close', ok); });
                 for await (const part of answer) {
-                    if (!res.write(part)) await new Promise((ok) => { res.once('drain', ok); res.once('close', ok); });
+                    if (!res.write(part)) await Promise.race([closed, new Promise((ok) => { res.once('drain', ok); })]);
                     await pass(part.length, line.down_rate);
                 }
                 res.end();
@@ -201,7 +202,7 @@ export function watch(page) {
     page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/Failed to load resource|WebSocket connection/.test(m.text())) complaints.push(`${m.type()}: ${m.text()}`); });
 }
 /** Waits until a device that was just set up is ready, past the offer of notifications. */
-async function inside(page) {
+export async function inside(page) {
     await page.locator('#notifyNo:visible, .destination:visible').first().waitFor();
     if (await page.locator('#notifyNo').isVisible()) await page.click('#notifyNo');
     await page.locator('.destination').first().waitFor();

@@ -2,7 +2,7 @@
 
 import { MAX_FILES, MAX_TEXT, bytesToSend } from '../engine/content.js';
 import { utf8, wellFormed } from '../engine/bytes.js';
-import { chosenDefault, defaultDestination, isUnreachable, limitsOf } from '../engine/destinations.js';
+import { canGoDirectly, chosenDefault, defaultDestination, isUnreachable, limitsOf, needsDirect } from '../engine/destinations.js';
 import { renderDevices } from './devicelist.js';
 import { $, announce, el, icon, setError, setText, show, updateList } from './dom.js';
 import { local } from './storage.js';
@@ -14,6 +14,12 @@ const DRAFT = 'plop-draft';
 const MAX_THUMBNAIL = 25e6;
 
 const fileIcon = (file) => (/^(image|video)\//.test(file.type) ? 'picture' : 'file');
+
+/** Said before something is sent that's more than the server keeps. Null if it isn't. */
+export function goesStraight(account, device, files) {
+    if (!canGoDirectly(account, device) || !needsDirect(account, bytesToSend(files))) return null;
+    return `Your server can keep ${size(limitsOf(account, device).kept)}. This is larger, so it goes straight to “${device.name}”, once both devices are connected. Keep Plop open until it's sent.`;
+}
 
 export function createComposer({ account, outbox, tags, isInFront }) {
     const tagField = createTagField({ tags, chips: $('tagList'), input: $('tag'), suggestions: $('tagSuggestions'), onChange: () => saveDraft() });
@@ -175,8 +181,10 @@ export function createComposer({ account, outbox, tags, isInFront }) {
         if (!canSend) return "There's no other device here yet that can receive. Add one in Settings.";
         const device = account.device(destination());
         if (!device) return 'Choose where to send this.';
-        if (device.online || !account.connected) return '';
         const { name } = device;
+        const straight = goesStraight(account, device, files.map((f) => f.file));
+        if (straight) return straight;
+        if (device.online || !account.connected) return '';
         if (isUnreachable(account, device)) return `“${name}” is offline, so this can't be sent yet. Open Plop there first.`;
         const hold = account.info?.policy.hold_seconds;
         const within = hold ? `, within ${duration(hold)}` : '';

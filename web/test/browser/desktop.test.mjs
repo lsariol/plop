@@ -102,7 +102,7 @@ test('nothing on any screen is wider than the phone, and touch targets are big e
             const out = [];
             if (document.documentElement.scrollWidth > 320) out.push(`scrolls to ${document.documentElement.scrollWidth}`);
             for (const e of document.querySelectorAll('button, a, input, label.destination, textarea')) {
-                const r = e.getBoundingClientRect();
+                const r = (e.closest('.check') ?? e).getBoundingClientRect(); // a tap on its words counts too
                 if (r.width === 0 || e.closest('.destination') && e.tagName === 'INPUT' || e.type === 'radio') continue;
                 if (r.height < 43.5 || r.width < 43.5) out.push(`${e.id || e.textContent} ${r.width}x${r.height}`);
             }

@@ -5,6 +5,7 @@ import { sameCapabilities } from '../js/engine/capabilities.js';
 import { defaultDestination, hasDefaults } from '../js/engine/destinations.js';
 import { isPicture, isVideo, safeType, summary, titleOf } from '../js/engine/summary.js';
 import { findLinks } from '../js/engine/links.js';
+import { Run } from '../js/engine/inbox.js';
 
 test('where a new send goes', () => {
     const account = (own, common, ...receivers) => ({
@@ -72,4 +73,15 @@ test('links in a text', () => {
     const started = performance.now();
     assert.deepEqual(linksIn(`https://example.com/${')'.repeat(200_000)}`), ['https://example.com/']);
     assert.ok(performance.now() - started < 1000, 'a long text takes too long');
+});
+
+test('a piece that comes through the server and directly at the same time counts once', () => {
+    const run = new Run();
+    run.pieces = [100, 100, 100].map((length, chunk) => ({ chunk, length }));
+    run.note(0, 40, 41);
+    run.note(0, 70, 71, run.arriving);
+    run.note(1, 30, 31);
+    assert.equal(run.bytes, 100);
+    run.arrived(run.pieces[0], 129);
+    assert.equal(run.bytes, 130);
 });

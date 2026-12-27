@@ -3,17 +3,19 @@
 import * as database from './database.js';
 import { ApiError, putChunk } from './api.js';
 import { b64, randomBytes, sha256, unb64 } from './bytes.js';
+import { AGAIN, CHUNKS_AT_ONCE, Carrying } from './carrying.js';
 import {
-    CHUNK_SIZE, Sealer, encodePiece, fileDigest, mostSealed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
+    CHUNK_SIZE, Sealer, bytesToSend, encodePiece, fileDigest, mostSealed, mostSealedBytes, piecesOf, receiptIsValid, sealKey, signTransfer,
     worthCompressing,
 } from './content.js';
+import { needsDirect } from './destinations.js';
 import { Lane } from './lane.js';
 import { Pace } from './pace.js';
-import { rankOf } from './slots.js';
+import { routeOf } from './route-choice.js';
+import { SMALL } from './slots.js';
 import { titleOf } from './summary.js';
 
-/** Chunks on their way at once, over all sends, and how many more small sends may have. Each takes about 12 MB of memory. */
-const CHUNKS_AT_ONCE = 4;
+/** Of the chunks on their way to the server at once, over all sends, how many more small sends may have. Each takes about 12 MB of memory. */
 const MORE_FOR_SMALL = 2;
 const FIRST_WAIT = 1_000;
 const LONGEST_WAIT = 30_000;
@@ -21,15 +23,14 @@ const LONGEST_WAIT = 30_000;
 const STUCK = 10_000;
 const ASK_EVERY = 3 * 60_000;
 const JUST_ASKED = 3_000;
+/** How long the server may not know yet what a destination said it has, and how long it isn't asked meanwhile. */
+const NOT_TOLD = 60_000;
+const FIRST_LOOK = 250;
+const LONGEST_LOOK = 2_000;
 const KEEP_FINISHED = 7 * 24 * 3600_000;
 
 const UNFINISHED = ['sending', 'ready'];
 const ENDED = ['delivered', 'canceled', 'expired', 'failed'];
-
-/** One chunk has to wait, or go again with fewer others beside it. The rest goes on. */
-const FOR_NOW = ['rate_limited', 'buffer_full', 'cut_short'];
-/** Why an attempt stops though the send goes on: it was paused, goes to another device, or was stuck. */
-const AGAIN = new DOMException('It starts over.', 'AbortError');
 
 /** What of a record a receipt for its transfer is checked against. */
 const addressOf = ({ transfer, destination, destinationName, keyNo, destSignPub, manifestHash }) =>
@@ -37,6 +38,8 @@ const addressOf = ({ transfer, destination, destinationName, keyNo, destSignPub,
 
 /** Whether trouble with the server goes away by itself, or once the person signs in again. */
 const passes = (err) => err.temporary || err.name === 'AbortError' || ['signed_out', 'client_too_old'].includes(err.code);
+/** The same for a send: once some of it is there, a full server is no reason to give that up. */
+const sendPasses = (err, send) => passes(err) || (err.code === 'quota_full' && send.transfer?.done.size + send.transfer?.unsure.size > 0);
 
 const lockName = (key) => `plop-send-${key}`;
 
@@ -50,17 +53,17 @@ class Send {
     trouble = null; // why it isn't getting on right now
     holdup = null; // what the server said when it took no more for now
     step = 'preparing'; // what it's at, as long as nothing is in the way
-    working = 0; // pieces being read, sealed or uploaded
+    working = 0; // pieces being read, sealed or sent
+    isDirect = false; // whether there's a direct connection for it right now
+    moved = { server: 0, direct: 0 }; // bytes that went over the network each way, also in vain
     transfer = null; // its keys, pieces and progress, once prepared
     spoiled = null; // the file that changed or couldn't be read
-    #uploaded = 0; // bytes of the pieces the server has
-    #underway = new Map(); // by chunk being uploaded, how much of its piece has left, and how many sealed bytes
-    #sent = 0; // bytes that went over the network, also in vain
+    #uploaded = 0; // bytes of the pieces that are there
+    #underway = new Map(); // by chunk being sent, which way, how much of its piece has left, and how many sealed bytes
     #pace = new Pace();
 
-    constructor(record, content = null) {
-        this.record = record;
-        this.content = content;
+    constructor(account, record, content = null) {
+        Object.assign(this, { account, record, content });
     }
 
     get key() { return this.record.key; }
@@ -86,7 +89,7 @@ class Send {
         if (this.state === 'ready') return 'waiting_for_device';
         if (this.state !== 'sending') return null;
         if (this.isPaused) return 'paused';
-        if (this.trouble || (this.step === 'moving' && this.working === 0)) return 'waiting';
+        if (this.trouble || (this.step === 'moving' && this.working === 0 && !this.isDirect)) return 'waiting';
         return this.step;
     }
 
@@ -95,15 +98,33 @@ class Send {
         return this.stage === 'moving' ? this.#pace.look(this.size - this.#there) : { speed: null, secondsLeft: null };
     }
 
+    /** Whether it's more than the server keeps, so that it can only go directly. */
+    get needsDirect() {
+        return Boolean(this.content) && needsDirect(this.account, this.transfer?.request.bytes ?? bytesToSend(this.content.files));
+    }
+
+    /** Whether it's stuck until there's a direct connection. */
+    get waitsForDirect() { return this.stage === 'waiting' && !this.trouble && this.step === 'moving' && this.needsDirect; }
+
+    /** Why there's no use in waiting for a direct connection any longer, if so. It may take as long as things wait on the server. */
+    get hopeless() {
+        const { account, record } = this;
+        const device = account.device(record.destination);
+        if (device && !device.capabilities?.direct) return 'direct_off';
+        const holds = account.info?.policy.hold_seconds;
+        return holds && Date.now() - record.at >= holds * 1000 ? 'no_direct' : null;
+    }
+
     /** Whether it moves on a line so slow that its pieces barely make it. */
-    get isSlow() { return this.stage === 'moving' && lane.isSlow; }
+    get isSlow() { return this.stage === 'moving' && !this.isDirect && lane.isSlow; }
 
     /** How it got there: by which route, what compression saved, how many pieces had to be sent again, and the last problem on the way. */
     get how() {
         if (!this.transfer) return this.record.how;
-        const { pieces, tried, done, repeated, problem } = this.transfer;
+        const { pieces, tried, done, confirmed, repeated, problem } = this.transfer;
         const saved = [...tried].reduce((sum, [chunk, less]) => sum + (done.has(chunk) ? less : 0), 0);
-        return { route: pieces.length > 0 ? 'server' : null, saved, repeated, problem };
+        const directBytes = [...confirmed].reduce((sum, chunk) => sum + pieces[chunk].length, 0);
+        return { ...routeOf({ pieces, directBytes, serverBytes: this.#uploaded - directBytes, isDirect: this.isDirect }), saved, repeated, problem };
     }
 
     /** Bytes of its files that are there, or have left at least. */
@@ -116,7 +137,7 @@ class Send {
         const done = this.content.files.map((file) => (this.state === 'sending' ? 0 : file.size));
         if (this.state !== 'sending') return done;
         for (const { chunk, file, length } of this.transfer?.pieces ?? []) {
-            done[file] += this.transfer.done.has(chunk) ? length : Math.min(this.#underway.get(chunk)?.done ?? 0, length - 1); // it's done only once the server has it
+            done[file] += this.transfer.done.has(chunk) ? length : Math.min(this.#underway.get(chunk)?.done ?? 0, length - 1); // it's done only once it's known to be there
         }
         return done;
     }
@@ -128,8 +149,12 @@ class Send {
         return this.size === 0 ? 0 : Math.min(1, this.#there / this.size);
     }
 
-    /** Seals everything but the files, for one transfer to one device. If it's stopped meanwhile, nothing of that counts. */
-    async prepare(account, destination, signal) {
+    /**
+     * Seals everything but the files, for one transfer to one device. If it's stopped meanwhile, nothing of that counts.
+     * For one that may go directly, the server keeps no room before some of it comes there.
+     */
+    async prepare(destination, { mayBeDirect, signal }) {
+        const { account } = this;
         const { text, tags, files } = this.content;
         const manifest = { v: 1, created_at: Math.floor(Date.now() / 1000), tags, chunk_size: CHUNK_SIZE };
         if (text) manifest.text = text;
@@ -147,12 +172,16 @@ class Send {
         const manifestHash = b64(await sha256(sealedManifest));
         signal.throwIfAborted();
         this.transfer = {
-            id, sealer, pieces, hashes: [], done: new Set(), created: false, tried: new Map(), repeated: 0, problem: null,
+            id, sealer, pieces, hashes: [], created: false,
+            done: new Set(), // chunks that are there: on the server, or safely on the destination
+            confirmed: new Set(), // those of them the destination said it has. The server may not know yet
+            unsure: new Map(), // pieces by chunk that were lost with a direct connection, or arrived just before
+            tried: new Map(), repeated: 0, problem: null,
             compress: files.map((f) => worthCompressing(f) && destination.capabilities.codecs.includes('gzip') && 'CompressionStream' in window),
             request: {
                 id, destination_id: destination.id, key_no: destination.key_no, sealed_key: b64(sealedKey),
                 sealed_manifest: b64(sealedManifest), signature,
-                chunks: pieces.length, bytes: mostSealedBytes(pieces), direct: false,
+                chunks: pieces.length, bytes: mostSealedBytes(pieces), direct: mayBeDirect,
             },
         };
         this.#count();
@@ -166,26 +195,23 @@ class Send {
         this.#uploaded = this.transfer.pieces.reduce((sum, p) => sum + (this.transfer.done.has(p.chunk) ? p.length : 0), 0);
     }
 
-    /** Takes over which chunks the server has, from lists of [first, last]. */
-    setDone(ranges) {
-        this.transfer.done = new Set();
-        for (const [first, last] of ranges) {
-            for (let n = first; n <= last; n++) this.transfer.done.add(n);
-        }
-        this.#count();
-    }
-
-    setMissing(ranges) {
-        for (const [first, last] of ranges) {
-            for (let n = first; n <= last; n++) this.transfer.done.delete(n);
-        }
-        this.#count();
-    }
-
-    /** Reads, seals and uploads one piece of a file. */
-    async upload(piece, account, signal, onProgress) {
+    /** Takes over which chunks the server knows of. */
+    setDone(chunks) {
         const { transfer } = this;
-        const { id, sealer, hashes, compress, done, tried } = transfer;
+        transfer.done = new Set([...chunks, ...transfer.confirmed]);
+        for (const chunk of transfer.done) if (transfer.unsure.delete(chunk)) transfer.confirmed.add(chunk);
+        this.#count();
+    }
+
+    setMissing(chunks) {
+        for (const chunk of chunks) [this.transfer.done, this.transfer.confirmed].forEach((there) => there.delete(chunk));
+        this.#count();
+    }
+
+    /** Reads and seals one piece of a file. */
+    async seal(piece, signal) {
+        const { transfer } = this;
+        const { sealer, hashes, compress, tried } = transfer;
         const file = this.content.files[piece.file];
         let data;
         try {
@@ -197,38 +223,61 @@ class Send {
             this.spoiled = file;
             throw err;
         }
-
         const sealed = await sealer.seal('chunk', await encodePiece(data, compress[piece.file]), piece);
-        const digest = await sha256(sealed);
         signal.throwIfAborted();
         if (tried.has(piece.chunk)) transfer.repeated++;
         tried.set(piece.chunk, mostSealed(piece) - sealed.length);
+        return sealed;
+    }
+
+    /** Has the server take a piece. */
+    async upload(piece, signal, onProgress) {
+        const { chunk } = piece;
+        const sealed = await this.seal(piece, signal);
+        const digest = await sha256(sealed);
+        signal.throwIfAborted();
         const onSent = (part) => {
-            const sent = part * sealed.length;
-            this.#sent += sent - (this.#underway.get(piece.chunk)?.sent ?? 0);
-            this.#underway.set(piece.chunk, { sent, done: part * piece.length });
-            this.#pace.note(this.#sent, this.#there);
+            this.note(piece, 'server', part * sealed.length, sealed.length);
             onProgress();
         };
         try {
             const since = Date.now();
-            await account.watch(putChunk(id, piece.chunk, sealed, digest, { signal, onProgress: onSent, patience: lane.patience }));
+            await this.account.watch(putChunk(this.transfer.id, chunk, sealed, digest, { signal, onProgress: onSent, patience: lane.patience }));
             signal.throwIfAborted();
             lane.arrived(sealed.length, Date.now() - since);
             onSent(1);
-            if (!done.has(piece.chunk)) {
-                done.add(piece.chunk);
-                this.#uploaded += piece.length;
-            }
         } finally {
-            this.#underway.delete(piece.chunk);
+            this.stopped(chunk, 'server');
         }
+    }
+
+    /** Takes note of how many sealed bytes of a piece left, and which way. */
+    note(piece, way, sent, total) {
+        const before = this.#underway.get(piece.chunk);
+        this.moved[way] += sent - (before?.way === way ? before.sent : 0);
+        this.#underway.set(piece.chunk, { way, sent, done: sent / total * piece.length });
+        this.#pace.note(this.moved.server + this.moved.direct, this.#there);
+    }
+
+    /** A piece no longer goes this way. */
+    stopped(chunk, way) {
+        if (this.#underway.get(chunk)?.way === way) this.#underway.delete(chunk);
+    }
+
+    /** A piece is there. */
+    arrived({ chunk, length }, way) {
+        const { done, confirmed } = this.transfer;
+        this.#underway.delete(chunk);
+        if (done.has(chunk)) return;
+        done.add(chunk);
+        if (way === 'direct') confirmed.add(chunk);
+        this.#uploaded += length;
     }
 
     /** Its speed is measured anew, as after a pause. */
     startMeasuring() {
         this.#pace.reset();
-        this.#pace.note(this.#sent, this.#there);
+        this.#pace.note(this.moved.server + this.moved.direct, this.#there);
     }
 
     /** Splits its files into those that can still be read and those that have to be chosen again. */
@@ -271,9 +320,9 @@ export class Outbox extends EventTarget {
     #loading = Promise.resolve();
     #asked = 0; // when it last asked how everything stands
 
-    constructor(account) {
+    constructor(account, connections) {
         super();
-        this.account = account;
+        Object.assign(this, { account, connections });
         account.addEventListener('connected', () => this.#catchUp());
         account.addEventListener('transfer', ({ detail }) => this.#onEvent(detail));
         account.addEventListener('change', () => this.#checkDestinations());
@@ -332,7 +381,7 @@ export class Outbox extends EventTarget {
             }
             // Either another tab is sending it, or Plop was closed and its files are gone.
             if (record.state === 'sending' && !await isAbandoned(record.key)) continue;
-            const send = mine ?? new Send(record);
+            const send = mine ?? new Send(this.account, record);
             if (mine) mine.record = record;
             else this.sends.push(send);
             if (record.state === 'sending') {
@@ -357,12 +406,12 @@ export class Outbox extends EventTarget {
         this.wake();
     }
 
-    /** Asks about everything that waits to be delivered: the event that says so can get lost. */
+    /** Asks about everything that only waits: the event that says it's over can get lost. The rest finds out with its next piece. */
     async askAll() {
         if (this.account.phase !== 'ready' || Date.now() - this.#asked < JUST_ASKED) return;
         this.#asked = Date.now();
         for (const send of this.sends) {
-            if (send.state === 'ready') await this.#ask(send);
+            if (send.state === 'ready' || send.waitsForDirect) await this.#ask(send);
         }
     }
 
@@ -375,7 +424,7 @@ export class Outbox extends EventTarget {
             destinationName: destination.name, title: titleOf(content), files: content.files.length,
             size: content.files.reduce((sum, f) => sum + f.size, 0), text: content.text, tags: content.tags, ...more,
         };
-        const send = new Send(record, content);
+        const send = new Send(this.account, record, content);
         this.sends.unshift(send);
         this.changed();
         try {
@@ -484,7 +533,7 @@ export class Outbox extends EventTarget {
                     if (send.state !== 'sending') return;
                     if (!send.transfer) continue;
                 }
-                if (!passes(err)) {
+                if (!sendPasses(err, send)) {
                     if (!(err instanceof ApiError)) console.error(err);
                     return this.#fail(send, err instanceof ApiError ? err.code : 'fault');
                 }
@@ -509,7 +558,8 @@ export class Outbox extends EventTarget {
         if (!send.transfer) {
             send.step = 'preparing';
             if (!account.canSendTo(record.destination)) throw new ApiError('destination_gone', "That device isn't there any more.");
-            await send.prepare(account, account.device(record.destination), signal);
+            const mayBeDirect = send.needsDirect || (send.size > SMALL && this.connections.canReach(record.destination));
+            await send.prepare(account.device(record.destination), { mayBeDirect, signal });
             await this.#save(send);
             signal.throwIfAborted();
         }
@@ -519,7 +569,12 @@ export class Outbox extends EventTarget {
         if (transfer.created) {
             const { stored, received } = await account.call('GET', `${path}/chunks`);
             signal.throwIfAborted();
-            send.setDone([...stored, ...received]);
+            send.setDone(chunksIn([...stored, ...received]));
+            if (send.needsDirect) { // nothing else would tell that it's over
+                await this.#ask(send);
+                signal.throwIfAborted();
+                if (send.state !== 'sending') return;
+            }
         } else {
             await account.call('POST', '/transfers', transfer.request);
             transfer.created = true;
@@ -536,67 +591,46 @@ export class Outbox extends EventTarget {
         for (;;) {
             send.step = 'moving';
             send.startMeasuring();
-            await this.#uploadMissing(send, signal);
+            await this.#carry(send, signal);
             send.step = 'finishing';
             this.changed();
-            try {
-                const answer = await account.call('POST', `${path}/complete`, { sealed_trailer: await send.trailer() });
-                if (send.transfer !== transfer) throw signal.reason; // it goes to another device now
-                return await this.#apply(send, answer);
-            } catch (err) {
-                if (err.code !== 'missing_chunks') throw err;
-                send.setMissing(err.missing);
-            }
+            const answer = await this.#complete(send, signal);
+            if (!answer) continue;
+            if (send.transfer !== transfer) throw signal.reason; // it goes to another device now
+            return await this.#apply(send, answer);
         }
     }
 
-    /** Uploads several chunks at a time. The first problem stops them all, but not that the server takes no more for now. */
-    async #uploadMissing(send, signal) {
-        const { transfer } = send;
-        const { pieces, done } = transfer;
-        const missing = pieces.filter((p) => !done.has(p.chunk));
-        const problem = new AbortController();
-        const stop = AbortSignal.any ? AbortSignal.any([signal, problem.signal]) : either(signal, problem.signal);
-        const rank = rankOf(send.size, Boolean(send.record.item));
-        let restsUntil = 0;
-        const work = async () => {
-            while (missing.length > 0) {
-                const give = await lane.slots.take(1, { rank, signal: stop });
-                let piece;
-                send.working++;
-                try {
-                    piece = missing.shift();
-                    if (!piece) return;
-                    send.lastMoved = Date.now();
-                    await send.upload(piece, this.account, stop, () => {
-                        send.lastMoved = Date.now();
-                        this.dispatchEvent(new CustomEvent('progress', { detail: send }));
-                    });
-                    send.holdup = null;
-                } catch (err) {
-                    const isFirst = !stop.aborted; // the first problem ends the others
-                    if (isFirst && ['unreachable', 'cut_short'].includes(err.code)) lane.failed({ isTooSlow: err.code === 'cut_short' });
-                    if (!FOR_NOW.includes(err.code)) {
-                        problem.abort(err);
-                        throw err;
-                    }
-                    // Uploads that died while the phone slept still count for a few minutes.
-                    missing.unshift(piece);
-                    send.holdup = transfer.problem = err.code;
-                    restsUntil = Math.max(restsUntil, Date.now() + Math.max(err.retryAfter, FIRST_WAIT));
-                } finally {
-                    send.working--;
-                    give();
-                }
-                if (restsUntil <= Date.now()) continue;
-                this.changed();
-                if (await this.#rest(restsUntil - Date.now(), stop)) restsUntil = 0;
-            }
+    #carry(send, signal) {
+        const onProgress = () => {
+            send.lastMoved = Date.now();
+            this.dispatchEvent(new CustomEvent('progress', { detail: send }));
         };
-        const results = await Promise.allSettled(Array.from({ length: CHUNKS_AT_ONCE }, work));
-        signal.throwIfAborted();
-        if (problem.signal.aborted) throw problem.signal.reason;
-        if (results.some((r) => r.status === 'rejected')) throw new ApiError('fault', 'An upload stopped.');
+        const { account, connections } = this;
+        return new Carrying({ send, account, connections, lane, signal, onProgress, onChange: () => this.changed(), rest: (ms, stop) => this.#rest(ms, stop) }).run();
+    }
+
+    /** Tells the server that all of it is there. Returns its answer, or null if something is missing after all. */
+    async #complete(send, signal) {
+        const { transfer } = send;
+        const end = Date.now() + NOT_TOLD;
+        for (let wait = FIRST_LOOK; ; wait = Math.min(wait * 2, LONGEST_LOOK)) {
+            try {
+                return await this.account.call('POST', `/transfers/${transfer.id}/complete`, { sealed_trailer: await send.trailer() });
+            } catch (err) {
+                if (err.code !== 'missing_chunks') throw err;
+                signal.throwIfAborted();
+                // The destination has these, but the server hears that from it a moment later.
+                const missing = chunksIn(err.missing);
+                const isOnlyUntold = missing.every((chunk) => transfer.confirmed.has(chunk));
+                if (!isOnlyUntold || Date.now() >= end) {
+                    send.setMissing(isOnlyUntold ? missing : missing.filter((chunk) => !transfer.confirmed.has(chunk)));
+                    return null;
+                }
+            }
+            await this.#rest(wait, signal);
+            signal.throwIfAborted();
+        }
     }
 
     /** Waits, or until the signal says stop, or somebody or something wakes it. Returns whether it was woken. */
@@ -622,7 +656,7 @@ export class Outbox extends EventTarget {
         [...this.#wakers].forEach((wake) => wake());
         const stuck = lane.isSlow ? lane.patience : STUCK;
         for (const send of this.sends) {
-            if (send.working > 0 && Date.now() - send.lastMoved > stuck) send.attempt.abort(AGAIN);
+            if ((send.working > 0 || send.isDirect) && Date.now() - send.lastMoved > stuck) send.attempt.abort(AGAIN);
         }
         this.askAll();
     }
@@ -755,7 +789,7 @@ export class Outbox extends EventTarget {
         if (answer.state !== 'delivered' || !record) return;
         let send = this.sends.find((s) => s.key === record.key);
         if (!send) {
-            send = new Send(record);
+            send = new Send(this.account, record);
             this.sends = [...this.sends, send].sort((a, b) => b.record.at - a.record.at);
         }
         this.#takeOver(send, record);
@@ -893,6 +927,9 @@ export class Outbox extends EventTarget {
     }
 }
 
+/** The numbers in lists of [first, last]. */
+const chunksIn = (ranges) => ranges.flatMap(([first, last]) => Array.from({ length: last - first + 1 }, (_, i) => first + i));
+
 /** What a record keeps of a transfer that another takes the place of, for as long as its device may still say that it has it. */
 function takenBack(record) {
     const { transfer, takenBack: earlier = [] } = record;
@@ -903,14 +940,4 @@ function takenBack(record) {
 async function isAbandoned(key) {
     if (!navigator.locks) return true;
     return navigator.locks.request(lockName(key), { ifAvailable: true }, (lock) => lock !== null);
-}
-
-/** AbortSignal.any, for browsers without it. */
-function either(...signals) {
-    const both = new AbortController();
-    for (const signal of signals) {
-        if (signal.aborted) both.abort(signal.reason);
-        signal.addEventListener('abort', () => both.abort(signal.reason), { once: true });
-    }
-    return both.signal;
 }
