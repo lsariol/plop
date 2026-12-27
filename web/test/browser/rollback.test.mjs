@@ -19,7 +19,7 @@ const serve = async (version) => {
 const release = (page) => page.locator('meta[name="plop-version"]').getAttribute('content');
 const databaseVersion = (page) => page.evaluate(async () => (await indexedDB.databases()).find((d) => d.name === 'plop').version);
 const upgraded = async (page) => {
-    for (let i = 0; await databaseVersion(page) !== 2; i++) {
+    for (let i = 0; (await databaseVersion(page)) !== 2; i++) {
         assert.ok(i < 100, 'the database was not upgraded');
         await h.sleep(100);
     }
@@ -105,7 +105,7 @@ test("a removed phone that kept its Inbox asks a server that doesn't know about 
     assert.equal(await files(page), 1);
     await home.pc.do('revoke', { device: id });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await until('nothing left', async () => await files(page) === 0);
+    await until('nothing left', async () => (await files(page)) === 0);
 });
 
 /** A phone whose removal only v0.5.0 heard of. It forgets the account, but doesn't know that there's an Inbox. */

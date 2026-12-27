@@ -1,5 +1,4 @@
-// Runs the real server behind a proxy that can cut and slow the connection, and test PCs beside it, all
-// in one container. See run.sh.
+// Runs the real server behind a proxy that can cut and slow the connection, with test PCs beside it. See run.sh.
 
 import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
@@ -19,13 +18,20 @@ export const ORIGIN = `http://localhost:${PORT}`;
 const SERVER = PORT + 1;
 const PCS = PORT + 2;
 const settings = {
-    SERVER_PORT: String(SERVER), PAYLOAD_DIR: payloads, PUBLIC_ORIGIN: ORIGIN, TRUSTED_PROXY: 'true', GOMAXPROCS: '2',
+    SERVER_PORT: String(SERVER),
+    PAYLOAD_DIR: payloads,
+    PUBLIC_ORIGIN: ORIGIN,
+    TRUSTED_PROXY: 'true',
+    GOMAXPROCS: '2',
     ALLOW_REGISTRATION: 'true', // only the oldest server knows it
 };
 
 /** How long one step may take. A computer with much else to do needs it, and one that hasn't is long done. */
 export const PATIENCE = 60_000;
-export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+export const sleep = (ms) =>
+    new Promise((r) => {
+        setTimeout(r, ms);
+    });
 
 let server = null;
 /** `exe` is one that run.sh built, and `push` the secret the server's key for notifications comes from. */
@@ -33,34 +39,51 @@ export async function startServer({ exe = 'plop', version = 'v0.6.0', push = '' 
     Object.assign(settings, { WEBPUSH_SECRET: push, PLOP_VERSION: version });
     fs.mkdirSync(payloads, { recursive: true });
     server = spawn(path.join(BIN, exe), [], { env: { ...process.env, ...settings }, stdio: ['ignore', 'ignore', fs.openSync('/tmp/server.log', 'a')] });
-    for (const until = Date.now() + PATIENCE; Date.now() < until && server.exitCode === null;) {
+    for (const until = Date.now() + PATIENCE; Date.now() < until && server.exitCode === null; ) {
         try {
             if ((await fetch(`http://127.0.0.1:${SERVER}/health`)).ok) return;
-        } catch { /* not yet */ }
+        } catch {
+            /* not yet */
+        }
         await sleep(100);
     }
     throw new Error(`the server did not start: ${fs.readFileSync('/tmp/server.log', 'utf8').slice(-2000)}`);
 }
 export async function stopServer() {
     if (!server) return;
-    const gone = new Promise((ok) => { server.once('exit', ok); });
+    const gone = new Promise((ok) => {
+        server.once('exit', ok);
+    });
     server.kill();
     await gone;
     server = null;
 }
-export const plop = (...args) => execFileSync(path.join(BIN, 'plop'), args, { encoding: 'utf8', env: { ...process.env, ...settings }, stdio: ['ignore', 'pipe', 'pipe'] });
+export const plop = (...args) =>
+    execFileSync(path.join(BIN, 'plop'), args, { encoding: 'utf8', env: { ...process.env, ...settings }, stdio: ['ignore', 'pipe', 'pipe'] });
 export const inviteCode = () => plop('invite').match(/[2-9A-Z]{4}(-[2-9A-Z]{4})+/)[0];
 export const resetCode = (user) => plop('reset-account', user, '--yes').match(/[2-9A-Z]{4}(-[2-9A-Z]{4})+/)[0];
 
 // ─── Proxy ────────────────────────────────────────────────────────────────
 /** Rates are bytes a second: `rate` and `down_rate` of each request with a chunk, `total` of all of them together. */
-export const line = { down: false, rate: 0, down_rate: 0, total: 0, sockets: new Set(), chunkPuts: 0, onChunk: null, onAny: null, slowPage: 0, quiet: false, requests: [] };
+export const line = {
+    down: false,
+    rate: 0,
+    down_rate: 0,
+    total: 0,
+    sockets: new Set(),
+    chunkPuts: 0,
+    onChunk: null,
+    onAny: null,
+    slowPage: 0,
+    quiet: false,
+    requests: [],
+};
 let free = 0; // when what was let through so far has passed the line
 /** Lets some bytes of a chunk through at the rate that's set. */
 async function pass(bytes, rate) {
-    if (rate) await sleep(bytes / rate * 1000);
+    if (rate) await sleep((bytes / rate) * 1000);
     if (!line.total) return;
-    free = Math.max(free, Date.now()) + bytes / line.total * 1000;
+    free = Math.max(free, Date.now()) + (bytes / line.total) * 1000;
     await sleep(free - Date.now());
 }
 const ip = () => `10.${1 + Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
@@ -89,21 +112,34 @@ const proxy = http.createServer(async (req, res) => {
         line.chunkPuts++;
         if (await line.onChunk?.(req, res)) return;
     }
-    const up = http.request({ host: '127.0.0.1', port: SERVER, method: req.method, path: req.url, headers: { ...req.headers, 'cf-connecting-ip': ip() } }, (answer) => {
-        res.writeHead(answer.statusCode, answer.headers);
-        if ((line.down_rate || line.total) && req.url.includes('/chunks/')) {
-            (async () => {
-                const closed = new Promise((ok) => { res.once('close', ok); });
-                for await (const part of answer) {
-                    if (!res.write(part)) await Promise.race([closed, new Promise((ok) => { res.once('drain', ok); })]);
-                    await pass(part.length, line.down_rate);
-                }
-                res.end();
-            })().catch(() => res.destroy());
-        } else answer.pipe(res);
-    });
+    const up = http.request(
+        { host: '127.0.0.1', port: SERVER, method: req.method, path: req.url, headers: { ...req.headers, 'cf-connecting-ip': ip() } },
+        (answer) => {
+            res.writeHead(answer.statusCode, answer.headers);
+            if ((line.down_rate || line.total) && req.url.includes('/chunks/')) {
+                (async () => {
+                    const closed = new Promise((ok) => {
+                        res.once('close', ok);
+                    });
+                    for await (const part of answer) {
+                        if (!res.write(part))
+                            await Promise.race([
+                                closed,
+                                new Promise((ok) => {
+                                    res.once('drain', ok);
+                                }),
+                            ]);
+                        await pass(part.length, line.down_rate);
+                    }
+                    res.end();
+                })().catch(() => res.destroy());
+            } else answer.pipe(res);
+        },
+    );
     up.on('error', () => req.socket.destroy());
-    res.on('close', () => { if (!res.writableFinished) up.destroy(); });
+    res.on('close', () => {
+        if (!res.writableFinished) up.destroy();
+    });
     if (line.rate || line.total) {
         try {
             for await (const part of req) {
@@ -111,7 +147,9 @@ const proxy = http.createServer(async (req, res) => {
                 await pass(part.length, line.rate);
             }
             up.end();
-        } catch { up.destroy(); }
+        } catch {
+            up.destroy();
+        }
     } else req.pipe(up);
 });
 proxy.on('connection', (s) => {
@@ -126,7 +164,11 @@ proxy.on('upgrade', (req, socket, head) => {
     if (line.down || line.quiet) return socket.destroy();
     const up = net.connect(SERVER, '127.0.0.1', () => {
         const headers = { ...req.headers, 'cf-connecting-ip': ip() };
-        up.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`);
+        up.write(
+            `${req.method} ${req.url} HTTP/1.1\r\n${Object.entries(headers)
+                .map(([k, v]) => `${k}: ${v}`)
+                .join('\r\n')}\r\n\r\n`,
+        );
         up.write(head);
         up.pipe(socket).pipe(up);
     });
@@ -143,7 +185,9 @@ export function cut() {
     line.down = true;
     for (const s of line.sockets) s.destroy();
 }
-export function restore() { line.down = false; }
+export function restore() {
+    line.down = false;
+}
 
 // ─── PCs ──────────────────────────────────────────────────────────────────
 let pcs;
@@ -160,7 +204,7 @@ export async function newPC(how, body) {
 /** A PC that scans another's QR code, once it's trusted. */
 export async function scanIn(host, name) {
     const pc = await newPC('scan', { link: (await host.do('invite')).link, name });
-    for (const until = Date.now() + PATIENCE; Date.now() < until;) {
+    for (const until = Date.now() + PATIENCE; Date.now() < until; ) {
         if ((await host.do('devices')).some((d) => d.id === pc.id && d.state === 'trusted')) return pc;
         await sleep(100);
     }
@@ -189,8 +233,18 @@ export const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Ap
 export const ANDROID = 'Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36';
 export let browser;
 export async function phone({ agent = IPHONE, desktop = false, ...more } = {}) {
-    const context = await browser.newContext(desktop ? { viewport: { width: 1280, height: 860 }, ...more }
-        : { viewport: { width: 390, height: 844 }, userAgent: agent, hasTouch: true, isMobile: browser.browserType().name() === 'chromium', deviceScaleFactor: 2, ...more });
+    const context = await browser.newContext(
+        desktop
+            ? { viewport: { width: 1280, height: 860 }, ...more }
+            : {
+                  viewport: { width: 390, height: 844 },
+                  userAgent: agent,
+                  hasTouch: true,
+                  isMobile: browser.browserType().name() === 'chromium',
+                  deviceScaleFactor: 2,
+                  ...more,
+              },
+    );
     context.setDefaultTimeout(PATIENCE);
     const page = await context.newPage();
     watch(page);
@@ -199,7 +253,10 @@ export async function phone({ agent = IPHONE, desktop = false, ...more } = {}) {
 export const complaints = [];
 export function watch(page) {
     page.on('pageerror', (e) => complaints.push(`error: ${e.message}`));
-    page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/Failed to load resource|WebSocket connection/.test(m.text())) complaints.push(`${m.type()}: ${m.text()}`); });
+    page.on('console', (m) => {
+        if (['error', 'warning'].includes(m.type()) && !/Failed to load resource|WebSocket connection/.test(m.text()))
+            complaints.push(`${m.type()}: ${m.text()}`);
+    });
 }
 /** Waits until a device that was just set up is ready, past the offer of notifications. */
 export async function inside(page) {
@@ -212,9 +269,12 @@ export async function joinByPassword(home, page) {
     await page.fill('#username', home.username);
     await page.fill('#password', home.password);
     await page.click('#passwordButton');
-    await page.locator('#waitingView').waitFor().catch(async (err) => {
-        throw new Error(`the sign-in got stuck, and the page says: ${await page.locator('body').innerText()}`, { cause: err });
-    });
+    await page
+        .locator('#waitingView')
+        .waitFor()
+        .catch(async (err) => {
+            throw new Error(`the sign-in got stuck, and the page says: ${await page.locator('body').innerText()}`, { cause: err });
+        });
     const { id } = (await home.pc.do('devices')).find((d) => d.state === 'pending');
     await home.pc.do('compare', { device: id });
     await page.click('#waitingMatch');
@@ -243,7 +303,10 @@ export async function pane(page, name) {
     await page.waitForFunction((id) => Math.abs(document.getElementById(id).getBoundingClientRect().left) < 0.5 || innerWidth >= 1100, `${name}View`);
     await sleep(60);
 }
-const VIEWS = [['phone', { width: 390, height: 844 }], ['desktop', { width: 1280, height: 860 }]];
+const VIEWS = [
+    ['phone', { width: 390, height: 844 }],
+    ['desktop', { width: 1280, height: 860 }],
+];
 /** Pictures of what's shown now, in both themes and at both widths. */
 export async function shot(page, name, full = true) {
     const before = complaints.length;
@@ -255,12 +318,16 @@ export async function shot(page, name, full = true) {
         for (const theme of ['light', 'dark']) {
             await page.emulateMedia({ colorScheme: theme });
             if (full) await page.evaluate(() => scrollTo(0, 0));
-            const height = full && await page.evaluate(() => {
-                const panes = document.querySelector('#panes');
-                if (!panes || panes.hidden || document.querySelector('dialog[open]')) return 0;
-                const shown = [...document.querySelectorAll('.pane')].filter((p) => !p.inert);
-                return innerHeight - panes.clientHeight + Math.max(...shown.map((p) => p.firstElementChild.offsetHeight + (p.children[1]?.offsetHeight ?? 0)));
-            });
+            const height =
+                full &&
+                (await page.evaluate(() => {
+                    const panes = document.querySelector('#panes');
+                    if (!panes || panes.hidden || document.querySelector('dialog[open]')) return 0;
+                    const shown = [...document.querySelectorAll('.pane')].filter((p) => !p.inert);
+                    return (
+                        innerHeight - panes.clientHeight + Math.max(...shown.map((p) => p.firstElementChild.offsetHeight + (p.children[1]?.offsetHeight ?? 0)))
+                    );
+                }));
             if (height > size.height) {
                 await page.setViewportSize({ width: size.width, height });
                 await sleep(250);
@@ -287,14 +354,29 @@ export async function qrPicture(page) {
 
 /** `serve` is for startServer, and `whole` takes the browser that also has notifications. */
 export async function setup({ serve = {}, whole = false } = {}) {
-    await new Promise((r) => { proxy.listen(PORT, '127.0.0.1', r); });
+    await new Promise((r) => {
+        proxy.listen(PORT, '127.0.0.1', r);
+    });
     await startServer(serve).catch(async (err) => {
         await teardown();
         throw err;
     });
-    pcs = spawn(path.join(BIN, 'pc'), [`http://127.0.0.1:${SERVER}`, String(PCS)], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, GOMAXPROCS: '2' } });
-    for (let i = 0; i < 200 && !await fetch(`http://127.0.0.1:${PCS}/`).then(() => true, () => false); i++) await sleep(50);
-    browser = kind === 'webkit' ? webkitWithStorage() : await chromium.launch({ args: ['--enable-precise-memory-info'], ...(whole ? { channel: 'chromium' } : {}) });
+    pcs = spawn(path.join(BIN, 'pc'), [`http://127.0.0.1:${SERVER}`, String(PCS)], {
+        stdio: ['ignore', 'ignore', 'inherit'],
+        env: { ...process.env, GOMAXPROCS: '2' },
+    });
+    for (
+        let i = 0;
+        i < 200 &&
+        !(await fetch(`http://127.0.0.1:${PCS}/`).then(
+            () => true,
+            () => false,
+        ));
+        i++
+    )
+        await sleep(50);
+    browser =
+        kind === 'webkit' ? webkitWithStorage() : await chromium.launch({ args: ['--enable-precise-memory-info'], ...(whole ? { channel: 'chromium' } : {}) });
 }
 /** WebKit keeps files only in a real profile, so every context gets one of its own. */
 function webkitWithStorage() {
@@ -312,7 +394,9 @@ function webkitWithStorage() {
             });
             return context;
         },
-        async close() { for (const c of [...open]) await c.close(); },
+        async close() {
+            for (const c of [...open]) await c.close();
+        },
     };
 }
 export async function teardown() {

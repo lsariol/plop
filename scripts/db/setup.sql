@@ -1,11 +1,4 @@
--- Plop's roles, database and access, run by a superuser; safe to run again.
---
---   psql -U postgres -f scripts/db/setup.sql \
---        -v migrator_password=... -v app_password=... -v reader_password=...
---
--- Passwords are needed only for roles that don't exist yet. Use letters and digits:
--- they go into connection strings. An existing plop schema and its tables are
--- handed to plop_owner, so a database set up with a single login role can move over.
+-- Plop's roles, database and access, run by a superuser; safe to run again. Passwords: letters and digits only.
 
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
@@ -93,8 +86,7 @@ ALTER DATABASE plop_db OWNER TO plop_owner;
 REVOKE ALL ON DATABASE plop_db FROM PUBLIC;
 GRANT CONNECT ON DATABASE plop_db TO plop_migrator, plop_app, plop_reader;
 
--- 4. Inside the database: the schema and its tables belong to the owner, and nobody
---    else may create in public. Sequences tied to a table move with it.
+-- 4. Inside the database: the schema and its tables belong to the owner, and nobody else may create in public.
 
 \connect plop_db
 DO $$

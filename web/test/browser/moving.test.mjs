@@ -22,8 +22,9 @@ const isEmpty = (page) => until('nothing left here', async () => (await here(pag
 async function phoneWith(contents, options) {
     const home = await h.household();
     const page = await h.joined(home, options);
-    const id = await ownId(home, options?.desktop ? 'Chrom' : 'iPhone').catch(() => null)
-        ?? (await home.pc.do('devices')).find((d) => d.state === 'trusted' && d.name !== 'Desk PC').id;
+    const id =
+        (await ownId(home, options?.desktop ? 'Chrom' : 'iPhone').catch(() => null)) ??
+        (await home.pc.do('devices')).find((d) => d.state === 'trusted' && d.name !== 'Desk PC').id;
     for (const content of contents) await send(home, id, content);
     await until('all are here', async () => (await here(page)).length === contents.length);
     await go(page, 'inbox');
@@ -57,7 +58,8 @@ async function open(context) {
 test('what was chosen goes to the PC whole, and is deleted here once it has it', async () => {
     const { home, page, id } = await phoneWith([
         { text: 'two files and a text', tags: ['work', 'later'], files: [FILE('a.bin', 6_000_000), FILE('photo.jpg', 5000, 9)] },
-        { text: 'only words' }, { text: 'stays' },
+        { text: 'only words' },
+        { text: 'stays' },
     ]);
     await page.click('#inboxSelect');
     for (const words of ['two files', 'only words']) await item(page, words).locator('.pick').click();
@@ -73,7 +75,13 @@ test('what was chosen goes to the PC whole, and is deleted here once it has it',
     assert.equal(await files(page), 0);
     const got = (await received(home)).find((r) => r.text.startsWith('two'));
     assert.deepEqual(got.tags, ['work', 'later']);
-    assert.deepEqual(got.files.map((f) => [f.name, f.size, f.type]), [['a.bin', 6_000_000, 'application/x-thing'], ['photo.jpg', 5000, 'application/x-thing']]);
+    assert.deepEqual(
+        got.files.map((f) => [f.name, f.size, f.type]),
+        [
+            ['a.bin', 6_000_000, 'application/x-thing'],
+            ['photo.jpg', 5000, 'application/x-thing'],
+        ],
+    );
     const [sent] = await records(page, 'sends');
     assert.equal(sent.state, 'delivered');
     // They never come back, though the PC sends the phone other things.
@@ -96,7 +104,12 @@ test('all of it goes a few at a time, and each only once', async () => {
     await h.shot(page, 'phone-moving');
     await home.pc.do('mode', { mode: '' });
     await isEmpty(page);
-    assert.deepEqual(await texts(home), few(14).map((c) => c.text).sort());
+    assert.deepEqual(
+        await texts(home),
+        few(14)
+            .map((c) => c.text)
+            .sort(),
+    );
 });
 
 test('closed halfway through an upload: it goes on when Plop is opened, and arrives once', async () => {
@@ -152,7 +165,11 @@ function closeAtComplete(page) {
             h.line.onAny = null;
             const parts = [];
             for await (const part of req) parts.push(part);
-            await fetch(`http://127.0.0.1:${h.PORT + 1}${req.url}`, { method: 'POST', body: Buffer.concat(parts), headers: { cookie: req.headers.cookie, 'plop-client': req.headers['plop-client'], 'content-type': 'application/json' } });
+            await fetch(`http://127.0.0.1:${h.PORT + 1}${req.url}`, {
+                method: 'POST',
+                body: Buffer.concat(parts),
+                headers: { cookie: req.headers.cookie, 'plop-client': req.headers['plop-client'], 'content-type': 'application/json' },
+            });
             await page.close();
             req.socket.destroy();
             closed();
@@ -164,7 +181,9 @@ function closeAtComplete(page) {
 const slowFiles = (ms) => {
     const { getDirectoryHandle } = FileSystemDirectoryHandle.prototype;
     FileSystemDirectoryHandle.prototype.getDirectoryHandle = async function slowly(...args) {
-        await new Promise((ok) => { setTimeout(ok, ms); });
+        await new Promise((ok) => {
+            setTimeout(ok, ms);
+        });
         return getDirectoryHandle.apply(this, args);
     };
 };
@@ -256,14 +275,21 @@ test('stopped just as it turns out that all of it was sent: it is canceled', asy
     // Remembering what to cancel takes the browser a second, and the server's answer comes during it.
     await context.addInitScript(() => {
         const complete = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
-        Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...complete, set(act) {
-            complete.set.call(this, this.mode === 'readwrite' && this.objectStoreNames.contains('values') ? () => setTimeout(act, 1000) : act);
-        } });
+        Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+            ...complete,
+            set(act) {
+                complete.set.call(this, this.mode === 'readwrite' && this.objectStoreNames.contains('values') ? () => setTimeout(act, 1000) : act);
+            },
+        });
     });
     await slowly(context); // or else it's sent again before it can be stopped
     let asked, stopped;
-    const isAsked = new Promise((ok) => { asked = ok; });
-    const isStopped = new Promise((ok) => { stopped = ok; });
+    const isAsked = new Promise((ok) => {
+        asked = ok;
+    });
+    const isStopped = new Promise((ok) => {
+        stopped = ok;
+    });
     h.line.onAny = async (req) => {
         if (req.method === 'GET' && /\/transfers\/[^/?]+$/.test(req.url)) {
             asked();
@@ -295,9 +321,12 @@ test('a copy of a send that was read before it changed does not replace it', asy
     // What the browser reads comes back late, as it was when it was read.
     await context.addInitScript(() => {
         const complete = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
-        Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...complete, set(act) {
-            complete.set.call(this, this.mode === 'readonly' && this.objectStoreNames.contains('sends') ? () => setTimeout(act, 1000) : act);
-        } });
+        Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+            ...complete,
+            set(act) {
+                complete.set.call(this, this.mode === 'readonly' && this.objectStoreNames.contains('sends') ? () => setTimeout(act, 1000) : act);
+            },
+        });
     });
     h.line.onAny = async (req) => {
         if (/\/transfers\/[^/?]+$/.test(req.url)) await h.sleep(300);
@@ -531,7 +560,10 @@ test("two tabs: one that lost the server's attention still finishes, and the oth
     await other.locator('#moving').waitFor();
     await home.pc.do('mode', { mode: '' });
     await other.locator('#inboxEmpty').waitFor({ timeout: 60_000 });
-    assert.deepEqual(await texts(home), few(3).map((c) => c.text));
+    assert.deepEqual(
+        await texts(home),
+        few(3).map((c) => c.text),
+    );
 });
 
 test('a PC that is offline: things wait on the server where the account allows that, and else here', async () => {
@@ -548,7 +580,7 @@ test('a PC that is offline: things wait on the server where the account allows t
     await page.click('#inboxSelect');
     await page.click('#selectionAll');
     await page.click('#selectionMove');
-    await page.locator('#moveNote', { hasText: "is offline, so nothing can be moved there yet" }).waitFor();
+    await page.locator('#moveNote', { hasText: 'is offline, so nothing can be moved there yet' }).waitFor();
     assert.equal(await page.locator('#moveYes').isEnabled(), false);
     await home.pc.do('online', { online: 'yes' });
     await page.locator('#moveYes:enabled').waitFor();
@@ -594,9 +626,15 @@ test('no room on the server because of something else: it waits and goes on', as
 });
 
 test('deleted here meanwhile, or its files are gone: nothing is made up', async () => {
-    const { home, page, id } = await phoneWith([{ text: 'whole', files: [FILE()] }, { text: 'broken', files: [FILE()] }]);
+    const { home, page, id } = await phoneWith([
+        { text: 'whole', files: [FILE()] },
+        { text: 'broken', files: [FILE()] },
+    ]);
     const { id: broken } = (await here(page)).find((r) => r.text === 'broken');
-    await page.evaluate(async (name) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('received')).removeEntry(name, { recursive: true }), broken);
+    await page.evaluate(
+        async (name) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('received')).removeEntry(name, { recursive: true }),
+        broken,
+    );
     await moveAll(page);
     await item(page, "Its files aren't all here any more").waitFor();
     await until('one is gone', async () => (await here(page)).length === 1);
@@ -610,7 +648,9 @@ test('deleted here meanwhile, or its files are gone: nothing is made up', async 
     await page.click('#movingClose');
     await moveAll(page);
     await until('it began', async () => h.line.chunkPuts > puts);
-    await item(page, 'deleted').getByRole('button', { name: /^Delete/ }).click();
+    await item(page, 'deleted')
+        .getByRole('button', { name: /^Delete/ })
+        .click();
     await page.click('#askYes');
     await until('given up', async () => (await records(page, 'sends')).every((s) => ['delivered', 'canceled', 'failed'].includes(s.state)));
     h.line.rate = 0;
@@ -678,15 +718,22 @@ test('signing out offers to move first, waits for it, and then goes on', async (
 });
 
 for (const [what, begin, signedIn] of [
-    ['a move', async (page) => {
-        await page.click('#inboxSelect');
-        await page.click('#selectionAll');
-        await page.click('#selectionMove');
-    }],
-    ['the move before signing out', async (page) => {
-        await page.click('#settingsButton');
-        await page.click('#signOut');
-    }, true],
+    [
+        'a move',
+        async (page) => {
+            await page.click('#inboxSelect');
+            await page.click('#selectionAll');
+            await page.click('#selectionMove');
+        },
+    ],
+    [
+        'the move before signing out',
+        async (page) => {
+            await page.click('#settingsButton');
+            await page.click('#signOut');
+        },
+        true,
+    ],
 ]) {
     test(`${what} that has just begun: Escape and the other buttons don't call off half of it`, async () => {
         const { home, page } = await phoneWith([{ text: 'mine' }]);
@@ -696,9 +743,12 @@ for (const [what, begin, signedIn] of [
         // Noting the move takes a while.
         await page.evaluate(() => {
             const complete = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
-            Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { ...complete, set(act) {
-                complete.set.call(this, this.mode === 'readwrite' && this.objectStoreNames.contains('received') ? () => setTimeout(act, 1500) : act);
-            } });
+            Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+                ...complete,
+                set(act) {
+                    complete.set.call(this, this.mode === 'readwrite' && this.objectStoreNames.contains('received') ? () => setTimeout(act, 1500) : act);
+                },
+            });
         });
         await page.click('#moveYes');
         for (const id of ['[value=no]', '#moveWithout']) assert.equal(await page.locator(`#moveDialog ${id}`).isDisabled(), true);
@@ -718,7 +768,10 @@ for (const [what, begin, signedIn] of [
 /** A phone that is moving one of three files, which gets nowhere. */
 async function movingOne() {
     const { home, page, id } = await phoneWith([{ text: 'three papers', files: [FILE('a.pdf', 5000, 1), FILE('b.pdf', 5000, 2), FILE('c.pdf', 5000, 3)] }]);
-    h.line.onChunk = (req, res) => { res.writeHead(503, { 'Retry-After': '1' }).end(); return true; };
+    h.line.onChunk = (_req, res) => {
+        res.writeHead(503, { 'Retry-After': '1' }).end();
+        return true;
+    };
     const file = (name) => item(page, 'three papers').locator('.file', { hasText: name });
     await page.click('#inboxSelect');
     await file('b.pdf').click();
@@ -764,7 +817,10 @@ test('removed while a single file is moved, with its Inbox kept: the rest can be
     await go(page, 'send');
     await page.fill('#message', 'a new one');
     await page.click('#sendButton');
-    assert.deepEqual((await h.received(home.pc)).map((r) => r.text), ['a new one']);
+    assert.deepEqual(
+        (await h.received(home.pc)).map((r) => r.text),
+        ['a new one'],
+    );
     assert.equal(await file('b.pdf').count(), 1);
 });
 
@@ -786,12 +842,14 @@ test('removing this device: one can go on without moving, stay, or stop waiting'
     await page.locator('#askText', { hasText: "What's still on its way to your other devices is canceled." }).waitFor();
     await page.click('#askYes');
     await page.locator('#signInView').waitFor();
-    await until('nothing left', async () => await files(page) === 0);
+    await until('nothing left', async () => (await files(page)) === 0);
 });
 
 test('with the keyboard, in a narrow window with large text', async () => {
     const { home, page } = await phoneWith(few(2), { viewport: { width: 320, height: 640 } });
-    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await page.evaluate(() => {
+        document.documentElement.style.fontSize = '200%';
+    });
     await page.click('#inboxSelect');
     await page.click('#selectionAll');
     for (const id of ['selectionMove', 'moveYes']) {

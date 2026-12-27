@@ -8,7 +8,9 @@ const V060 = { exe: 'plop-v0.6.0', version: 'v0.6.0' };
 const NOW = { version: 'v0.7.0' };
 before(() => h.setup({ serve: V060 }));
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     assert.deepEqual(h.complaints, []);
     for (const c of h.browser.contexts()) await c.close();
@@ -40,9 +42,16 @@ async function phoneOfV060() {
     assert.equal(await release(page), '0.6.0');
     const id = await ownId(home);
     await send(home, id, { text: 'a plan', tags: ['work', 'Later'] });
-    await send(home, id, { text: 'a photo', tags: ['Work'], files: [{ name: 'beach.jpg', type: 'image/jpeg', size: 5000 }, { name: 'waves.mp4', type: 'video/mp4', size: 5000 }] });
+    await send(home, id, {
+        text: 'a photo',
+        tags: ['Work'],
+        files: [
+            { name: 'beach.jpg', type: 'image/jpeg', size: 5000 },
+            { name: 'waves.mp4', type: 'video/mp4', size: 5000 },
+        ],
+    });
     await go(page, 'inbox');
-    await until('both', async () => await page.locator('#inboxList .item').count() === 2);
+    await until('both', async () => (await page.locator('#inboxList .item').count()) === 2);
     await go(page, 'send');
     await page.fill('#message', 'sent before');
     await page.fill('#tag', 'errands');
@@ -67,7 +76,14 @@ test('updated in place: everything stays, and the names become the tags of the a
     assert.equal(await page.inputValue('#message'), 'a draft');
     assert.deepEqual(await page.locator('#tagList [aria-pressed="true"]').allInnerTexts(), ['ideas']);
     await go(page, 'inbox');
-    await until('one tag for each name', async () => (await listed(home)).map((t) => t.name.toLowerCase()).sort().join() === 'errands,later,work');
+    await until(
+        'one tag for each name',
+        async () =>
+            (await listed(home))
+                .map((t) => t.name.toLowerCase())
+                .sort()
+                .join() === 'errands,later,work',
+    );
     const work = (await listed(home)).find((t) => t.name.toLowerCase() === 'work');
     await hasTags(page, 'a plan', work.name, 'Later');
     await hasTags(page, 'a photo', work.name);
@@ -92,7 +108,9 @@ test('back to v0.6.0 and forth again: nothing is lost and nothing is broken', as
     await change(home, { op: 'change', id: work.id, name: 'office' });
     await go(page, 'inbox');
     await hasTags(page, 'a plan', 'office', 'Later');
-    await item(page, 'a photo').getByRole('button', { name: /^Tags of/ }).click();
+    await item(page, 'a photo')
+        .getByRole('button', { name: /^Tags of/ })
+        .click();
     await page.fill('#itemTag', 'holiday');
     await page.click('#itemTagsSave');
     await hasTags(page, 'a photo', 'holiday', 'office').catch(() => hasTags(page, 'a photo', 'office', 'holiday'));
@@ -119,7 +137,7 @@ test('back to v0.6.0 and forth again: nothing is lost and nothing is broken', as
     await serve(NOW);
     await reopen(page, '0.7.0');
     await go(page, 'inbox');
-    await until('all three', async () => await page.locator('#inboxList .item').count() === 3);
+    await until('all three', async () => (await page.locator('#inboxList .item').count()) === 3);
     await hasTags(page, 'meanwhile', 'brand new', 'Later').catch(() => hasTags(page, 'meanwhile', 'Later', 'brand new'));
     await until('the new one is known', async () => (await listed(home)).some((t) => t.name === 'brand new'));
     assert.equal((await listed(home)).filter((t) => /later/i.test(t.name)).length, 1);
@@ -142,7 +160,9 @@ test('a tab of v0.6.0 beside one of this version: what either changes, the other
     await until('all seen', async () => (await records(page, 'received')).every((r) => r.seen));
     const before = await records(page, 'received');
     assert.equal(before.filter((r) => r.tagIds?.length > 0).length, 3);
-    await item(old, 'a photo').getByRole('button', { name: /^Delete/ }).click();
+    await item(old, 'a photo')
+        .getByRole('button', { name: /^Delete/ })
+        .click();
     await old.click('#askYes');
     await item(page, 'a photo').waitFor({ state: 'detached' });
     await until('one tag for the name', async () => (await listed(home)).filter((t) => /^work$/i.test(t.name)).length === 1);

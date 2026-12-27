@@ -1,12 +1,7 @@
-// Direct connections: a transfer's sealed chunks go straight to the account's other device, without the server.
-//
-// Each attempt is one connection, for one transfer. It never fails with an error: it's over at some point, and
-// says why and which chunks arrived. Whatever didn't goes through the server.
+// Direct connections, one attempt for each transfer. An attempt never throws: it's over at some point, and says why and what arrived.
 
 import { b64, randomBytes, unb64 } from './bytes.js';
-import {
-    answerIsSigned, isDescription, isUsableCandidate, offerIsSigned, signAnswer, signOffer, usable,
-} from './direct-descriptions.js';
+import { answerIsSigned, isDescription, isUsableCandidate, offerIsSigned, signAnswer, signOffer, usable } from './direct-descriptions.js';
 import { LONGEST_MESSAGE, PART_HEADER, PartWriter, Violation, endMessage, gotMessage, haveMessages, readMessage } from './direct-messages.js';
 import { Arrivals, Confirmations } from './direct-rules.js';
 
@@ -38,15 +33,7 @@ export const canConnect = () => typeof RTCPeerConnection === 'function';
 /** Thrown inside an attempt that's over, to leave whatever it was doing. */
 const OVER = new Error('direct: the attempt is over.');
 
-/**
- * One attempt at a connection. `over` tells why it ended:
- *
- * - "closed" by this device, "ended" by the other one, "replaced" by a newer offer, or "untrusted"
- * - "not_opened" in time, or "declined" by the destination
- * - "broken" later, or "stalled" without a confirmation
- * - "refused": a description wasn't signed as it must be, or an offer was used before
- * - "violation" of a rule by the other device, or "failed" in this browser; both have an `error`
- */
+/** One attempt at a connection. `over` tells why it ended, and with "violation" and "failed" there's also an `error`. */
 class Attempt {
     #over;
     #opened;
@@ -71,14 +58,22 @@ class Attempt {
         this.isOpen = false;
         this.isKnown = false; // to the other device
         /** Whether it opened: settled as soon as that's known. */
-        this.opened = new Promise((resolve) => { this.#opened = resolve; });
+        this.opened = new Promise((resolve) => {
+            this.#opened = resolve;
+        });
         /** How it ended: {why, error, opened, confirmed}, with the chunks the destination confirmed on this connection. */
-        this.over = new Promise((resolve) => { this.#over = resolve; });
+        this.over = new Promise((resolve) => {
+            this.#over = resolve;
+        });
         this.#deadline = setTimeout(() => this.finish('not_opened'), opensWithin);
     }
 
-    get isOver() { return this.#isOver; }
-    get isLeaving() { return this.#leaving !== null; }
+    get isOver() {
+        return this.#isOver;
+    }
+    get isLeaving() {
+        return this.#leaving !== null;
+    }
 
     // ─── Ending ───────────────────────────────────────────────────────────
 
@@ -202,8 +197,9 @@ class Attempt {
 
     #add({ candidate, sdpMid = null, sdpMLineIndex = null, usernameFragment = null }) {
         const place = sdpMid === null && sdpMLineIndex === null ? 0 : sdpMLineIndex;
-        this.connection.addIceCandidate({ candidate, sdpMid, sdpMLineIndex: place, usernameFragment })
-            .catch((err) => { if (!this.#isOver) console.debug("direct: an address can't be used", err); });
+        this.connection.addIceCandidate({ candidate, sdpMid, sdpMLineIndex: place, usernameFragment }).catch((err) => {
+            if (!this.#isOver) console.debug("direct: an address can't be used", err);
+        });
     }
 
     // ─── The channel ──────────────────────────────────────────────────────
@@ -225,12 +221,13 @@ class Attempt {
             }
         };
         channel.onclose = () => this.#lose();
-        const begin = () => this.run(async () => {
-            const most = Math.min(this.connection.sctp?.maxMessageSize ?? LONGEST_MESSAGE, LONGEST_MESSAGE);
-            if (most < SHORTEST_MESSAGE) throw new Violation('a limit too small for any chunk');
-            this.longest = most;
-            this.onChannel();
-        });
+        const begin = () =>
+            this.run(async () => {
+                const most = Math.min(this.connection.sctp?.maxMessageSize ?? LONGEST_MESSAGE, LONGEST_MESSAGE);
+                if (most < SHORTEST_MESSAGE) throw new Violation('a limit too small for any chunk');
+                this.longest = most;
+                this.onChannel();
+            });
         if (channel.readyState === 'open') begin();
         else channel.onopen = begin;
     }
@@ -245,13 +242,19 @@ class Attempt {
     }
 
     /** Whether the other device has something to do. */
-    get waits() { return false; }
+    get waits() {
+        return false;
+    }
 
     /** Looks in a row, one a second, at which nothing moved though the other device has something to do. */
-    get stalled() { return this.#stalled; }
+    get stalled() {
+        return this.#stalled;
+    }
 
     /** Bytes that left. */
-    get left() { return this.handed - (this.channel?.bufferedAmount ?? 0); }
+    get left() {
+        return this.handed - (this.channel?.bufferedAmount ?? 0);
+    }
 
     /** Ends it if nothing moves for too long. It counts looks instead of time, since a phone that slept missed nothing. */
     #look() {
@@ -272,7 +275,10 @@ class Attempt {
 
     /** Waits until something is so, and returns false if the attempt ends before. */
     async until(isSo) {
-        while (!this.#isOver && !this.isLeaving && !isSo()) await new Promise((resolve) => { this.#waiting.push(resolve); });
+        while (!this.#isOver && !this.isLeaving && !isSo())
+            await new Promise((resolve) => {
+                this.#waiting.push(resolve);
+            });
         return !this.#isOver && !this.isLeaving;
     }
 }
@@ -319,7 +325,7 @@ class Sending extends Attempt {
         if (!this.#offer || this.#isAnswered) return;
         this.#isAnswered = true;
         this.run(async () => {
-            const isSigned = isDescription(sdp) && await this.step(answerIsSigned(this.device.sign_pub, this.ids, this.#offer, sdp, sig));
+            const isSigned = isDescription(sdp) && (await this.step(answerIsSigned(this.device.sign_pub, this.ids, this.#offer, sdp, sig)));
             const description = isSigned && usable(sdp);
             if (!description) return this.finish('refused');
             await this.step(this.connection.setRemoteDescription({ type: 'answer', sdp: description }));
@@ -345,10 +351,7 @@ class Sending extends Attempt {
         return this.rules.unconfirmed.size > 0 || this.channel.bufferedAmount > 0;
     }
 
-    /**
-     * Sends a sealed chunk, after those before it and once there's room. Returns true when all of it was handed
-     * to the browser or the destination had it already, and false if the connection was over before that.
-     */
+    /** Sends a sealed chunk once there's room. Returns false if the connection was over before all of it was handed to the browser. */
     send(chunk, sealed) {
         this.#turn = this.#turn.then(() => this.run(() => this.#send(chunk, sealed)));
         return this.#turn;
@@ -365,14 +368,14 @@ class Sending extends Attempt {
     }
 
     async #send(chunk, sealed) {
-        if (!await this.room(sealed.length) || !this.checkTrust()) return false;
+        if (!(await this.room(sealed.length)) || !this.checkTrust()) return false;
         if (this.has(chunk)) return true;
         const { channel } = this;
         const { most } = this.#writer;
         for (let offset = 0; offset < sealed.length; offset += most) {
             const bytes = sealed.subarray(offset, offset + most);
             const hasRoom = () => channel.bufferedAmount + PART_HEADER + bytes.length <= MOST_UNSENT;
-            if (!hasRoom() && !await this.until(hasRoom)) return false;
+            if (!hasRoom() && !(await this.until(hasRoom))) return false;
             const sent = offset + bytes.length;
             if (sent === sealed.length) this.rules.sent(chunk, sealed.length);
             try {
@@ -453,16 +456,12 @@ class Receiving extends Attempt {
 
 /** What an offer may be used as, or false. A session is claimed only once it's signed, so a server can't use one up, nor fill the list of them. */
 async function checkedOffer(sender, ids, offer, sig, claimSession) {
-    const isSigned = isDescription(offer) && await offerIsSigned(sender.sign_pub, ids, offer, sig);
+    const isSigned = isDescription(offer) && (await offerIsSigned(sender.sign_pub, ids, offer, sig));
     const description = isSigned && usable(offer);
-    return description && await claimSession(ids.session) && description;
+    return description && (await claimSession(ids.session)) && description;
 }
 
-/**
- * Makes and answers offers, and passes the signals on to where they belong. `account` has this account's `id` and
- * this device's `identity`, and `signal` sends a message to the server. Dispatches "offer" with {transfer, from}
- * when a device offers a connection. Nothing of that offer has been checked.
- */
+/** Makes and answers offers, and passes signals on. Nothing in the offers it dispatches has been checked yet. */
 export class DirectRoute extends EventTarget {
     #attempts = new Map(); // by session
     #waiting = new Map(); // offers and candidates nobody has taken yet, by transfer and session
@@ -503,31 +502,23 @@ export class DirectRoute extends EventTarget {
         if (isNew) this.dispatchEvent(new CustomEvent('offer', { detail: { transfer, from } }));
     }
 
-    /**
-     * Offers a transfer's destination a connection. `destination` is a trusted device whose keys were checked, and
-     * `isTrusted` says whether it still is. `chunks` is how many the transfer has. `onConfirmed(chunk)` is called for
-     * each chunk that's safely there, and `onProgress(chunk, bytes, total)` as one leaves.
-     */
+    /** Offers a connection. `destination` must be a trusted device whose keys were checked, and `isTrusted` says whether it still is. */
     offer({ transfer, destination, ...options }) {
         if (this.isBusy(transfer)) throw new Error('direct: this transfer has an attempt already.');
         const ids = this.#ids(transfer, b64(randomBytes(16)), this.account.identity.id, destination.id);
         return this.#start(Sending, ids, destination, options);
     }
 
-    /**
-     * Answers the last offer for a transfer, or returns null if there's none. That tells the sender this device's
-     * addresses, so the transfer must have been opened before, which checks its signature, and `sender` must be the
-     * trusted device it's from. `isTrusted` says whether it still is. `claimSession(session)` notes for good that
-     * this transfer has used a session, and says whether it was new: a server could repeat an old offer.
-     * `pieces` are the transfer's, and `have` the chunks that are stored here. `onChunk(chunk, sealed)` gets each
-     * one that arrives whole. Call `got` once it's safely stored.
-     */
+    /** Answers the last offer, or returns null. It tells the sender this device's addresses, so the transfer's signature must have been checked before. */
     answer({ transfer, sender, ...options }) {
         const waiting = this.#takeOffer(transfer, sender);
         if (!waiting) return null;
         const { ids, offer, candidates } = waiting;
         // The sender has at most one, so it gave up what it began before.
-        const onVerified = () => this.#of(transfer).filter((other) => other.ids !== ids).forEach((other) => other.drop('replaced'));
+        const onVerified = () =>
+            this.#of(transfer)
+                .filter((other) => other.ids !== ids)
+                .forEach((other) => other.drop('replaced'));
         return this.#start(Receiving, ids, sender, { ...options, offer: { ...offer, candidates }, onVerified });
     }
 
@@ -566,7 +557,10 @@ export class DirectRoute extends EventTarget {
 
     #start(Side, ids, device, options) {
         const attempt = new Side({
-            ...options, ids, device, identity: this.account.identity,
+            ...options,
+            ids,
+            device,
+            identity: this.account.identity,
             signal: (what) => this.#signal(ids, device, what),
             onOver: () => this.#attempts.delete(ids.session),
         });

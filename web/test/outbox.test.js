@@ -42,10 +42,15 @@ class FullServer {
     upload = {};
     open() {}
     setRequestHeader() {}
-    getResponseHeader() { return null; }
+    getResponseHeader() {
+        return null;
+    }
     send() {
         Object.assign(this, { status: 507, responseText: JSON.stringify({ error: { code: 'quota_full', message: 'No.' } }) });
-        setImmediate(() => { this.onload(); this.onloadend(); });
+        setImmediate(() => {
+            this.onload();
+            this.onloadend();
+        });
     }
     abort() {}
 }
@@ -55,11 +60,18 @@ async function setUp({ keeps = 30e6, holdSeconds = 24 * HOUR, isThere = false } 
     const pair = pairUp();
     const { phone } = pair;
     Object.assign(phone.devices[0], {
-        key_no: 1, enc_pub: b64(identities.destination.encPub), name: 'Laptop', online: isThere, capabilities: { direct: true, codecs: ['stored'] },
+        key_no: 1,
+        enc_pub: b64(identities.destination.encPub),
+        name: 'Laptop',
+        online: isThere,
+        capabilities: { direct: true, codecs: ['stored'] },
     });
     const world = { pair, phone, laptop: phone.devices[0], state: null, reason: null, made: [], canceled: [], arrived: new Set(), confirms: Infinity };
     Object.assign(phone, {
-        me: identities.sender.id, canSendTo: () => true, watch: (answer) => answer, refresh: async () => {},
+        me: identities.sender.id,
+        canSendTo: () => true,
+        watch: (answer) => answer,
+        refresh: async () => {},
         info: { policy: { policy: 'queue', pending_bytes: keeps, max_transfer_bytes: 10e9, hold_seconds: holdSeconds } },
         call: async (method, path, body) => {
             const [, id, act] = path.match(/^\/transfers(?:\/([^/]+))?(?:\/(\w+))?$/);
@@ -79,15 +91,19 @@ async function setUp({ keeps = 30e6, holdSeconds = 24 * HOUR, isThere = false } 
         },
     });
     pair.down.addEventListener('offer', ({ detail: { transfer } }) => {
-        const link = world.link = noted(pair.down.answer({
-            transfer, sender: identities.sender.id, have: [...world.arrived],
-            pieces: Array.from({ length: 10 }, (_, chunk) => ({ chunk, length: 4 * 1024 * 1024 })),
-            claimSession: async () => true,
-            onChunk: (chunk) => {
-                world.arrived.add(chunk);
-                if (world.confirms-- > 0) link.got(chunk);
-            },
-        }));
+        const link = (world.link = noted(
+            pair.down.answer({
+                transfer,
+                sender: identities.sender.id,
+                have: [...world.arrived],
+                pieces: Array.from({ length: 10 }, (_, chunk) => ({ chunk, length: 4 * 1024 * 1024 })),
+                claimSession: async () => true,
+                onChunk: (chunk) => {
+                    world.arrived.add(chunk);
+                    if (world.confirms-- > 0) link.got(chunk);
+                },
+            }),
+        ));
     });
     outbox = new Outbox(phone, pair.up);
     await outbox.send({ id: identities.destination.id, name: 'Laptop' }, { text: '', tags: [], files: [new File([new Uint8Array(40e6)], 'film.mp4')] });
@@ -97,15 +113,19 @@ async function setUp({ keeps = 30e6, holdSeconds = 24 * HOUR, isThere = false } 
     return world;
 }
 
-for (const [state, reason] of [['expired', null], ['failed', 'chunks_lost']]) test(`what waits for a direct connection hears that its transfer has ${state} once this device is connected again`, async () => {
-    const world = await setUp();
-    await until(() => world.send.waitsForDirect);
-    world.end(state, reason);
-    world.phone.tell('connected');
-    await passUntil(() => (state === 'expired' ? world.made.length === 2 : world.send.state === 'failed'));
-    assert.equal(world.send.state, state === 'expired' ? 'sending' : 'failed');
-    assert.equal(world.send.record.reason, reason);
-});
+for (const [state, reason] of [
+    ['expired', null],
+    ['failed', 'chunks_lost'],
+])
+    test(`what waits for a direct connection hears that its transfer has ${state} once this device is connected again`, async () => {
+        const world = await setUp();
+        await until(() => world.send.waitsForDirect);
+        world.end(state, reason);
+        world.phone.tell('connected');
+        await passUntil(() => (state === 'expired' ? world.made.length === 2 : world.send.state === 'failed'));
+        assert.equal(world.send.state, state === 'expired' ? 'sending' : 'failed');
+        assert.equal(world.send.record.reason, reason);
+    });
 
 test('it hears that when it is resumed, too', async () => {
     const world = await setUp();
@@ -117,21 +137,22 @@ test('it hears that when it is resumed, too', async () => {
     assert.equal(world.send.state, 'sending');
 });
 
-for (const confirmed of [6, 0]) test(`with a full server, what arrived directly stays when the connection breaks, though only ${confirmed} pieces were confirmed`, async () => {
-    const world = await setUp({ keeps: 100e6, isThere: true });
-    world.confirms = confirmed;
-    await passUntil(() => world.send.transfer?.confirmed.size === confirmed && world.arrived.size === 10);
-    world.arrived.delete(9);
-    world.link.drop();
-    await passUntil(() => world.send.trouble === 'quota_full');
-    assert.equal(world.send.stage, 'waiting');
-    world.confirms = Infinity;
-    await passUntil(() => world.send.state !== 'sending');
-    assert.equal(world.send.state, 'ready');
-    assert.equal(world.arrived.size, 10);
-    assert.deepEqual([world.made.length, world.canceled.length], [1, 0]);
-    assert.equal(world.send.how.route, 'direct');
-});
+for (const confirmed of [6, 0])
+    test(`with a full server, what arrived directly stays when the connection breaks, though only ${confirmed} pieces were confirmed`, async () => {
+        const world = await setUp({ keeps: 100e6, isThere: true });
+        world.confirms = confirmed;
+        await passUntil(() => world.send.transfer?.confirmed.size === confirmed && world.arrived.size === 10);
+        world.arrived.delete(9);
+        world.link.drop();
+        await passUntil(() => world.send.trouble === 'quota_full');
+        assert.equal(world.send.stage, 'waiting');
+        world.confirms = Infinity;
+        await passUntil(() => world.send.state !== 'sending');
+        assert.equal(world.send.state, 'ready');
+        assert.equal(world.arrived.size, 10);
+        assert.deepEqual([world.made.length, world.canceled.length], [1, 0]);
+        assert.equal(world.send.how.route, 'direct');
+    });
 
 test('what a full server took nothing of fails as ever', async () => {
     const world = await setUp({ keeps: 100e6 });

@@ -182,29 +182,60 @@ export function createComposer({ account, outbox, tags, isInFront }) {
         const device = account.device(destination());
         if (!device) return 'Choose where to send this.';
         const { name } = device;
-        const straight = goesStraight(account, device, files.map((f) => f.file));
+        const straight = goesStraight(
+            account,
+            device,
+            files.map((f) => f.file),
+        );
         if (straight) return straight;
         if (device.online || !account.connected) return '';
         if (isUnreachable(account, device)) return `“${name}” is offline, so this can't be sent yet. Open Plop there first.`;
         const hold = account.info?.policy.hold_seconds;
         const within = hold ? `, within ${duration(hold)}` : '';
-        return device.push ? `“${name}” gets a notification, and this once Plop is opened there${within}.` : `“${name}” is offline. This waits, and arrives when it's back${within}.`;
+        return device.push
+            ? `“${name}” gets a notification, and this once Plop is opened there${within}.`
+            : `“${name}” is offline. This waits, and arrives when it's back${within}.`;
     }
 
     function render() {
         if (account.phase !== 'ready') return;
         const canSend = renderDestinations();
-        updateList($('fileList'), files, (f) => f.key,
-            (f) => el('li', { className: 'row' },
-                f.thumbnail ? el('img', { className: 'thumbnail', src: f.thumbnail, alt: '', loading: 'lazy', onerror: ({ target }) => target.replaceWith(icon('picture')) }) : icon(fileIcon(f.file)),
-                el('span', { className: 'row-main' }, f.file.name),
-                el('span', { className: 'size' }, size(f.file.size)),
-                el('button', { type: 'button', className: 'icon-button', 'aria-label': `Remove ${f.file.name}`, onclick: () => removeFile(f) }, icon('close'))),
-            () => {});
+        updateList(
+            $('fileList'),
+            files,
+            (f) => f.key,
+            (f) =>
+                el(
+                    'li',
+                    { className: 'row' },
+                    f.thumbnail
+                        ? el('img', {
+                              className: 'thumbnail',
+                              src: f.thumbnail,
+                              alt: '',
+                              loading: 'lazy',
+                              onerror: ({ target }) => target.replaceWith(icon('picture')),
+                          })
+                        : icon(fileIcon(f.file)),
+                    el('span', { className: 'row-main' }, f.file.name),
+                    el('span', { className: 'size' }, size(f.file.size)),
+                    el(
+                        'button',
+                        { type: 'button', className: 'icon-button', 'aria-label': `Remove ${f.file.name}`, onclick: () => removeFile(f) },
+                        icon('close'),
+                    ),
+                ),
+            () => {},
+        );
         setText($('filesTotal'), files.length > 1 ? `${count(files.length, 'file', 'files')}, ${size(total())}` : '');
         const again = chosenBefore.length > 0;
         show($('filesAgain'), again);
-        setText($('filesAgain'), again ? `Choose your files again: ${chosenBefore.slice(0, 3).join(', ')}${chosenBefore.length > 3 ? ` and ${chosenBefore.length - 3} more` : ''}` : '');
+        setText(
+            $('filesAgain'),
+            again
+                ? `Choose your files again: ${chosenBefore.slice(0, 3).join(', ')}${chosenBefore.length > 3 ? ` and ${chosenBefore.length - 3} more` : ''}`
+                : '',
+        );
         tagField.render();
         setText($('composerHint'), hint(canSend));
         $('sendButton').disabled = !canSend;
@@ -260,9 +291,15 @@ export function createComposer({ account, outbox, tags, isInFront }) {
         render,
         edit,
         erase,
-        get isEmpty() { return isEmpty(); },
+        get isEmpty() {
+            return isEmpty();
+        },
         /** The key of what was sent last since Plop was opened. */
-        get lastSent() { return lastSent; },
-        get holdsFiles() { return files.length > 0; },
+        get lastSent() {
+            return lastSent;
+        },
+        get holdsFiles() {
+            return files.length > 0;
+        },
     };
 }

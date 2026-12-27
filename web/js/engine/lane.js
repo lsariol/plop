@@ -24,15 +24,19 @@ export class Lane {
     }
 
     /** Whether the line is so slow that several pieces at once might not make it in time. */
-    get isSlow() { return this.#isSlow; }
+    get isSlow() {
+        return this.#isSlow;
+    }
 
     /** How long a piece may stand still. On a slow line the browser may have taken in all of it long before it's there. */
-    get patience() { return this.#patience; }
+    get patience() {
+        return this.#patience;
+    }
 
     /** A piece of so many bytes made it in this time. */
     arrived(bytes, ms) {
         if (bytes < ENOUGH) return;
-        const whole = ms * WHOLE / bytes;
+        const whole = (ms * WHOLE) / bytes;
         if (whole < QUICK) {
             this.slots.count += this.#step;
             this.#isSlow = false;

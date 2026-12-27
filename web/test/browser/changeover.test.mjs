@@ -10,15 +10,37 @@ test('from the version on main to this one, with the account it had', async () =
     const username = `old${Date.now().toString(36)}`;
     const page = await h.phone();
     await page.goto(h.ORIGIN + '/login');
-    const made = await page.evaluate(async (u) => (await fetch('/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: 'from the old days' }) })).status, username);
+    const made = await page.evaluate(
+        async (u) =>
+            (
+                await fetch('/auth/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: u, password: 'from the old days' }),
+                })
+            ).status,
+        username,
+    );
     assert.ok(made < 300, String(made));
     await page.goto(h.ORIGIN + '/login');
-    await page.evaluate(async (u) => fetch('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, password: 'from the old days' }) }), username);
+    await page.evaluate(
+        async (u) =>
+            fetch('/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: u, password: 'from the old days' }),
+            }),
+        username,
+    );
     await page.goto(h.ORIGIN + '/app');
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.waitForFunction(async () => (await caches.keys()).length > 0);
     await page.reload();
-    const old = await page.evaluate(async () => ({ controlled: Boolean(navigator.serviceWorker.controller), caches: await caches.keys(), theme: document.querySelector('meta[name=theme-color]').content }));
+    const old = await page.evaluate(async () => ({
+        controlled: Boolean(navigator.serviceWorker.controller),
+        caches: await caches.keys(),
+        theme: document.querySelector('meta[name=theme-color]').content,
+    }));
     assert.equal(old.controlled, true);
 
     await page.goto('about:blank');
@@ -44,7 +66,12 @@ test('from the version on main to this one, with the account it had', async () =
         const cache = await caches.open((await caches.keys())[0]);
         const icon = await (await fetch((await (await fetch(document.querySelector('link[rel=manifest]').href)).json()).icons[0].src)).arrayBuffer();
         await document.fonts.ready;
-        return { registrations: (await navigator.serviceWorker.getRegistrations()).length, kept: (await cache.keys()).map((r) => new URL(r.url).pathname), icon: icon.byteLength, font: document.fonts.check('600 16px Figtree') && [...document.fonts].some((f) => f.status === 'loaded') };
+        return {
+            registrations: (await navigator.serviceWorker.getRegistrations()).length,
+            kept: (await cache.keys()).map((r) => new URL(r.url).pathname),
+            icon: icon.byteLength,
+            font: document.fonts.check('600 16px Figtree') && [...document.fonts].some((f) => f.status === 'loaded'),
+        };
     });
     assert.equal(now.registrations, 1);
     assert.ok(now.kept.some((p) => p.endsWith('figtree.woff2')) && now.kept.some((p) => p.endsWith('logo-inverted.svg')));
@@ -54,7 +81,13 @@ test('from the version on main to this one, with the account it had', async () =
     await page.goto('about:blank');
     await page.goto(h.ORIGIN + '/app');
     await page.locator('#composer').waitFor();
-    assert.equal(await page.evaluate(async () => { await document.fonts.load('600 16px Figtree'); return [...document.fonts].some((f) => f.status === 'loaded'); }), true);
+    assert.equal(
+        await page.evaluate(async () => {
+            await document.fonts.load('600 16px Figtree');
+            return [...document.fonts].some((f) => f.status === 'loaded');
+        }),
+        true,
+    );
     h.restore();
     assert.deepEqual(h.complaints, []);
 });

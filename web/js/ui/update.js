@@ -36,13 +36,12 @@ export function createUpdater({ canReload }) {
         else registration?.update().catch(() => {});
     }
 
-    /**
-     * Only for a page that stays, and a page about to reload leaves the new service worker to the next one:
-     * Safari never finishes installing a worker if its page goes away meanwhile.
-     */
+    /** Only for a page that stays: Safari never finishes installing a worker if its page goes away meanwhile. */
     async function start() {
         document.addEventListener('visibilitychange', look);
-        window.addEventListener('pageshow', ({ persisted }) => { if (persisted) look(); });
+        window.addEventListener('pageshow', ({ persisted }) => {
+            if (persisted) look();
+        });
         try {
             registration = await navigator.serviceWorker?.register('/sw.js', { type: 'module' });
         } catch (err) {

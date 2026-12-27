@@ -1,5 +1,4 @@
-// Every newer screen on a narrow phone, with normal and with double-size text, in both themes: nothing is
-// cut off, what's to be tapped is big enough, and everything can be told from what's behind it.
+// Every newer screen on a narrow phone, with normal and double-size text, in both themes: nothing cut off, too small or hard to see.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -25,10 +24,25 @@ const measure = () => {
         if (width < 43.5 || height < 43.5) out.push(`${e.id || e.textContent} is ${width} x ${height}`);
         if (left < 0 || right > innerWidth + 0.5) out.push(`${e.id || e.textContent} reaches from ${left} to ${right}`);
     }
-    const parse = (color) => { const all = color.match(/[\d.]+/g).map(Number); return all.length > 3 ? all : [...all, 1]; };
-    const light = ([r, g, b]) => { const part = (v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4); return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b); };
-    const behind = (e) => { for (let at = e; at; at = at.parentElement) { const color = parse(getComputedStyle(at).backgroundColor); if (color[3] > 0) return color; } return [255, 255, 255, 1]; };
-    const contrast = (color, back) => { const [a, b] = [light(color), light(back)].sort((x, y) => y - x); return (a + 0.05) / (b + 0.05); };
+    const parse = (color) => {
+        const all = color.match(/[\d.]+/g).map(Number);
+        return all.length > 3 ? all : [...all, 1];
+    };
+    const light = ([r, g, b]) => {
+        const part = (v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
+    };
+    const behind = (e) => {
+        for (let at = e; at; at = at.parentElement) {
+            const color = parse(getComputedStyle(at).backgroundColor);
+            if (color[3] > 0) return color;
+        }
+        return [255, 255, 255, 1];
+    };
+    const contrast = (color, back) => {
+        const [a, b] = [light(color), light(back)].sort((x, y) => y - x);
+        return (a + 0.05) / (b + 0.05);
+    };
     const texts = document.createTreeWalker(top, NodeFilter.SHOW_TEXT);
     while (texts.nextNode()) {
         const e = texts.currentNode.parentElement;
@@ -55,7 +69,13 @@ for (const scale of [100, 200]) {
     test(`the newer screens at 320 px, text at ${scale}%`, async () => {
         const home = await h.household('A computer with quite a long name in the office');
         const page = await h.phone({ viewport: { width: 320, height: 720 } });
-        await page.addInitScript((size) => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = `${size}%`; }), scale);
+        await page.addInitScript(
+            (size) =>
+                document.addEventListener('DOMContentLoaded', () => {
+                    document.documentElement.style.fontSize = `${size}%`;
+                }),
+            scale,
+        );
         if (isChromium) {
             await page.addInitScript(playPush, [...point()]);
             await page.addInitScript(() => Object.defineProperty(Notification, 'permission', { get: () => 'default' }));
@@ -70,7 +90,11 @@ for (const scale of [100, 200]) {
         };
         const colors = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
         const names = ['averyveryverylongtagthatneverendsandhasnospaces12', ...colors.slice(1)];
-        await home.pc.do('change-tags', { body: JSON.stringify({ changes: names.map((name, i) => ({ op: 'create', id: crypto.randomBytes(16).toString('base64url'), name, color: colors[i], pinned: i < 6 })) }) });
+        await home.pc.do('change-tags', {
+            body: JSON.stringify({
+                changes: names.map((name, i) => ({ op: 'create', id: crypto.randomBytes(16).toString('base64url'), name, color: colors[i], pinned: i < 6 })),
+            }),
+        });
         const { link } = await home.pc.do('invite');
         await page.goto(h.ORIGIN + link);
         await page.locator('#iphoneHere').click();
@@ -81,7 +105,7 @@ for (const scale of [100, 200]) {
         await check('notify-card');
         await page.getByRole('button', { name: 'Not now' }).click();
         await page.locator('.destination:visible').first().waitFor();
-        await until('the tags', async () => await page.locator('#tagList button').count() === 6);
+        await until('the tags', async () => (await page.locator('#tagList button').count()) === 6);
         await page.locator('#tagList button').first().click();
         await page.locator('#tag').pressSequentially('e');
         await page.keyboard.press('ArrowDown');
@@ -90,9 +114,15 @@ for (const scale of [100, 200]) {
 
         const id = await ownId(home);
         await send(home, id, { text: `https://example.com/${'long'.repeat(40)}`, tags: names.slice(0, 5) });
-        await send(home, id, { files: [{ name: `${'x'.repeat(100)}.pdf`, size: 10 }, { name: `${'y'.repeat(60)}.mp4`, type: 'video/mp4', size: 10 }], tags: names.slice(5) });
+        await send(home, id, {
+            files: [
+                { name: `${'x'.repeat(100)}.pdf`, size: 10 },
+                { name: `${'y'.repeat(60)}.mp4`, type: 'video/mp4', size: 10 },
+            ],
+            tags: names.slice(5),
+        });
         await go(page, 'inbox');
-        await until('both', async () => await page.locator('#inboxList .item').count() === 2);
+        await until('both', async () => (await page.locator('#inboxList .item').count()) === 2);
         await item(page, '.pdf').locator('.picture').scrollIntoViewIfNeeded();
         await item(page, '.pdf').locator('.picture-name').waitFor();
         await page.click('#inboxSearch');
@@ -103,14 +133,16 @@ for (const scale of [100, 200]) {
         await page.fill('#searchWords', 'not here');
         await check('nothing');
         await page.click('#nothingClear');
-        await item(page, 'example.com').getByRole('button', { name: /^Tags of/ }).click();
+        await item(page, 'example.com')
+            .getByRole('button', { name: /^Tags of/ })
+            .click();
         await check('item-tags');
         await page.click('#itemTagsCancel');
 
         await page.click('#settingsButton');
         await check('settings');
         await page.click('#showTags');
-        await until('the list', async () => await page.locator('#allTags li').count() === 8);
+        await until('the list', async () => (await page.locator('#allTags li').count()) === 8);
         await check('tags');
         await page.locator('#allTags button').first().click();
         await check('tag');

@@ -1,5 +1,4 @@
 // HPKE (RFC 9180), base mode, one message: X25519, HKDF-SHA256 and AES-256-GCM.
-// Checked against the RFC's own test vector in web/test/hpke.test.js.
 
 import { concat, hmac, utf8 } from './bytes.js';
 
@@ -13,8 +12,7 @@ const EMPTY = new Uint8Array(0);
 const NO_SALT = new Uint8Array(32); // the same as an empty one, which browsers refuse as an HMAC key
 
 const importPublic = (raw) => subtle.importKey('raw', raw, X25519, true, []);
-const exchange = async (privateKey, publicKey) =>
-    new Uint8Array(await subtle.deriveBits({ name: 'X25519', public: publicKey }, privateKey, 256));
+const exchange = async (privateKey, publicKey) => new Uint8Array(await subtle.deriveBits({ name: 'X25519', public: publicKey }, privateKey, 256));
 
 const extract = (salt, suite, name, secret) => hmac(salt, concat(VERSION, suite, utf8(name), secret));
 
@@ -27,16 +25,9 @@ async function expand(key, suite, name, info, length) {
 async function messageKey(shared, enc, recipient, info) {
     const secretKey = await extract(NO_SALT, KEM, 'eae_prk', shared);
     const kemSecret = await expand(secretKey, KEM, 'shared_secret', concat(enc, recipient), 32);
-    const context = concat(
-        new Uint8Array([0]),
-        await extract(NO_SALT, SUITE, 'psk_id_hash', EMPTY),
-        await extract(NO_SALT, SUITE, 'info_hash', info),
-    );
+    const context = concat(new Uint8Array([0]), await extract(NO_SALT, SUITE, 'psk_id_hash', EMPTY), await extract(NO_SALT, SUITE, 'info_hash', info));
     const secret = await extract(kemSecret, SUITE, 'secret', EMPTY);
-    const [key, iv] = await Promise.all([
-        expand(secret, SUITE, 'key', context, 32),
-        expand(secret, SUITE, 'base_nonce', context, 12),
-    ]);
+    const [key, iv] = await Promise.all([expand(secret, SUITE, 'key', context, 32), expand(secret, SUITE, 'base_nonce', context, 12)]);
     return { key: await subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt', 'decrypt']), iv };
 }
 

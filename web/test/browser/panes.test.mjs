@@ -10,7 +10,9 @@ const { kind } = h;
 const isChromium = kind === 'chromium';
 before(() => h.setup({ serve: { push: SECRET }, whole: isChromium }));
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     h.restore();
     Object.assign(h.line, { rate: 0, down_rate: 0, onChunk: null, onAny: null });
@@ -19,20 +21,29 @@ afterEach(async () => {
 });
 const send = async (pc, to, content, extra = {}) => (await pc.do('send', { device: to, content: JSON.stringify(content), ...extra })).transfer;
 const inFront = (page, name) => page.locator(`#${name}View:not([inert])`).waitFor();
-const setHidden = (page, hidden) => page.evaluate((isHidden) => {
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (isHidden ? 'hidden' : 'visible') });
-    document.dispatchEvent(new Event('visibilitychange'));
-}, hidden);
+const setHidden = (page, hidden) =>
+    page.evaluate((isHidden) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (isHidden ? 'hidden' : 'visible') });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
 const chosen = (page) => page.evaluate(() => document.querySelector('.destination:has(input:checked) .row-title')?.textContent ?? null);
 
 test('the panes: Send first, swiping, tapping and keys, and the draft stays', async () => {
     const home = await h.household();
     const page = await h.joined(home);
     await inFront(page, 'send');
-    assert.deepEqual(await page.evaluate(() => { const p = document.querySelector('#panes'); return [Math.round(p.scrollLeft), p.clientWidth]; }), [390, 390]);
+    assert.deepEqual(
+        await page.evaluate(() => {
+            const p = document.querySelector('#panes');
+            return [Math.round(p.scrollLeft), p.clientWidth];
+        }),
+        [390, 390],
+    );
     await page.fill('#message', 'a draft');
     // As a swipe ends: the browser snaps to a pane.
-    await page.evaluate(() => { document.querySelector('#panes').scrollTo({ left: 700 }); });
+    await page.evaluate(() => {
+        document.querySelector('#panes').scrollTo({ left: 700 });
+    });
     await inFront(page, 'activity');
     assert.equal(await page.getAttribute('#activityTab', 'aria-selected'), 'true');
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pane')].map((p) => p.inert)), [true, true, false]);
@@ -70,26 +81,34 @@ test('a small phone with large text: nothing is wider than the screen', async ()
     const home = await h.household('A computer with quite a long name in the office');
     const page = await h.joined(home, { viewport: { width: 320, height: 568 } });
     const me = await ownId(home);
-    await send(home.pc, me, { text: `https://example.com/${'long'.repeat(60)}`, tags: ['averyveryverylongtagthatneverendsandhasnospaces12'], files: [{ name: `${'x'.repeat(120)}.txt`, size: 5 }], contents: [{ seed: 1 }] });
-    await page.locator('#inboxTab .count').waitFor();
-    const wide = () => page.evaluate(() => {
-        const out = [];
-        for (const pane of document.querySelectorAll('.pane')) {
-            if (pane.scrollWidth > pane.clientWidth) out.push(`${pane.id} ${pane.scrollWidth}`);
-            for (const e of pane.querySelectorAll('*')) {
-                const [r, p] = [e.getBoundingClientRect(), pane.getBoundingClientRect()];
-                if (r.width > 1 && (r.right > p.right + 1 || r.left < p.left - 1)) out.push(`${e.tagName} ${e.className} ${r.right - p.right}`);
-            }
-        }
-        if (document.documentElement.scrollWidth > 320) out.push('page');
-        return out;
+    await send(home.pc, me, {
+        text: `https://example.com/${'long'.repeat(60)}`,
+        tags: ['averyveryverylongtagthatneverendsandhasnospaces12'],
+        files: [{ name: `${'x'.repeat(120)}.txt`, size: 5 }],
+        contents: [{ seed: 1 }],
     });
+    await page.locator('#inboxTab .count').waitFor();
+    const wide = () =>
+        page.evaluate(() => {
+            const out = [];
+            for (const pane of document.querySelectorAll('.pane')) {
+                if (pane.scrollWidth > pane.clientWidth) out.push(`${pane.id} ${pane.scrollWidth}`);
+                for (const e of pane.querySelectorAll('*')) {
+                    const [r, p] = [e.getBoundingClientRect(), pane.getBoundingClientRect()];
+                    if (r.width > 1 && (r.right > p.right + 1 || r.left < p.left - 1)) out.push(`${e.tagName} ${e.className} ${r.right - p.right}`);
+                }
+            }
+            if (document.documentElement.scrollWidth > 320) out.push('page');
+            return out;
+        });
     assert.deepEqual(await wide(), []);
     for (const name of ['inbox', 'activity']) {
         await h.pane(page, name);
         await h.shot(page, `narrow-${name}-item`);
     }
-    await page.evaluate(() => { document.styleSheets[0].insertRule('html { font-size: 200% !important }', document.styleSheets[0].cssRules.length); });
+    await page.evaluate(() => {
+        document.styleSheets[0].insertRule('html { font-size: 200% !important }', document.styleSheets[0].cssRules.length);
+    });
     await h.sleep(300);
     assert.deepEqual(await wide(), []);
     await h.pane(page, 'inbox');
@@ -103,8 +122,12 @@ test('unread is marked, counted on the icon, and seen once the Inbox was in fron
     const page = await h.joined(home);
     await page.addInitScript(() => {
         window.badge = [];
-        navigator.setAppBadge = async (n) => { window.badge.push(n); };
-        navigator.clearAppBadge = async () => { window.badge.push(0); };
+        navigator.setAppBadge = async (n) => {
+            window.badge.push(n);
+        };
+        navigator.clearAppBadge = async () => {
+            window.badge.push(0);
+        };
     });
     await page.reload();
     const me = await ownId(home);
@@ -131,10 +154,14 @@ test('in the background it closes its connection, unless something is going on',
     const home = await h.household();
     const page = await h.joined(home);
     const me = await ownId(home);
-    const online = () => page.evaluate(async () => (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.6.0' } })).json()).devices.find((d) => d.name === 'iPhone').online);
+    const online = () =>
+        page.evaluate(
+            async () =>
+                (await (await fetch('/api/v1/devices', { headers: { 'Plop-Client': 'web/0.6.0' } })).json()).devices.find((d) => d.name === 'iPhone').online,
+        );
     await until('being online', online);
     await setHidden(page, true);
-    await until('being offline', async () => !await online());
+    await until('being offline', async () => !(await online()));
     await page.evaluate(() => dispatchEvent(new Event('online')));
     await h.sleep(500);
     assert.equal(await online(), false);
@@ -148,7 +175,7 @@ test('in the background it closes its connection, unless something is going on',
     await h.sleep(500);
     assert.equal(await online(), true);
     h.line.down_rate = 0;
-    await until('being offline', async () => !await online());
+    await until('being offline', async () => !(await online()));
     await setHidden(page, false);
     await item(page, 'big.bin').waitFor({ state: 'attached' });
 });
@@ -177,7 +204,7 @@ test('where a new send goes: the defaults, a choice for once, and an offline one
     await page.selectOption('#ownDestination', { label: 'Laptop' });
     await h.shot(page, 'phone-settings-defaults');
     await page.click('#backButton');
-    await until('the own default', async () => await chosen(page) === 'Laptop');
+    await until('the own default', async () => (await chosen(page)) === 'Laptop');
 
     // Another one for once.
     await page.locator('.destination', { hasText: 'Desk' }).click();
@@ -217,7 +244,7 @@ test('a default that names a removed device counts as none', async () => {
         for (const part of [body, ...(body.devices ?? [])]) if ('default_destination' in part) part.default_destination = laptop.id;
     });
     await page.reload();
-    await until('the only one left', async () => await page.locator('.destination').count() === 1 && await chosen(page) === 'Desk');
+    await until('the only one left', async () => (await page.locator('.destination').count()) === 1 && (await chosen(page)) === 'Desk');
     await page.click('#settingsButton');
     await page.locator('#ownDestinationLabel', { hasText: 'This phone sends to' }).waitFor();
     assert.deepEqual(await page.locator('#ownDestination option').allTextContents(), ['The same as all your devices', 'Desk']);
@@ -241,8 +268,12 @@ test('a device that goes offline while the list of devices is on its way is show
     const desk = (word) => page.locator('.destination', { hasText: 'Desk' }).locator(`text=${word}`);
     await desk('Online').waitFor();
     let asked, answer;
-    const isAsked = new Promise((ok) => { asked = ok; });
-    const held = new Promise((ok) => { answer = ok; });
+    const isAsked = new Promise((ok) => {
+        asked = ok;
+    });
+    const held = new Promise((ok) => {
+        answer = ok;
+    });
     h.line.onAny = async (req, res) => {
         if (req.method !== 'GET' || req.url !== '/api/v1/devices') return false;
         h.line.onAny = null;
@@ -255,7 +286,13 @@ test('a device that goes offline while the list of devices is on its way is show
     await page.click('#settingsButton');
     await isAsked;
     await page.click('#backButton');
-    for (const [online, word] of [['no', 'Offline'], ['yes', 'Online'], ['no', 'Offline'], ['yes', 'Online'], ['no', 'Offline']]) {
+    for (const [online, word] of [
+        ['no', 'Offline'],
+        ['yes', 'Online'],
+        ['no', 'Offline'],
+        ['yes', 'Online'],
+        ['no', 'Offline'],
+    ]) {
         await home.pc.do('online', { online });
         await desk(word).waitFor();
     }
@@ -277,7 +314,11 @@ test('phone to phone: reachable though closed, and no file that is too big for i
     await item(other, 'from one phone').waitFor({ state: 'attached' });
     await page.locator('#lastSent', { hasText: 'Delivered' }).waitFor();
     // Now it's closed, but takes notifications.
-    await as(other, 'PUT', '/devices/self/push', { endpoint: 'https://fcm.googleapis.com/fcm/send/other', p256dh: point().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') });
+    await as(other, 'PUT', '/devices/self/push', {
+        endpoint: 'https://fcm.googleapis.com/fcm/send/other',
+        p256dh: point().toString('base64url'),
+        auth: crypto.randomBytes(16).toString('base64url'),
+    });
     await other.context().close();
     await page.locator('.destination', { hasText: 'Android phone' }).locator('text=/Offline|Reachable/').waitFor();
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -310,7 +351,7 @@ test('a push is shown with what arrived, and only looks', { skip: !isChromium },
     const { registrationId } = await until('the service worker', () => registrations[0]);
     const push = (data) => cdp.send('ServiceWorker.deliverPushMessage', { origin: h.ORIGIN, registrationId, data });
     const shown = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => [n.title, n.body]));
-    const told = (title) => until(title, async () => (await shown()).some(([t]) => t === title) || (console.log(await shown()), false), 8_000);
+    const told = (title) => until(title, async () => (await shown()).some(([t]) => t === title), 8_000);
     // While Plop is in front, a push leaves nothing behind.
     const early = await send(home.pc, me, { text: 'early' });
     await push(JSON.stringify({ v: 1, type: 'transfer', transfer_id: early }));
@@ -323,7 +364,13 @@ test('a push is shown with what arrived, and only looks', { skip: !isChromium },
     const photo = await send(home.pc, me, { files: [{ name: 'a.jpg', type: 'image/jpeg', size: 1000 }], contents: [{ seed: 1 }] });
     await push(JSON.stringify({ v: 1, type: 'transfer', transfer_id: photo }));
     await told('Photo from Desk');
-    const files = await send(home.pc, me, { files: [{ name: 'a.txt', size: 10 }, { name: 'b.txt', size: 10 }], contents: [{ seed: 1 }, { seed: 2 }] });
+    const files = await send(home.pc, me, {
+        files: [
+            { name: 'a.txt', size: 10 },
+            { name: 'b.txt', size: 10 },
+        ],
+        contents: [{ seed: 1 }, { seed: 2 }],
+    });
     await push(JSON.stringify({ v: 1, type: 'transfer', transfer_id: files }));
     await told('2 new things from Desk');
     assert.equal((await shown()).length, 1);
@@ -339,10 +386,14 @@ test('a push is shown with what arrived, and only looks', { skip: !isChromium },
     // Without previews, from someone unknown, or with a strange message: only that something is there.
     await page.evaluate(async () => {
         const open = indexedDB.open('plop');
-        await new Promise((ok) => { open.onsuccess = ok; });
+        await new Promise((ok) => {
+            open.onsuccess = ok;
+        });
         const t = open.result.transaction('values', 'readwrite');
         t.objectStore('values').put(true, 'hidePreviews');
-        await new Promise((ok) => { t.oncomplete = ok; });
+        await new Promise((ok) => {
+            t.oncomplete = ok;
+        });
         open.result.close();
     });
     await page.goto(h.ORIGIN + '/');

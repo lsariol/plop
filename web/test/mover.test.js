@@ -11,15 +11,26 @@ const PC = { id: 'pc', name: 'Desk PC', kind: 'desktop', online: true, capabilit
 function setUp(sizes) {
     globalThis.RTCPeerConnection = class {};
     const account = Object.assign(new EventTarget(), {
-        phase: 'ready', allowsDirect: true, features: ['direct'], device: () => PC, canSendTo: () => true,
+        phase: 'ready',
+        allowsDirect: true,
+        features: ['direct'],
+        device: () => PC,
+        canSendTo: () => true,
         info: { policy: { policy: 'queue', pending_bytes: 100e6, max_transfer_bytes: 10e9 } },
     });
-    const saved = sizes.map((size, i) => ({ id: `thing${i}`, size, files: [{ size }], move: { id: 'move', to: 'pc', name: PC.name, of: sizes.length, at: 0 } }));
+    const saved = sizes.map((size, i) => ({
+        id: `thing${i}`,
+        size,
+        files: [{ size }],
+        move: { id: 'move', to: 'pc', name: PC.name, of: sizes.length, at: 0 },
+    }));
     const inbox = Object.assign(new EventTarget(), { saved, load: async () => {}, contentOf: async (item) => ({ files: item.files }) });
     const outbox = Object.assign(new EventTarget(), {
-        sends: [], load: async () => {}, askAll: async () => {},
+        sends: [],
+        load: async () => {},
+        askAll: async () => {},
         /** What's too large for the server waits for a connection. The rest is on the server at once, and stays there. */
-        send: async (device, { files: [{ size }] }, more) => {
+        send: async (_device, { files: [{ size }] }, more) => {
             const isLarge = size > 100e6;
             outbox.sends.push({ record: more, size, state: isLarge ? 'sending' : 'ready', unfinished: true, needsDirect: isLarge, waitsForDirect: isLarge });
             queueMicrotask(() => outbox.dispatchEvent(new Event('change')));

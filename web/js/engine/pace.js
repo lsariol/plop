@@ -30,7 +30,7 @@ export class Pace {
         if (this.#answer && now - this.#answer.at < BETWEEN_ANSWERS) return this.#answer;
         const [first, last] = [this.#samples[0], this.#samples.at(-1)];
         const took = first ? now - first.at : 0;
-        const perSecond = (what) => Math.max(0, (last[what] - first[what]) / took * 1000);
+        const perSecond = (what) => Math.max(0, ((last[what] - first[what]) / took) * 1000);
         const isKnown = took >= ENOUGH && last !== first;
         const speed = isKnown ? perSecond('moved') : null;
         const done = isKnown ? perSecond('done') : 0;

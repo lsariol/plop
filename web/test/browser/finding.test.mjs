@@ -2,7 +2,7 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from './harness.mjs';
-import { go, item, ownId, records, send, until } from './receive.mjs';
+import { go, item, ownId, send, until } from './receive.mjs';
 
 before(() => h.setup());
 after(h.teardown);
@@ -11,21 +11,37 @@ afterEach(async () => {
     for (const c of h.browser.contexts()) await c.close();
 });
 
-const shown = async (page) => (await page.locator('#inboxList .item').evaluateAll((all) => all.map((row) => row.querySelector('.item-text, .address, .file-name, .picture')?.ariaLabel ?? row.querySelector('.item-text, .address, .file-name').textContent)));
+const shown = async (page) =>
+    await page
+        .locator('#inboxList .item')
+        .evaluateAll((all) =>
+            all.map(
+                (row) =>
+                    row.querySelector('.item-text, .address, .file-name, .picture')?.ariaLabel ??
+                    row.querySelector('.item-text, .address, .file-name').textContent,
+            ),
+        );
 /** In any order: small things overtake bigger ones on their way. */
 const shows = (page, ...what) => until(`only ${what}`, async () => (await shown(page)).sort().join('|') === what.toSorted().join('|'), 8_000);
 /** A small picture, made by the page. */
-const picture = async (page, type = 'image/jpeg', color = 'teal') => Buffer.from(await page.evaluate(([kind, fill]) => {
-    const canvas = document.createElement('canvas');
-    [canvas.width, canvas.height] = [900, 600];
-    const context = canvas.getContext('2d');
-    const gradient = context.createLinearGradient(0, 0, 900, 600);
-    gradient.addColorStop(0, fill);
-    gradient.addColorStop(1, 'gold');
-    context.fillStyle = gradient;
-    context.fillRect(0, 0, 900, 600);
-    return canvas.toDataURL(kind).split(',')[1];
-}, [type, color]), 'base64');
+const picture = async (page, type = 'image/jpeg', color = 'teal') =>
+    Buffer.from(
+        await page.evaluate(
+            ([kind, fill]) => {
+                const canvas = document.createElement('canvas');
+                [canvas.width, canvas.height] = [900, 600];
+                const context = canvas.getContext('2d');
+                const gradient = context.createLinearGradient(0, 0, 900, 600);
+                gradient.addColorStop(0, fill);
+                gradient.addColorStop(1, 'gold');
+                context.fillStyle = gradient;
+                context.fillRect(0, 0, 900, 600);
+                return canvas.toDataURL(kind).split(',')[1];
+            },
+            [type, color],
+        ),
+        'base64',
+    );
 
 /** An Inbox with one of everything. */
 async function filled() {
@@ -40,7 +56,7 @@ async function filled() {
     await from(laptop, { files: [{ name: 'beach.jpg', type: 'image/jpeg', data: await picture(page) }], tags: ['holiday'] });
     await from(home.pc, { files: [{ name: 'waves.mp4', type: 'video/mp4', data: Buffer.from('no video') }] });
     await go(page, 'inbox');
-    await until('all five', async () => await page.locator('#inboxList .item').count() === 5);
+    await until('all five', async () => (await page.locator('#inboxList .item').count()) === 5);
     return { home, laptop, page, id, from };
 }
 const MILK = 'Buy milk and Käse';
@@ -57,7 +73,16 @@ test('searching: small until it is used, then by words, names, tags and senders'
     assert.equal(await page.evaluate(() => document.activeElement.id), 'searchWords');
     assert.equal(await page.locator('#searchFound').isVisible(), false);
     await shows(page, WAVES, BEACH, INVOICE, PIE, MILK);
-    for (const [words, ...found] of [['MILK', MILK], ['kase', MILK], ['apple pie', PIE], ['example.com', PIE], ['march', INVOICE], ['holi', BEACH], ['laptop', BEACH, PIE], ['desk milk', MILK]]) {
+    for (const [words, ...found] of [
+        ['MILK', MILK],
+        ['kase', MILK],
+        ['apple pie', PIE],
+        ['example.com', PIE],
+        ['march', INVOICE],
+        ['holi', BEACH],
+        ['laptop', BEACH, PIE],
+        ['desk milk', MILK],
+    ]) {
         await page.fill('#searchWords', words);
         await shows(page, ...found);
     }
@@ -88,7 +113,13 @@ test('searching: small until it is used, then by words, names, tags and senders'
 test('filters: by tag, device and kind, also together, and clear about it', async () => {
     const { page } = await filled();
     await page.click('#inboxSearch');
-    for (const [kind, ...found] of [['text', MILK], ['link', PIE], ['photo', BEACH], ['video', WAVES], ['file', INVOICE]]) {
+    for (const [kind, ...found] of [
+        ['text', MILK],
+        ['link', PIE],
+        ['photo', BEACH],
+        ['video', WAVES],
+        ['file', INVOICE],
+    ]) {
         await page.selectOption('#searchKind', kind);
         await shows(page, ...found);
     }
@@ -165,26 +196,33 @@ test('a link is a card, a video plays on a tap, and a file says what it is', asy
 
 test('a video shows one of its frames, with a play mark', { skip: h.kind !== 'chromium' }, async () => {
     const { page, from, home } = await filled();
-    const video = Buffer.from(await page.evaluate(async () => {
-        const canvas = document.createElement('canvas');
-        [canvas.width, canvas.height] = [320, 200];
-        const context = canvas.getContext('2d');
-        const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: 'video/webm' });
-        const parts = [];
-        recorder.ondataavailable = ({ data }) => parts.push(data);
-        recorder.start();
-        for (let i = 0; i < 20; i++) {
-            context.fillStyle = `hsl(${i * 10} 80% 50%)`;
-            context.fillRect(0, 0, 320, 200);
-            await new Promise((ok) => { setTimeout(ok, 50); });
-        }
-        await new Promise((ok) => { recorder.onstop = ok; recorder.stop(); });
-        return [...new Uint8Array(await new Blob(parts).arrayBuffer())];
-    }));
+    const video = Buffer.from(
+        await page.evaluate(async () => {
+            const canvas = document.createElement('canvas');
+            [canvas.width, canvas.height] = [320, 200];
+            const context = canvas.getContext('2d');
+            const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: 'video/webm' });
+            const parts = [];
+            recorder.ondataavailable = ({ data }) => parts.push(data);
+            recorder.start();
+            for (let i = 0; i < 20; i++) {
+                context.fillStyle = `hsl(${i * 10} 80% 50%)`;
+                context.fillRect(0, 0, 320, 200);
+                await new Promise((ok) => {
+                    setTimeout(ok, 50);
+                });
+            }
+            await new Promise((ok) => {
+                recorder.onstop = ok;
+                recorder.stop();
+            });
+            return [...new Uint8Array(await new Blob(parts).arrayBuffer())];
+        }),
+    );
     await from(home.pc, { files: [{ name: 'party.webm', type: 'video/webm', data: video }] });
     const tile = page.getByRole('button', { name: 'Open the video party.webm' });
     await tile.locator('img').waitFor();
-    assert.ok(await tile.locator('img').evaluate((img) => img.naturalWidth) > 0);
+    assert.ok((await tile.locator('img').evaluate((img) => img.naturalWidth)) > 0);
     await tile.locator('.play').waitFor();
     await h.shot(page, 'phone-inbox-video');
     await tile.click();
@@ -193,22 +231,34 @@ test('a video shows one of its frames, with a play mark', { skip: h.kind !== 'ch
 
 test('2,000 things: finding stays quick', async (t) => {
     const { page } = await filled();
-    await page.evaluate(() => new Promise((ok, no) => {
-        const request = indexedDB.open('plop');
-        request.onerror = () => no(request.error);
-        request.onsuccess = () => {
-            const transaction = request.result.transaction('received', 'readwrite');
-            const store = transaction.objectStore('received');
-            store.getAll().onsuccess = ({ target: { result } }) => {
-                for (let i = 0; i < 2000; i++) {
-                    const like = result[i % result.length];
-                    const text = (like.text || i % 2 === 0) && `${like.text} ${'and so on, '.repeat(i % 40)} number ${i}`;
-                    store.put({ ...like, id: `${String(i).padStart(4, '0')}${like.id.slice(4)}`, text: text || '', at: like.at - i * 60_000, seen: true });
-                }
-            };
-            transaction.oncomplete = () => { request.result.close(); ok(); };
-        };
-    }));
+    await page.evaluate(
+        () =>
+            new Promise((ok, no) => {
+                const request = indexedDB.open('plop');
+                request.onerror = () => no(request.error);
+                request.onsuccess = () => {
+                    const transaction = request.result.transaction('received', 'readwrite');
+                    const store = transaction.objectStore('received');
+                    store.getAll().onsuccess = ({ target: { result } }) => {
+                        for (let i = 0; i < 2000; i++) {
+                            const like = result[i % result.length];
+                            const text = (like.text || i % 2 === 0) && `${like.text} ${'and so on, '.repeat(i % 40)} number ${i}`;
+                            store.put({
+                                ...like,
+                                id: `${String(i).padStart(4, '0')}${like.id.slice(4)}`,
+                                text: text || '',
+                                at: like.at - i * 60_000,
+                                seen: true,
+                            });
+                        }
+                    };
+                    transaction.oncomplete = () => {
+                        request.result.close();
+                        ok();
+                    };
+                };
+            }),
+    );
     await page.reload();
     await page.locator('.destination').first().waitFor();
     await go(page, 'inbox');
@@ -225,7 +275,9 @@ test('2,000 things: finding stays quick', async (t) => {
             input.dispatchEvent(new Event('input'));
             document.body.getBoundingClientRect();
             all.push(Math.round(performance.now() - start));
-            await new Promise((ok) => { setTimeout(ok); });
+            await new Promise((ok) => {
+                setTimeout(ok);
+            });
         }
         return all;
     });
@@ -233,14 +285,16 @@ test('2,000 things: finding stays quick', async (t) => {
     const [middle] = times.toSorted((a, b) => a - b).slice(times.length / 2);
     assert.ok(middle < 300, `${times}`); // with nothing else going on it takes about 80
     await page.fill('#searchWords', 'number 1990');
-    await until('the one', async () => await page.locator('#inboxList .item').count() === 1);
+    await until('the one', async () => (await page.locator('#inboxList .item').count()) === 1);
     assert.match(await page.locator('#searchCount').innerText(), /^1 of 20\d\d things$/);
 });
 
 test('before something is deleted, it says what, and what becomes of it', async () => {
     const { page, from, home } = await filled();
     const deletes = async (words, title, text) => {
-        await item(page, words).getByRole('button', { name: /^Delete/ }).click();
+        await item(page, words)
+            .getByRole('button', { name: /^Delete/ })
+            .click();
         await page.locator('#askTitle').waitFor();
         assert.deepEqual([await page.locator('#askTitle').innerText(), await page.locator('#askText').innerText()], [title, text]);
         await page.locator('#askDialog').getByRole('button', { name: 'Cancel' }).click();
@@ -248,7 +302,13 @@ test('before something is deleted, it says what, and what becomes of it', async 
     const stays = 'What was saved outside of Plop stays, and so does what is on your other devices.';
     await deletes(MILK, `Delete “${MILK}”?`, `This message is deleted from this device for good. ${stays}`);
     await deletes(INVOICE, `Delete “${INVOICE}”?`, `This file is deleted from this device for good. ${stays}`);
-    await from(home.pc, { text: `Both of them ${'and more '.repeat(20)}`, files: [{ name: 'a.bin', data: Buffer.from('x') }, { name: 'b.bin', data: Buffer.from('y') }] });
+    await from(home.pc, {
+        text: `Both of them ${'and more '.repeat(20)}`,
+        files: [
+            { name: 'a.bin', data: Buffer.from('x') },
+            { name: 'b.bin', data: Buffer.from('y') },
+        ],
+    });
     await item(page, 'Both of them').waitFor();
     await deletes('Both of them', 'Delete “a.bin and 1 more”?', `This message and its 2 files are deleted from this device for good. ${stays}`);
     await page.click('#inboxSelect');
@@ -265,13 +325,16 @@ test('before something is deleted, it says what, and what becomes of it', async 
     await page.click('#selectionDelete');
     await page.locator('#askText', { hasText: ' and 3 more are deleted' }).waitFor();
     await page.click('#askYes');
-    await until('all gone', async () => await page.locator('#inboxList .item').count() === 0);
+    await until('all gone', async () => (await page.locator('#inboxList .item').count()) === 0);
 });
 
 test('no field is so small that an iPhone would zoom in on it', async () => {
     const { page } = await filled();
     await page.click('#inboxSearch');
-    const small = await page.evaluate(() => [...document.querySelectorAll('input:not([type=radio], [type=checkbox], [type=file]), select, textarea')]
-        .filter((field) => parseFloat(getComputedStyle(field).fontSize) < 16).map((field) => field.id));
+    const small = await page.evaluate(() =>
+        [...document.querySelectorAll('input:not([type=radio], [type=checkbox], [type=file]), select, textarea')]
+            .filter((field) => parseFloat(getComputedStyle(field).fontSize) < 16)
+            .map((field) => field.id),
+    );
     assert.deepEqual(small, []);
 });

@@ -29,7 +29,8 @@ test('names are made safe', () => {
         ['..', 'file'],
         ['  lead.txt', 'lead.txt'],
         ['.gitignore', '.gitignore'],
-    ]) assert.equal(safeName(given), want, JSON.stringify(given));
+    ])
+        assert.equal(safeName(given), want, JSON.stringify(given));
 });
 
 test('long names keep their extension, and stay safe when they are cut', () => {

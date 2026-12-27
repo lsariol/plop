@@ -9,11 +9,13 @@ import { endAll, enginePC, hasEngine, hashOf } from './engine-pc.mjs';
 import { activity, go, item, kept, own, until } from './receive.mjs';
 
 const MB = 1e6;
-const test = (name, act) => nodeTest(name, { timeout: 6 * 60_000, skip: !hasEngine && 'the desktop app\'s program is not here' }, act);
+const test = (name, act) => nodeTest(name, { timeout: 6 * 60_000, skip: !hasEngine && "the desktop app's program is not here" }, act);
 
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     const complaints = [...h.complaints];
     h.restore();
@@ -22,7 +24,10 @@ afterEach(async () => {
     await endAll();
     fs.rmSync('/tmp/files', { recursive: true, force: true });
     // WebKit writes this itself when the other end closes while something is being sent.
-    assert.deepEqual(complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')), []);
+    assert.deepEqual(
+        complaints.filter((complaint) => !complaint.endsWith('Error sending binary data through RTCDataChannel.')),
+        [],
+    );
 });
 
 /** Without looking for the button's place first, which scrolls the panes when the row is just being drawn again. */
@@ -43,19 +48,26 @@ async function pcAndPhone() {
 async function underway(way, { megabytes = 160 } = {}) {
     const { pc, phone, me } = await pcAndPhone();
     const film = fileOf('film.bin', megabytes * MB);
-    await phone.evaluate(() => { window.storeDelay = window.readDelay = 300; });
+    await phone.evaluate(() => {
+        window.storeDelay = window.readDelay = 300;
+    });
     if (way === 'up') await sendTo(phone, 'Desk PC', [film]);
     else await pc.send(me, film);
     await go(phone, 'activity');
     const { id } = await pc.sees('film.bin', 'partly there directly', ({ route, done_bytes: done }) => wentDirectly(route) && done > 20 * MB);
     return { pc, phone, film, id };
 }
-const hurry = (page) => page.evaluate(() => { window.storeDelay = window.readDelay = 0; });
+const hurry = (page) =>
+    page.evaluate(() => {
+        window.storeDelay = window.readDelay = 0;
+    });
 
 /** Waits until all of it arrived, whole. Returns what the PC says about it. */
 async function arrives(way, { pc, phone, film }) {
     const there = await pc.sees(film.name, 'delivered', isDelivered).catch(async (err) => {
-        const row = await activity(phone, film.name).innerText({ timeout: h.PATIENCE }).catch(() => 'nothing');
+        const row = await activity(phone, film.name)
+            .innerText({ timeout: h.PATIENCE })
+            .catch(() => 'nothing');
         throw new Error(`${err.message}; the phone shows ${JSON.stringify(row)} and wrote ${JSON.stringify(h.complaints)}`);
     });
     await shows(phone, film.name, way === 'up' ? /Delivered/ : /Received/);
@@ -66,7 +78,10 @@ async function arrives(way, { pc, phone, film }) {
 
 test('a phone and a PC send each other files without the server', async () => {
     const { pc, phone, me } = await pcAndPhone();
-    for (const [way, name] of [['up', 'film.bin'], ['down', 'other.bin']]) {
+    for (const [way, name] of [
+        ['up', 'film.bin'],
+        ['down', 'other.bin'],
+    ]) {
         Object.assign(h.line, { rate: 2e6, down_rate: 2e6, requests: [] });
         const film = fileOf(name, 90 * MB);
         if (way === 'up') await sendTo(phone, 'Desk PC', [film]);
@@ -163,7 +178,7 @@ for (const way of ['up', 'down']) {
             else {
                 await press(all.phone, 'film.bin', word === 'cancel' ? 'Cancel' : 'Decline');
                 const dialog = all.phone.locator('dialog[open]');
-                if (await dialog.count() > 0) await dialog.getByRole('button', { name: 'Decline', exact: true }).click();
+                if ((await dialog.count()) > 0) await dialog.getByRole('button', { name: 'Decline', exact: true }).click();
             }
             await allClosed(all.phone);
             await all.pc.sees('film.bin', 'over', ({ state }) => state === (word === 'cancel' ? 'canceled' : 'declined'));
@@ -174,27 +189,31 @@ for (const way of ['up', 'down']) {
     });
 }
 
-for (const way of ['up', 'down']) test(`more than the server keeps goes directly ${way === 'up' ? 'to the PC' : 'to the phone'}, once both are there`, async () => {
-    const { pc, phone, me } = await pcAndPhone();
-    h.plop('limits', pc.username, '--waiting', '30MB');
-    h.hangUp(); // each hears of it when it connects again
-    await phone.reload();
-    await isOnline(phone, 2);
-    await until('the PC to know', async () => (await pc.look()).sending.most_bytes < 100 * MB);
-    const film = fileOf('film.bin', 60 * MB);
-    h.line.requests = [];
-    if (way === 'up') await sendTo(phone, 'Desk PC', [film]);
-    else {
-        await phone.goto('about:blank');
-        await pc.send(me, film);
-        await pc.sees('film.bin', 'waiting', ({ stage }) => stage !== 'moving');
-        await phone.goto(`${h.ORIGIN}/app`);
-        await phone.locator('#tabs').waitFor();
-    }
-    await go(phone, 'activity');
-    assert.equal((await arrives(way, { pc, phone, film })).route, 'direct');
-    assert.equal(h.line.requests.some((r) => /^PUT .*chunks/.test(r)), false);
-});
+for (const way of ['up', 'down'])
+    test(`more than the server keeps goes directly ${way === 'up' ? 'to the PC' : 'to the phone'}, once both are there`, async () => {
+        const { pc, phone, me } = await pcAndPhone();
+        h.plop('limits', pc.username, '--waiting', '30MB');
+        h.hangUp(); // each hears of it when it connects again
+        await phone.reload();
+        await isOnline(phone, 2);
+        await until('the PC to know', async () => (await pc.look()).sending.most_bytes < 100 * MB);
+        const film = fileOf('film.bin', 60 * MB);
+        h.line.requests = [];
+        if (way === 'up') await sendTo(phone, 'Desk PC', [film]);
+        else {
+            await phone.goto('about:blank');
+            await pc.send(me, film);
+            await pc.sees('film.bin', 'waiting', ({ stage }) => stage !== 'moving');
+            await phone.goto(`${h.ORIGIN}/app`);
+            await phone.locator('#tabs').waitFor();
+        }
+        await go(phone, 'activity');
+        assert.equal((await arrives(way, { pc, phone, film })).route, 'direct');
+        assert.equal(
+            h.line.requests.some((r) => /^PUT .*chunks/.test(r)),
+            false,
+        );
+    });
 
 test('several large things both ways at once all arrive', async () => {
     const { pc, phone, me } = await pcAndPhone();
@@ -207,81 +226,96 @@ test('several large things both ways at once all arrive', async () => {
     for (const film of down) await arrives('down', { pc, phone, film });
 });
 
-for (const room of ['1GB', '30MB']) test(`what is moved from the Inbox to the PC goes directly, and is deleted here once the PC has it (the server keeps ${room})`, async () => {
-    const { pc, phone, me } = await pcAndPhone();
-    const film = fileOf('film.bin', 60 * MB);
-    await pc.send(me, film);
-    await go(phone, 'activity');
-    await arrives('down', { pc, phone, film });
-    await allClosed(phone);
-    h.plop('limits', pc.username, '--waiting', room);
-    await phone.reload();
-    await isOnline(phone, 2);
-    await go(phone, 'inbox');
-    await phone.click('#inboxSelect');
-    await item(phone, 'film.bin').locator('.pick').click();
-    await phone.click('#selectionMove');
-    await phone.click('#moveYes');
-    const there = await pc.sees('film.bin', 'back', ({ direction, state }) => direction === 'incoming' && state === 'delivered');
-    assert.ok(wentDirectly(there.route), JSON.stringify(there.route));
-    assert.equal(await hashOf(there.files[0].path), film.sha256);
-    await until('nothing of it to be left', async () => Object.keys(own(await kept(phone))).length === 0);
-});
+for (const room of ['1GB', '30MB'])
+    test(`what is moved from the Inbox to the PC goes directly, and is deleted here once the PC has it (the server keeps ${room})`, async () => {
+        const { pc, phone, me } = await pcAndPhone();
+        const film = fileOf('film.bin', 60 * MB);
+        await pc.send(me, film);
+        await go(phone, 'activity');
+        await arrives('down', { pc, phone, film });
+        await allClosed(phone);
+        h.plop('limits', pc.username, '--waiting', room);
+        await phone.reload();
+        await isOnline(phone, 2);
+        await go(phone, 'inbox');
+        await phone.click('#inboxSelect');
+        await item(phone, 'film.bin').locator('.pick').click();
+        await phone.click('#selectionMove');
+        await phone.click('#moveYes');
+        const there = await pc.sees('film.bin', 'back', ({ direction, state }) => direction === 'incoming' && state === 'delivered');
+        assert.ok(wentDirectly(there.route), JSON.stringify(there.route));
+        assert.equal(await hashOf(there.files[0].path), film.sha256);
+        await until('nothing of it to be left', async () => Object.keys(own(await kept(phone))).length === 0);
+    });
 
-for (const seed of seeds) test(`pausing, breaking, turning off and losing the network in any order (seed ${seed}): all of it arrives once`, async () => {
-    const pick = shuffled(seed);
-    const { pc, phone, me } = await pcAndPhone();
-    h.line.rate = h.line.down_rate = 4e6;
-    await phone.evaluate(() => { window.storeDelay = window.readDelay = 100; });
-    const films = [];
-    for (let i = 0; i < 8; i++) {
-        const film = fileOf(`film${i}.bin`, [60, 3, 21, 40][i && pick(4)] * MB);
-        films.push({ ...film, way: i % 2 === 0 ? 'up' : 'down' });
-        if (i % 2 === 0) await sendTo(phone, 'Desk PC', [film]);
-        else await pc.send(me, film);
-    }
-    await go(phone, 'activity');
-    await until('a direct connection', () => phone.evaluate(() => window.opened > 0));
-    const log = [];
-    let isOn = true;
-    const resumePhone = async () => {
-        for (const button of await phone.locator('#activityList').getByRole('button', { name: 'Resume', exact: true }).all()) await button.evaluate((b) => b.click(), null, { timeout: 1000 }).catch(() => {});
-    };
-    const change = async (what, name) => {
-        const { id, state } = await pc.transfer(name) ?? {};
-        if (['sending', 'receiving'].includes(state)) await pc.run({ [what]: { transfer: id } }).catch((err) => log.push(err.message)); // it may be over by now
-    };
-    for (let i = 0; i < 70; i++) {
-        const { name } = films[pick(films.length)];
-        const what = pick(12);
-        log.push(['PC pauses', 'PC resumes', 'PC resumes', 'pause', 'resume', 'resume', 'broken', 'broken', 'cut', 'PC on or off', 'on or off', 'online'][what] + (what < 6 ? ` ${name}` : ''));
-        if (what < 3) await change(what === 0 ? 'pause' : 'resume', name);
-        else if (what < 6) {
-            const button = activity(phone, name).getByRole('button', { name: what === 3 ? 'Pause' : 'Resume', exact: true });
-            if (await button.count() > 0) await button.evaluate((b) => b.click(), null, { timeout: 1000 }).catch(() => {});
-        } else if (what < 8) await phone.evaluate(() => window.breakLinks());
-        else if (what === 8) {
-            h.cut();
-            await h.sleep(pick(3000));
-            h.restore();
-        } else if (what === 9) await pc.run({ set_direct: { on: isOn = !isOn } });
-        else if (what === 10) await phone.evaluate(() => document.getElementById('allowsDirect').click());
-        else await phone.evaluate(() => window.dispatchEvent(new Event('online')));
-        await h.sleep(pick(900));
-    }
-    h.line.rate = h.line.down_rate = 0;
-    await hurry(phone);
-    try {
-        for (const film of films) {
-            await until(`${film.name} to be delivered`, async () => {
-                await resumePhone();
-                await change('resume', film.name);
-                return isDelivered(await pc.transfer(film.name));
-            }, 3 * h.PATIENCE);
-            await arrives(film.way, { pc, phone, film });
+for (const seed of seeds)
+    test(`pausing, breaking, turning off and losing the network in any order (seed ${seed}): all of it arrives once`, async () => {
+        const pick = shuffled(seed);
+        const { pc, phone, me } = await pcAndPhone();
+        h.line.rate = h.line.down_rate = 4e6;
+        await phone.evaluate(() => {
+            window.storeDelay = window.readDelay = 100;
+        });
+        const films = [];
+        for (let i = 0; i < 8; i++) {
+            const film = fileOf(`film${i}.bin`, [60, 3, 21, 40][i && pick(4)] * MB);
+            films.push({ ...film, way: i % 2 === 0 ? 'up' : 'down' });
+            if (i % 2 === 0) await sendTo(phone, 'Desk PC', [film]);
+            else await pc.send(me, film);
         }
-        assert.equal((await pc.look()).transfers.length, films.length);
-    } catch (err) {
-        throw new Error(`${err.message}\n${JSON.stringify((await pc.look()).transfers.map(({ files, state, stage, trouble, done_bytes: done }) => [files[0].name, state, stage, trouble, done]))}\n${(await phone.locator('#activityList li').allInnerTexts()).join('\n--\n')}\n${log.join(', ')}`, { cause: err });
-    }
-});
+        await go(phone, 'activity');
+        await until('a direct connection', () => phone.evaluate(() => window.opened > 0));
+        const log = [];
+        let isOn = true;
+        const resumePhone = async () => {
+            for (const button of await phone.locator('#activityList').getByRole('button', { name: 'Resume', exact: true }).all())
+                await button.evaluate((b) => b.click(), null, { timeout: 1000 }).catch(() => {});
+        };
+        const change = async (what, name) => {
+            const { id, state } = (await pc.transfer(name)) ?? {};
+            if (['sending', 'receiving'].includes(state)) await pc.run({ [what]: { transfer: id } }).catch((err) => log.push(err.message)); // it may be over by now
+        };
+        for (let i = 0; i < 70; i++) {
+            const { name } = films[pick(films.length)];
+            const what = pick(12);
+            log.push(
+                ['PC pauses', 'PC resumes', 'PC resumes', 'pause', 'resume', 'resume', 'broken', 'broken', 'cut', 'PC on or off', 'on or off', 'online'][what] +
+                    (what < 6 ? ` ${name}` : ''),
+            );
+            if (what < 3) await change(what === 0 ? 'pause' : 'resume', name);
+            else if (what < 6) {
+                const button = activity(phone, name).getByRole('button', { name: what === 3 ? 'Pause' : 'Resume', exact: true });
+                if ((await button.count()) > 0) await button.evaluate((b) => b.click(), null, { timeout: 1000 }).catch(() => {});
+            } else if (what < 8) await phone.evaluate(() => window.breakLinks());
+            else if (what === 8) {
+                h.cut();
+                await h.sleep(pick(3000));
+                h.restore();
+            } else if (what === 9) await pc.run({ set_direct: { on: (isOn = !isOn) } });
+            else if (what === 10) await phone.evaluate(() => document.getElementById('allowsDirect').click());
+            else await phone.evaluate(() => window.dispatchEvent(new Event('online')));
+            await h.sleep(pick(900));
+        }
+        h.line.rate = h.line.down_rate = 0;
+        await hurry(phone);
+        try {
+            for (const film of films) {
+                await until(
+                    `${film.name} to be delivered`,
+                    async () => {
+                        await resumePhone();
+                        await change('resume', film.name);
+                        return isDelivered(await pc.transfer(film.name));
+                    },
+                    3 * h.PATIENCE,
+                );
+                await arrives(film.way, { pc, phone, film });
+            }
+            assert.equal((await pc.look()).transfers.length, films.length);
+        } catch (err) {
+            throw new Error(
+                `${err.message}\n${JSON.stringify((await pc.look()).transfers.map(({ files, state, stage, trouble, done_bytes: done }) => [files[0].name, state, stage, trouble, done]))}\n${(await phone.locator('#activityList li').allInnerTexts()).join('\n--\n')}\n${log.join(', ')}`,
+                { cause: err },
+            );
+        }
+    });

@@ -4,12 +4,18 @@ import * as h from './harness.mjs';
 
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     assert.deepEqual(h.complaints, []);
     for (const c of h.browser.contexts()) await c.close();
 });
-const digits = (page, id) => page.locator(id).filter({ hasText: /\d{3} \d{3}/ }).textContent();
+const digits = (page, id) =>
+    page
+        .locator(id)
+        .filter({ hasText: /\d{3} \d{3}/ })
+        .textContent();
 
 test('scanning a QR code: another browser, by the picture itself', async () => {
     const home = await h.household();
@@ -56,7 +62,7 @@ test('a PC scans the code this browser shows', async () => {
     await page.click('#addDevice');
     await page.locator('#inviteQR svg').waitFor();
     await h.shot(page, 'phone-add-device', false);
-    const link = await page.evaluate(() => null) ?? (await import('./qr.mjs')).decodePNG(await h.qrPicture(page));
+    const link = (await page.evaluate(() => null)) ?? (await import('./qr.mjs')).decodePNG(await h.qrPicture(page));
     await h.newPC('scan', { link, name: 'Laptop' });
     await page.getByText('“Laptop” was added.').waitFor();
     await page.click('#inviteDone');
@@ -127,7 +133,7 @@ test('notices: added elsewhere, removed elsewhere, lost, password', async () => 
     await page.getByText('Your password was changed').waitFor();
     // the notices stay after closing Plop
     await page.reload();
-    assert.equal(await page.locator('#notices .card').count() >= 3 || await page.getByText('Your password was changed').waitFor() === undefined, true);
+    assert.equal((await page.locator('#notices .card').count()) >= 3 || (await page.getByText('Your password was changed').waitFor()) === undefined, true);
     while (await page.locator('#notices').getByRole('button', { name: 'OK' }).count()) {
         await page.locator('#notices').getByRole('button', { name: 'OK' }).first().click();
         await h.sleep(150);
@@ -220,7 +226,15 @@ test('leaving for good', async () => {
     await page.click('#askYes');
     await page.locator('#signInView').waitFor();
     assert.notEqual((await home.pc.do('devices')).find((d) => d.name === 'iPhone')?.state, 'trusted');
-    const kept = await page.evaluate(() => new Promise((r) => { const o = indexedDB.open('plop'); o.onsuccess = () => { o.result.transaction('values').objectStore('values').getAllKeys().onsuccess = (e) => r(e.target.result); }; }));
+    const kept = await page.evaluate(
+        () =>
+            new Promise((r) => {
+                const o = indexedDB.open('plop');
+                o.onsuccess = () => {
+                    o.result.transaction('values').objectStore('values').getAllKeys().onsuccess = (e) => r(e.target.result);
+                };
+            }),
+    );
     assert.deepEqual(kept, []);
 });
 

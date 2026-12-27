@@ -1,5 +1,4 @@
-// Lets Plop open without a connection, and tells what arrived while it's closed. The server fills in the
-// build and its files, so every new version is a new worker with a cache of its own.
+// Lets Plop open without a connection, and tells what arrived while it's closed. The server fills in the build and its files.
 
 import { setClientName } from '/static/__BUILD__/js/engine/api.js';
 import { countUnseen, describeArrival } from '/static/__BUILD__/js/engine/arrival.js';
@@ -29,18 +28,21 @@ async function keepEverything() {
 self.addEventListener('install', (event) => {
     self.skipWaiting();
     // Otherwise this worker is shown every upload, and holds on to it for a while.
-    event.addRoutes?.({ condition: { urlPattern: { pathname: '/api/*' } }, source: 'network' })
+    event
+        .addRoutes?.({ condition: { urlPattern: { pathname: '/api/*' } }, source: 'network' })
         ?.catch((err) => console.warn('Uploads still pass through the service worker', err));
     event.waitUntil(keepEverything());
 });
 
 self.addEventListener('activate', (event) => {
-    event.waitUntil((async () => {
-        for (const name of await caches.keys()) {
-            if (name.startsWith(PREFIX) && name !== CACHE) await caches.delete(name);
-        }
-        await self.clients.claim();
-    })());
+    event.waitUntil(
+        (async () => {
+            for (const name of await caches.keys()) {
+                if (name.startsWith(PREFIX) && name !== CACHE) await caches.delete(name);
+            }
+            await self.clients.claim();
+        })(),
+    );
 });
 
 /** The page from the server, so a new version shows at once, or the kept one if the server is slow or away. */
@@ -50,7 +52,9 @@ async function openPage(request) {
     try {
         const page = await Promise.race([
             fetch(request),
-            new Promise((_, reject) => { setTimeout(reject, PATIENCE, new Error('The server is slow.')); }),
+            new Promise((_, reject) => {
+                setTimeout(reject, PATIENCE, new Error('The server is slow.'));
+            }),
         ]);
         return page.ok ? page : kept;
     } catch {
@@ -58,12 +62,10 @@ async function openPage(request) {
     }
 }
 
-// Only the app's page and this version's files go through here. Uploads mustn't: passed on by a
-// service worker, their bodies were cut short on an iPhone.
+// Uploads mustn't go through here: passed on by a service worker, their bodies were cut short on an iPhone.
 self.addEventListener('fetch', (event) => {
     const { request } = event;
-    // Without addRoutes, as in Safari, nothing tells the browser how much memory the uploads seen here
-    // take: a large file would fill it. Asking for as much makes it clean up.
+    // Safari isn't told how much memory uploads seen here take, and would fill it. Asking for as much makes it clean up.
     if (request.method === 'PUT') new ArrayBuffer(CHUNK);
     const url = new URL(request.url);
     if (request.method !== 'GET' || url.origin !== location.origin) return;
@@ -83,17 +85,17 @@ const LOOK_FOR = 4_000;
 function look(id) {
     return Promise.race([
         describeArrival(id).catch((err) => console.info('A notification says only that something arrived', err)),
-        new Promise((resolve) => { setTimeout(resolve, LOOK_FOR); }),
+        new Promise((resolve) => {
+            setTimeout(resolve, LOOK_FOR);
+        }),
     ]).then((found) => found ?? null);
 }
 
-const openWindows = async () => (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
-    .filter((w) => new URL(w.url).pathname === PAGE);
+const openWindows = async () => (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((w) => new URL(w.url).pathname === PAGE);
 
 async function tell(id) {
     const { registration } = self;
-    // The server wakes this device too when it takes long to get to something. Whoever has Plop in front of
-    // them sees it there, but a browser wants every message shown, if only for a moment.
+    // Whoever has Plop in front of them sees it there, but a browser wants every message shown, if only for a moment.
     const isInFront = (await openWindows()).some((w) => w.visibilityState === 'visible');
     const [found, shown] = await Promise.all([look(id), registration.getNotifications({ tag: TAG })]);
     const before = shown.flatMap((n) => n.data?.arrivals ?? []);
@@ -103,7 +105,12 @@ async function tell(id) {
     let title = found ? `${found.what} from ${found.from}` : 'Something new from your devices';
     if (arrivals.length > 1) title = `${arrivals.length} new things from ${known ?? 'your devices'}`;
     await registration.showNotification(title, {
-        body: 'Tap to open your Inbox.', tag: TAG, renotify: !isInFront, silent: isInFront, icon: '/static/icons/icon-192.png?v=2', data: { arrivals },
+        body: 'Tap to open your Inbox.',
+        tag: TAG,
+        renotify: !isInFront,
+        silent: isInFront,
+        icon: '/static/icons/icon-192.png?v=2',
+        data: { arrivals },
     });
     if (isInFront) return (await registration.getNotifications({ tag: TAG })).forEach((n) => n.close());
     const unseen = await countUnseen(arrivals.map((a) => a.id).filter(Boolean)).catch(() => arrivals.length);
@@ -114,7 +121,9 @@ self.addEventListener('push', (event) => {
     let id;
     try {
         id = event.data.json().transfer_id;
-    } catch { /* a message from a later server still has to be shown */ }
+    } catch {
+        /* a message from a later server still has to be shown */
+    }
     event.waitUntil(tell(id));
 });
 

@@ -17,10 +17,7 @@ export async function verify(signPub, message, signature) {
     }
 }
 
-/**
- * Makes a new device's keys in the form they're stored in. Safari loses a stored X25519 key: there it's
- * kept `wrapped` under a key that can't leave the browser.
- */
+/** Makes a new device's keys as they're stored. Safari loses a stored X25519 key: there it's kept `wrapped` under one that can't leave the browser. */
 export async function makeKeys({ wrapped = false } = {}) {
     const sign = await subtle.generateKey(ED25519, false, ['sign', 'verify']);
     const enc = await subtle.generateKey(X25519, wrapped, ['deriveBits']);
@@ -43,14 +40,13 @@ async function wrap(encKey) {
 export async function openKeys(stored) {
     const { signKey, signPub, wrapper, iv, wrappedEncKey, encPub, keyNo } = stored;
     if (!signKey || !(stored.encKey || wrapper)) throw new Error("The browser didn't keep this device's keys.");
-    const encKey = stored.encKey
-        ?? await subtle.unwrapKey('jwk', wrappedEncKey, wrapper, { name: 'AES-GCM', iv }, X25519, false, ['deriveBits']);
+    const encKey = stored.encKey ?? (await subtle.unwrapKey('jwk', wrappedEncKey, wrapper, { name: 'AES-GCM', iv }, X25519, false, ['deriveBits']));
     const identity = new Identity({ signKey, signPub, encKey, encPub, keyNo, id: b64(await deviceId(signPub)) });
 
     const message = randomBytes(32);
     const [signature, sealed] = await Promise.all([identity.sign(message), hpke.seal(encPub, message, message, message)]);
     const opened = await hpke.open(encKey, encPub, message, message, sealed);
-    if (!await verify(signPub, message, signature) || !equal(opened, message)) {
+    if (!(await verify(signPub, message, signature)) || !equal(opened, message)) {
         throw new Error("This device's keys don't work any more.");
     }
     return identity;

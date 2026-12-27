@@ -30,7 +30,9 @@ export function icon(name) {
     return svg;
 }
 
-export const show = (element, visible) => { element.hidden = !visible; };
+export const show = (element, visible) => {
+    element.hidden = !visible;
+};
 
 /** Writes text only when it changed, so a screen reader doesn't say it again. */
 export function setText(element, text) {
@@ -95,18 +97,30 @@ export function closeByTapBeside(dialog, inside) {
     let startsBeside = false;
     let touch = null;
     const isBeside = ({ target }) => !target.closest(inside);
-    dialog.addEventListener('pointerdown', (event) => { startsBeside = isBeside(event); });
-    dialog.addEventListener('click', (event) => { if (startsBeside && isBeside(event)) dialog.close(); });
-    dialog.addEventListener('touchstart', ({ touches, target }) => {
-        const isFree = touches.length === 1 && dialog.scrollTop <= 0 && !target.closest('video') && (window.visualViewport?.scale ?? 1) <= 1;
-        touch = isFree ? touches[0] : null;
-    }, { passive: true });
-    dialog.addEventListener('touchend', ({ changedTouches: [end], touches }) => {
-        if (!touch || touches.length > 0) return;
-        const [across, down] = [end.clientX - touch.clientX, end.clientY - touch.clientY];
-        touch = null;
-        if (down > SWIPE && down > 2 * Math.abs(across)) dialog.close();
-    }, { passive: true });
+    dialog.addEventListener('pointerdown', (event) => {
+        startsBeside = isBeside(event);
+    });
+    dialog.addEventListener('click', (event) => {
+        if (startsBeside && isBeside(event)) dialog.close();
+    });
+    dialog.addEventListener(
+        'touchstart',
+        ({ touches, target }) => {
+            const isFree = touches.length === 1 && dialog.scrollTop <= 0 && !target.closest('video') && (window.visualViewport?.scale ?? 1) <= 1;
+            touch = isFree ? touches[0] : null;
+        },
+        { passive: true },
+    );
+    dialog.addEventListener(
+        'touchend',
+        ({ changedTouches: [end], touches }) => {
+            if (!touch || touches.length > 0) return;
+            const [across, down] = [end.clientX - touch.clientX, end.clientY - touch.clientY];
+            touch = null;
+            if (down > SWIPE && down > 2 * Math.abs(across)) dialog.close();
+        },
+        { passive: true },
+    );
 }
 
 /** Asks for a yes or no. */
@@ -116,5 +130,7 @@ export function ask(title, text, yes, isDanger = false) {
     show($('askText'), Boolean(text));
     setText($('askYes'), yes);
     $('askYes').className = isDanger ? 'button danger' : 'button';
-    return new Promise((resolve) => { openDialog($('askDialog'), (answer) => resolve(answer === 'yes')); });
+    return new Promise((resolve) => {
+        openDialog($('askDialog'), (answer) => resolve(answer === 'yes'));
+    });
 }

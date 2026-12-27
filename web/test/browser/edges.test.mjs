@@ -2,13 +2,14 @@
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import * as h from './harness.mjs';
 import { records } from './receive.mjs';
 
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     h.restore();
     Object.assign(h.line, { rate: 0, onChunk: null, onAny: null });
@@ -16,7 +17,9 @@ afterEach(async () => {
     for (const c of h.browser.contexts()) await c.close();
     assert.deepEqual(said, []);
 });
-const quiet = (pattern) => { h.complaints.splice(0, h.complaints.length, ...h.complaints.filter((c) => !pattern.test(c))); };
+const quiet = (pattern) => {
+    h.complaints.splice(0, h.complaints.length, ...h.complaints.filter((c) => !pattern.test(c)));
+};
 const row = (page, words) => page.locator('#activityList li', { hasText: words }).first();
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const send = async (page, text, files) => {
@@ -27,28 +30,41 @@ const send = async (page, text, files) => {
 };
 const texts = async (pc) => ((await pc.do('received')).received ?? []).map((g) => g.text);
 /** Everything kept in the browser. */
-const kept = (page) => page.evaluate(() => new Promise((resolve) => {
-    const open = indexedDB.open('plop');
-    open.onsuccess = () => {
-        const out = {};
-        const t = open.result.transaction(['values', 'sends']);
-        for (const store of ['values', 'sends']) {
-            t.objectStore(store).openCursor().onsuccess = ({ target: { result: c } }) => {
-                if (!c) return;
-                out[c.key] = c.value;
-                c.continue();
-            };
-        }
-        t.oncomplete = () => { open.result.close(); resolve({ keys: Object.keys(out), text: JSON.stringify([out, { ...localStorage }, { ...sessionStorage }]), pub: out.keys && btoa(String.fromCharCode(...out.keys.signPub)), form: out.keys && Object.keys(out.keys), statements: out.statements }); };
-    };
-}));
+const kept = (page) =>
+    page.evaluate(
+        () =>
+            new Promise((resolve) => {
+                const open = indexedDB.open('plop');
+                open.onsuccess = () => {
+                    const out = {};
+                    const t = open.result.transaction(['values', 'sends']);
+                    for (const store of ['values', 'sends']) {
+                        t.objectStore(store).openCursor().onsuccess = ({ target: { result: c } }) => {
+                            if (!c) return;
+                            out[c.key] = c.value;
+                            c.continue();
+                        };
+                    }
+                    t.oncomplete = () => {
+                        open.result.close();
+                        resolve({
+                            keys: Object.keys(out),
+                            text: JSON.stringify([out, { ...localStorage }, { ...sessionStorage }]),
+                            pub: out.keys && btoa(String.fromCharCode(...out.keys.signPub)),
+                            form: out.keys && Object.keys(out.keys),
+                            statements: out.statements,
+                        });
+                    };
+                };
+            }),
+    );
 const signIn = async (page, home) => {
     await page.fill('#username', home.username);
     await page.fill('#password', home.password);
     await page.click('#passwordButton');
 };
 const until = async (check, what = String(check)) => {
-    for (let i = 0; !await check(); i++) {
+    for (let i = 0; !(await check()); i++) {
         assert.ok(i < 100, what);
         await h.sleep(100);
     }
@@ -104,7 +120,10 @@ test('canceled without a connection, taken off the list, reopened: never arrives
     await h.sleep(800);
     await back(home);
     assert.deepEqual(await texts(home.pc), []);
-    assert.equal((await kept(page)).keys.some((k) => k.startsWith('cancel ')), false);
+    assert.equal(
+        (await kept(page)).keys.some((k) => k.startsWith('cancel ')),
+        false,
+    );
 });
 
 test('canceled without a connection, then edited and sent: only the new one arrives', async () => {
@@ -113,7 +132,7 @@ test('canceled without a connection, then edited and sent: only the new one arri
     await button(page, 'Cancel').click();
     await h.pane(page, 'activity');
     await button(page, 'Edit').click();
-    await until(async () => await page.inputValue('#message') === 'first try');
+    await until(async () => (await page.inputValue('#message')) === 'first try');
     await send(page, 'second try');
     await row(page, 'Waiting').waitFor();
     h.restore();
@@ -213,7 +232,9 @@ test('a tab left behind is told it was removed after the other tab signed in aga
     await stale.locator('.destination .online').waitFor();
     // the stale tab's own answer comes late, when the other tab already has new keys
     let release;
-    const hold = new Promise((r) => { release = r; });
+    const hold = new Promise((r) => {
+        release = r;
+    });
     let taken = false;
     h.line.onAny = async (req, res) => {
         if (taken || req.url !== '/api/v1/account') return false;
@@ -243,7 +264,14 @@ test('a tab left behind is told it was removed after the other tab signed in aga
 
 // ─── Blocked storage ───────────────────────────────────────────────────
 
-const blocked = (names) => names.forEach((name) => Object.defineProperty(window, name, { get() { throw new DOMException('The operation is insecure.', 'SecurityError'); } }));
+const blocked = (names) =>
+    names.forEach((name) =>
+        Object.defineProperty(window, name, {
+            get() {
+                throw new DOMException('The operation is insecure.', 'SecurityError');
+            },
+        }),
+    );
 
 test('small storage blocked: the app and the phone page still work', async () => {
     const home = await h.household();
@@ -260,12 +288,27 @@ test('small storage blocked: the app and the phone page still work', async () =>
     await home.pc.do('approve', { device: id });
     await page.locator('.destination').waitFor();
     await send(page, 'without storage');
-    assert.deepEqual((await h.received(home.pc)).map((g) => g.text), ['without storage']);
+    assert.deepEqual(
+        (await h.received(home.pc)).map((g) => g.text),
+        ['without storage'],
+    );
 });
 
 for (const [how, script] of [
-    ['refused', () => { IDBFactory.prototype.open = () => { throw new DOMException('The operation is insecure.', 'SecurityError'); }; }],
-    ['silent', () => { IDBFactory.prototype.open = () => ({}); }],
+    [
+        'refused',
+        () => {
+            IDBFactory.prototype.open = () => {
+                throw new DOMException('The operation is insecure.', 'SecurityError');
+            };
+        },
+    ],
+    [
+        'silent',
+        () => {
+            IDBFactory.prototype.open = () => ({});
+        },
+    ],
 ]) {
     test(`4: the browser's database is ${how}: said plainly`, async () => {
         const home = await h.household();
@@ -291,7 +334,8 @@ const full = () => {
 };
 
 /** The first list of tags is stored soon after joining, which the storage has to have room for. */
-const tagsAreHere = (page) => until(async () => (await records(page, 'values')).some((value) => value?.changes && value.revision !== null), 'the tags are here');
+const tagsAreHere = (page) =>
+    until(async () => (await records(page, 'values')).some((value) => value?.changes && value.revision !== null), 'the tags are here');
 
 test('storage full: said so, and the draft stays', async () => {
     const home = await h.household();
@@ -300,16 +344,23 @@ test('storage full: said so, and the draft stays', async () => {
     await page.addInitScript(full);
     await page.reload();
     await page.locator('.destination .online').waitFor();
-    await page.evaluate(() => { window.full = true; });
+    await page.evaluate(() => {
+        window.full = true;
+    });
     await page.fill('#tag', 'ideas');
     await page.press('#tag', 'Enter');
     await send(page, 'worth keeping');
     await page.locator('#composerError', { hasText: "This device's storage is full" }).waitFor();
     assert.equal(await page.inputValue('#message'), 'worth keeping');
     await h.shot(page, 'phone-storage-full');
-    await page.evaluate(() => { window.full = false; });
+    await page.evaluate(() => {
+        window.full = false;
+    });
     await page.click('#sendButton');
-    assert.deepEqual((await h.received(home.pc)).map((g) => [g.text, g.tags]), [['worth keeping', ['ideas']]]);
+    assert.deepEqual(
+        (await h.received(home.pc)).map((g) => [g.text, g.tags]),
+        [['worth keeping', ['ideas']]],
+    );
 });
 
 test('storage full: a removed device is no longer trusted all the same', async () => {
@@ -320,9 +371,11 @@ test('storage full: a removed device is no longer trusted all the same', async (
     await page.addInitScript(full);
     await page.reload();
     await page.locator('.destination .online').nth(1).waitFor();
-    await page.evaluate(() => { window.full = true; });
+    await page.evaluate(() => {
+        window.full = true;
+    });
     await home.pc.do('revoke', { device: laptop.id });
-    await until(async () => await page.locator('.destination').count() === 1, 'still a destination');
+    await until(async () => (await page.locator('.destination').count()) === 1, 'still a destination');
     await page.locator('#notices', { hasText: "This device's storage is full" }).waitFor();
 });
 
@@ -341,7 +394,18 @@ test('keys are kept as they are where that works', async () => {
     const { form } = await kept(page);
     assert.ok(form.includes('encKey') && !form.includes('wrappedEncKey'), form.join());
     if (process.env.BROWSER !== 'webkit') {
-        assert.equal(await page.evaluate(() => new Promise((r) => { const o = indexedDB.open('plop'); o.onsuccess = () => { o.result.transaction('values').objectStore('values').get('keys').onsuccess = (e) => r(e.target.result.encKey.extractable); }; })), false);
+        assert.equal(
+            await page.evaluate(
+                () =>
+                    new Promise((r) => {
+                        const o = indexedDB.open('plop');
+                        o.onsuccess = () => {
+                            o.result.transaction('values').objectStore('values').get('keys').onsuccess = (e) => r(e.target.result.encKey.extractable);
+                        };
+                    }),
+            ),
+            false,
+        );
     }
     await page.reload();
     await page.locator('.destination').waitFor();
@@ -360,7 +424,10 @@ test('wrapped where the browser loses them, and they open later too', async () =
     await page.locator('.destination').waitFor();
     assert.equal((await kept(page)).pub, pub);
     await send(page, 'with wrapped keys');
-    assert.deepEqual((await h.received(home.pc)).map((g) => g.text), ['with wrapped keys']);
+    assert.deepEqual(
+        (await h.received(home.pc)).map((g) => g.text),
+        ['with wrapped keys'],
+    );
 });
 
 // ─── Pairing ─────────────────────────────────────────────────────
@@ -402,7 +469,9 @@ test('no update while two devices get to know each other', async () => {
         return true;
     };
     let loads = 0;
-    page.on('load', () => { loads++; });
+    page.on('load', () => {
+        loads++;
+    });
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await h.sleep(1500);
     assert.equal(loads, 0);
@@ -482,40 +551,52 @@ test('the focus goes somewhere sensible after renaming and removing', async () =
     }
     await page.getByRole('button', { name: 'Remove two from the list' }).press('Enter');
     await row(page, 'two').waitFor({ state: 'detached' });
-    await until(async () => await focused(page) === 'Remove one from the list', 'not on the next row');
+    await until(async () => (await focused(page)) === 'Remove one from the list', 'not on the next row');
     await page.keyboard.press('Enter');
-    await until(async () => await focused(page) === 'activityTitle', 'not on the title');
+    await until(async () => (await focused(page)) === 'activityTitle', 'not on the title');
 
     await page.click('#settingsButton');
     await page.getByRole('button', { name: 'Rename Laptop' }).press('Enter');
     await page.fill('#renameName', 'Old laptop');
     await page.keyboard.press('Enter');
     await page.locator('#renameDialog').waitFor({ state: 'hidden' });
-    await until(async () => await focused(page) === 'Rename Old laptop', 'not on the renamed device');
+    await until(async () => (await focused(page)) === 'Rename Old laptop', 'not on the renamed device');
     await page.getByRole('button', { name: 'Remove Old laptop' }).press('Enter');
     await page.locator('#removeButton').press('Enter');
     await page.locator('#removeDialog').waitFor({ state: 'hidden' });
-    await until(async () => await focused(page) === 'devicesTitle', 'not on the list of devices');
+    await until(async () => (await focused(page)) === 'devicesTitle', 'not on the list of devices');
 });
 
 test('text at 200%', async () => {
     const home = await h.household();
     const page = await h.joined(home);
-    await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '200%'; }));
+    await page.addInitScript(() =>
+        document.addEventListener('DOMContentLoaded', () => {
+            document.documentElement.style.fontSize = '200%';
+        }),
+    );
     const check = async (where) => {
         for (const width of [390, 320]) {
             await page.setViewportSize({ width, height: 844 });
             const bad = await page.evaluate(() => {
                 const out = [];
                 const { scrollWidth, clientWidth } = document.documentElement;
-                if (scrollWidth > clientWidth) out.push(`${scrollWidth} wide`, ...[...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > clientWidth + 1).slice(0, 5).map((e) => `${e.tagName} ${e.id} ${e.className?.baseVal ?? e.className}`));
+                if (scrollWidth > clientWidth)
+                    out.push(
+                        `${scrollWidth} wide`,
+                        ...[...document.querySelectorAll('body *')]
+                            .filter((e) => e.getBoundingClientRect().right > clientWidth + 1)
+                            .slice(0, 5)
+                            .map((e) => `${e.tagName} ${e.id} ${e.className?.baseVal ?? e.className}`),
+                    );
                 const title = document.querySelector('.header-title, h1');
                 if (title.textContent === 'plop') {
                     const range = document.createRange();
                     range.selectNodeContents(title);
                     if (range.getClientRects().length > 1) out.push('plop breaks');
                 }
-                for (const d of document.querySelectorAll('dialog[open]')) if (d.scrollWidth > d.clientWidth) out.push(`dialog ${d.scrollWidth} > ${d.clientWidth}`);
+                for (const d of document.querySelectorAll('dialog[open]'))
+                    if (d.scrollWidth > d.clientWidth) out.push(`dialog ${d.scrollWidth} > ${d.clientWidth}`);
                 return out;
             });
             assert.deepEqual(bad, [], `${where} at ${width}`);

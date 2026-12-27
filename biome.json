@@ -1,0 +1,13 @@
+{
+    "files": { "includes": ["web/**/*.js", "web/**/*.mjs", "!web/js/vendor"] },
+    "formatter": { "indentStyle": "space", "indentWidth": 4, "lineWidth": 160, "lineEnding": "lf" },
+    "javascript": { "formatter": { "quoteStyle": "single" } },
+    "assist": { "enabled": false },
+    "linter": {
+        "rules": {
+            "suspicious": { "useIterableCallbackReturn": "off", "noAssignInExpressions": "off", "noControlCharactersInRegex": "off" },
+            "performance": { "useDomNodeTextContent": "off" },
+            "style": { "useTemplate": "off" }
+        }
+    }
+}

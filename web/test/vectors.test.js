@@ -38,8 +38,13 @@ for (const v of vectors.devices) {
         assert.ok(await keysAreValid(v.account_id, device));
         const other = vectors.devices.find((d) => d !== v);
         for (const wrong of [
-            { id: other.device_id }, { sign_pub: other.statement.sign_pub }, { enc_pub: other.statement.enc_pub },
-            { key_no: v.statement.key_no + 1 }, { key_no: 0 }, { key_sig: other.statement.key_sig }, { enc_pub: undefined },
+            { id: other.device_id },
+            { sign_pub: other.statement.sign_pub },
+            { enc_pub: other.statement.enc_pub },
+            { key_no: v.statement.key_no + 1 },
+            { key_no: 0 },
+            { key_sig: other.statement.key_sig },
+            { enc_pub: undefined },
         ]) {
             assert.equal(await keysAreValid(v.account_id, { ...device, ...wrong }), false, JSON.stringify(wrong));
         }
@@ -73,7 +78,14 @@ test('a QR code', async () => {
     assert.equal(b64(await pairing.pairingMac(v.account_id, pair, v.a, v.b)), v.mac);
     assert.ok(await pairing.pairingMacIsValid(v.account_id, pair, v.a, v.b, v.mac));
     assert.equal(await pairing.pairingMacIsValid(v.account_id, pair, v.b, v.a, v.mac), false);
-    for (const bad of ['', '#settings', '#2.a.b.c', `#1.${v.pairing_id}.${v.secret}`, `#1.${v.pairing_id}.${v.secret}.${v.a}.x`, `#1.${v.pairing_id}.short.${v.a}`]) {
+    for (const bad of [
+        '',
+        '#settings',
+        '#2.a.b.c',
+        `#1.${v.pairing_id}.${v.secret}`,
+        `#1.${v.pairing_id}.${v.secret}.${v.a}.x`,
+        `#1.${v.pairing_id}.short.${v.a}`,
+    ]) {
         assert.equal(pairing.parsePairing(bad), null, bad);
     }
 });
@@ -88,8 +100,11 @@ test('the six digits', async () => {
 
 const t = vectors.transfer;
 const route = {
-    account: t.account_id, transfer: t.transfer_id, keyNo: t.key_no,
-    sender: deviceNamed(t.sender).device_id, destination: deviceNamed(t.destination).device_id,
+    account: t.account_id,
+    transfer: t.transfer_id,
+    keyNo: t.key_no,
+    sender: deviceNamed(t.sender).device_id,
+    destination: deviceNamed(t.destination).device_id,
 };
 const sealedKey = unb64(t.sealed_key, 80);
 const sealedManifest = unb64(t.sealed_manifest);
@@ -111,7 +126,10 @@ test('a sealed transfer opens', async () => {
     assert.deepEqual(manifest, JSON.parse(t.manifest));
 
     const pieces = content.piecesOf(manifest);
-    assert.deepEqual(pieces.map(({ offset, ...p }) => p), t.chunks.map(({ chunk, file, piece, last, size }) => ({ chunk, file, piece, last, length: size })));
+    assert.deepEqual(
+        pieces.map(({ offset, ...p }) => p),
+        t.chunks.map(({ chunk, file, piece, last, size }) => ({ chunk, file, piece, last, length: size })),
+    );
     const hashes = manifest.files.map(() => []);
     for (const [i, c] of t.chunks.entries()) {
         const coded = await sealer.open('chunk', unb64(c.sealed), pieces[i]);

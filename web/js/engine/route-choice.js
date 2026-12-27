@@ -1,5 +1,4 @@
-// Which way a send's next pieces go while both ways are open. The direct one is preferred, unless it's clearly
-// slower than the server.
+// Which way a send's next pieces go while both are open: the direct one, unless it's clearly slower than the server.
 
 /** A speed is what moved in this long, while nothing went the other way. */
 const WINDOW = 5_000;
@@ -67,10 +66,7 @@ export class RouteChoice {
         this.#alone = [];
     }
 
-    /**
-     * Learns how fast each way is, and changes to the other one if that's better. `moved` are the bytes that went each
-     * way so far, `isMoving` says whether pieces are still on their way there, and `left` is how much still has to go.
-     */
+    /** Learns how fast each way is from the bytes `moved` so far, and changes to the other one if that's better. */
     look({ moved, isMoving, left }, now = Date.now()) {
         if (isMoving[this.way === 'server' ? 'direct' : 'server']) {
             this.#alone = [];
@@ -81,7 +77,7 @@ export class RouteChoice {
         const [first] = this.#alone;
         const time = now - first.at;
         if (time < WINDOW) return;
-        const speed = (moved[this.way] - first.moved) / time * 1000;
+        const speed = ((moved[this.way] - first.moved) / time) * 1000;
         if (this.way === 'server') {
             this.#serverSpeed = speed;
             this.#serverSeen = now;

@@ -4,8 +4,13 @@ import { test } from 'node:test';
 import { find, isEmptyQuery } from '../js/engine/finding.js';
 
 const none = { words: '', tag: '', sender: '', kind: '' };
-const item = (id, { text = '', files = [], tags = [], sender = 'desk' } = {}) =>
-    ({ id, text, sender, files: files.map((name) => ({ name, type: '' })), tags: tags.map((name) => ({ id: `id of ${name}`, name })) });
+const item = (id, { text = '', files = [], tags = [], sender = 'desk' } = {}) => ({
+    id,
+    text,
+    sender,
+    files: files.map((name) => ({ name, type: '' })),
+    tags: tags.map((name) => ({ id: `id of ${name}`, name })),
+});
 const items = [
     item('note', { text: 'Milk, Eier und Brot' }),
     item('link', { text: 'Look at https://example.com/Recipes', tags: ['Küche'] }),
@@ -13,7 +18,10 @@ const items = [
     item('address', { text: ' https://example.com/Map ' }),
     item('film', { text: 'our trip', files: ['clip.mp4', 'notes.pdf'] }),
 ];
-const found = (query) => find(items, { ...none, ...query }, { tagsOf: ({ tags }) => tags, senderOf: ({ sender }) => (sender === 'desk' ? 'Desk PC' : 'Laptop') }).map(({ id }) => id);
+const found = (query) =>
+    find(items, { ...none, ...query }, { tagsOf: ({ tags }) => tags, senderOf: ({ sender }) => (sender === 'desk' ? 'Desk PC' : 'Laptop') }).map(
+        ({ id }) => id,
+    );
 
 test('words: messages, links, file names, tags and senders, without capitals or accents', () => {
     assert.deepEqual(found({ words: 'eier' }), ['note']);

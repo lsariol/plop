@@ -16,7 +16,7 @@ const mostKept = (policy) => (policy && policy.policy !== 'relay' ? policy.pendi
 export function limitsOf(account, device) {
     const policy = account.info?.policy;
     const kept = Math.min(mostKept(policy), policy?.max_transfer_bytes ?? Infinity);
-    const most = canGoDirectly(account, device) ? policy?.max_transfer_bytes ?? Infinity : kept;
+    const most = canGoDirectly(account, device) ? (policy?.max_transfer_bytes ?? Infinity) : kept;
     return { most, kept, mostPerFile: device?.capabilities?.max_file_bytes ?? Infinity };
 }
 
@@ -30,10 +30,7 @@ export const isUnreachable = ({ info }, device) => info?.policy.policy === 'rela
 export const chosenDefault = (account) =>
     [account.own?.default_destination, account.info?.default_destination].find((id) => id && account.canSendTo(id)) ?? null;
 
-/**
- * The first of this device's default, the account's, and the only other device that can receive. An offline
- * one counts too: nothing is ever sent somewhere else because of that. Null when the person has to choose.
- */
+/** This device's default, the account's, or the only other device. An offline one counts too: nothing is ever sent elsewhere because of that. */
 export function defaultDestination(account) {
     const chosen = chosenDefault(account);
     if (chosen) return chosen;

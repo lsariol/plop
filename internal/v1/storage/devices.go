@@ -462,8 +462,7 @@ type Removal struct {
 	AccountDefault bool // the account's default destination was one of them
 }
 
-// AddStatements records and applies what the caller signed about other devices. The devices it's the first
-// to revoke are asked to keep what they received if keepReceived says so. Without it, one asked earlier no longer is.
+// AddStatements records and applies what the caller signed; keepReceived decides about the devices it's the first to revoke.
 func (s *Store) AddStatements(ctx context.Context, c Caller, statements []protocol.Statement, keepReceived bool) (out Removal, err error) {
 	if len(statements) == 0 || len(statements) > maxStatementsAtOnce {
 		return out, Refuse(InvalidRequest, "Send 1 to 1000 statements.")

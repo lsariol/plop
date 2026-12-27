@@ -25,9 +25,16 @@ export function createMoving({ account, inbox, outbox, mover }) {
         const device = account.device(place);
         const cannot = !device || isUnreachable(account, device);
         const hold = account.info?.policy.hold_seconds;
-        setText($('moveNote'), !device ? "There's no PC here any more that could take them."
-            : cannot ? `“${device.name}” is offline, so nothing can be moved there yet. Open Plop there first.`
-                : device.online ? '' : `“${device.name}” is offline. Your server keeps what's moved until it's back${hold ? `, for up to ${duration(hold)}` : ''}. Until then it's here too.`);
+        setText(
+            $('moveNote'),
+            !device
+                ? "There's no PC here any more that could take them."
+                : cannot
+                  ? `“${device.name}” is offline, so nothing can be moved there yet. Open Plop there first.`
+                  : device.online
+                    ? ''
+                    : `“${device.name}” is offline. Your server keeps what's moved until it's back${hold ? `, for up to ${duration(hold)}` : ''}. Until then it's here too.`,
+        );
         $('moveYes').disabled = cannot;
     }
 
@@ -58,16 +65,22 @@ export function createMoving({ account, inbox, outbox, mover }) {
                 event.preventDefault();
                 if (starting) return;
                 await busy($('moveYes'), async () => {
-                    others.forEach((button) => { button.disabled = true; });
+                    others.forEach((button) => {
+                        button.disabled = true;
+                    });
                     starting = start();
                     if (await starting) $('moveDialog').close('yes');
                     starting = null;
-                    others.forEach((button) => { button.disabled = false; });
+                    others.forEach((button) => {
+                        button.disabled = false;
+                    });
                 });
             };
-            $('moveDialog').oncancel = (event) => { if (starting) event.preventDefault(); };
+            $('moveDialog').oncancel = (event) => {
+                if (starting) event.preventDefault();
+            };
             // A browser may close it all the same. Then what counts is that things are being moved.
-            openDialog($('moveDialog'), async (answer) => resolve(await starting ? 'yes' : answer));
+            openDialog($('moveDialog'), async (answer) => resolve((await starting) ? 'yes' : answer));
             $('moveTitle').focus();
         });
     }
@@ -77,10 +90,11 @@ export function createMoving({ account, inbox, outbox, mover }) {
     const hasRest = (item) => canMove(item) || (!item.move && !isWhole(item, item.partMove.parts));
 
     /** `what` says how much that is, if it isn't all whole things. */
-    const move = (items, what = things(items.length)) => choose(items, {
-        title: `Move ${what} to a PC?`,
-        text: 'Each is deleted here once the PC has confirmed that it has it. Keep Plop open until then. If it closes, it goes on the next time.',
-    });
+    const move = (items, what = things(items.length)) =>
+        choose(items, {
+            title: `Move ${what} to a PC?`,
+            text: 'Each is deleted here once the PC has confirmed that it has it. Keep Plop open until then. If it closes, it goes on the next time.',
+        });
 
     // ─── How it's getting on ──────────────────────────────────────────────
 
@@ -122,7 +136,8 @@ export function createMoving({ account, inbox, outbox, mover }) {
         const to = names([...new Set(mover.moving.map((item) => item.move.name))]);
         if (mover.trouble === 'elsewhere') return 'Plop is open in another tab, which moves them.';
         if (sends.some((s) => s.trouble === 'unreachable')) return 'No connection. It goes on by itself.';
-        if (sends.some((s) => s.waitsForDirect)) return `Something is too large for your server, so it waits for a direct connection to ${to}. Keep Plop open on both devices.`;
+        if (sends.some((s) => s.waitsForDirect))
+            return `Something is too large for your server, so it waits for a direct connection to ${to}. Keep Plop open on both devices.`;
         if (sends.some((s) => s.state === 'sending')) return 'Keep Plop open until everything is moved.';
         if (mover.trouble === 'offline') return `${to} is offline. It goes on once Plop is open there.`;
         if (sends.some((s) => s.state === 'ready')) return `Waiting for ${to} to confirm. Nothing is deleted here before that.`;
@@ -135,14 +150,22 @@ export function createMoving({ account, inbox, outbox, mover }) {
         const { moving, stuck, finished } = mover;
         const { total, done, names: places } = mover.progress;
         const left = `${things(stuck.length)} couldn't be moved to ${names(places)}`;
-        setText($(`${prefix}Text`), moving.length > 0 ? `Moving to ${names(places)}: ${done} of ${total} done${stuck.length > 0 ? `, ${stuck.length} couldn't be moved` : ''}.`
-            : stuck.length > 0 ? `${left}. ${stuck.length === 1 ? "It's" : "They're"} still here.`
-                : finished ? `${things(finished.count)} moved to ${finished.name}.` : '');
+        setText(
+            $(`${prefix}Text`),
+            moving.length > 0
+                ? `Moving to ${names(places)}: ${done} of ${total} done${stuck.length > 0 ? `, ${stuck.length} couldn't be moved` : ''}.`
+                : stuck.length > 0
+                  ? `${left}. ${stuck.length === 1 ? "It's" : "They're"} still here.`
+                  : finished
+                    ? `${things(finished.count)} moved to ${finished.name}.`
+                    : '',
+        );
         const bar = $(`${prefix}Bar`);
         show(bar, moving.length > 0);
         const underway = moving.reduce((sum, item) => sum + (mover.sendOf(item)?.progress ?? 0), 0);
-        bar.value = total > 0 ? (done + underway) / total * 100 : 0;
-        const why = moving.length > 0 ? holdup() : stuck.length === 1 || new Set(stuck.map(standing)).size === 1 ? standing(stuck[0]).replace('Not moved. ', '') : '';
+        bar.value = total > 0 ? ((done + underway) / total) * 100 : 0;
+        const why =
+            moving.length > 0 ? holdup() : stuck.length === 1 || new Set(stuck.map(standing)).size === 1 ? standing(stuck[0]).replace('Not moved. ', '') : '';
         setText($(`${prefix}Why`), why);
         show($(`${prefix}Why`), Boolean(why));
     }
@@ -178,22 +201,25 @@ export function createMoving({ account, inbox, outbox, mover }) {
 
     $('movingRetry').addEventListener('click', () => move(mover.stuck));
     $('movingStop').addEventListener('click', () => busy($('movingStop'), () => mover.stop()));
-    $('movingClose').addEventListener('click', () => busy($('movingClose'), async () => {
-        await mover.stop();
-        mover.dismissFinished();
-        $('inboxTitle').focus();
-    }));
+    $('movingClose').addEventListener('click', () =>
+        busy($('movingClose'), async () => {
+            await mover.stop();
+            mover.dismissFinished();
+            $('inboxTitle').focus();
+        }),
+    );
 
     // ─── Before this device leaves ────────────────────────────────────────
 
     /** Waits until everything was moved, or the person decides. Resolves to whether to go on. */
-    const wait = (doing) => new Promise((resolve) => {
-        if (mover.moving.length === 0 && mover.stuck.length === 0) return resolve(true);
-        setText($('waitGoOn'), `${doing} without waiting`);
-        openDialog($('waitDialog'), (answer) => resolve(answer === 'yes'));
-        render();
-        $('waitTitle').focus();
-    });
+    const wait = (doing) =>
+        new Promise((resolve) => {
+            if (mover.moving.length === 0 && mover.stuck.length === 0) return resolve(true);
+            setText($('waitGoOn'), `${doing} without waiting`);
+            openDialog($('waitDialog'), (answer) => resolve(answer === 'yes'));
+            render();
+            $('waitTitle').focus();
+        });
 
     return {
         about,
@@ -207,7 +233,8 @@ export function createMoving({ account, inbox, outbox, mover }) {
                 const answer = await choose(items, {
                     title: "Move what's here to a PC first?",
                     text: `${count(items.length, 'thing is', 'things are')} in the Inbox on this device, and leaving erases ${items.length === 1 ? 'it' : 'them'}. Moving deletes each here only once the PC has confirmed that it has it.`,
-                    yes: 'Move first', without: `${doing} without moving`,
+                    yes: 'Move first',
+                    without: `${doing} without moving`,
                 });
                 if (answer !== 'yes') return answer === 'without';
             }

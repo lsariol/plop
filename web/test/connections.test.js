@@ -53,7 +53,9 @@ test('there is no offer without all it takes', async () => {
         (pair) => online(pair, { keysValid: false }),
         (pair) => online(pair, { capabilities: { direct: false } }),
         (pair) => online(pair, { capabilities: undefined }),
-        () => { globalThis.RTCPeerConnection = undefined; },
+        () => {
+            globalThis.RTCPeerConnection = undefined;
+        },
     ]) {
         const pair = pairUp();
         change(pair);
@@ -94,32 +96,33 @@ test('a connection ends at once when the device is no longer trusted, or this on
     }
 });
 
-for (const needsDirect of [false, true]) test(`a device that can not be reached is left alone, for longer each time${needsDirect ? ', but two minutes at most if there is no other way' : ''}`, async () => {
-    const pair = pairUp();
-    pair.isLost = true;
-    const offer = () => pair.offer(TRANSFER, { needsDirect });
-    const fail = async () => {
-        const sending = offer();
-        await settle();
-        mock.timers.tick(5_000);
-        assert.equal((await sending.over).why, 'not_opened');
-        await settle();
-    };
-    await fail();
-    for (const rest of needsDirect ? [10, 20, 40, 80, 120, 120, 120] : [10, 20, 40, 80, 160, 320, 600, 600]) {
-        mock.timers.tick(rest * 1000 - 1);
-        assert.equal(offer(), null, `after ${rest} seconds`);
-        mock.timers.tick(1);
+for (const needsDirect of [false, true])
+    test(`a device that can not be reached is left alone, for longer each time${needsDirect ? ', but two minutes at most if there is no other way' : ''}`, async () => {
+        const pair = pairUp();
+        pair.isLost = true;
+        const offer = () => pair.offer(TRANSFER, { needsDirect });
+        const fail = async () => {
+            const sending = offer();
+            await settle();
+            mock.timers.tick(5_000);
+            assert.equal((await sending.over).why, 'not_opened');
+            await settle();
+        };
         await fail();
-    }
-    // Another network, or another start of that device, is another chance.
-    pair.phone.tell('connected');
-    await fail();
-    pair.phone.tell('online', OTHER);
-    assert.equal(pair.offer(), null);
-    pair.phone.tell('online', identities.destination.id);
-    assert.ok(pair.offer());
-});
+        for (const rest of needsDirect ? [10, 20, 40, 80, 120, 120, 120] : [10, 20, 40, 80, 160, 320, 600, 600]) {
+            mock.timers.tick(rest * 1000 - 1);
+            assert.equal(offer(), null, `after ${rest} seconds`);
+            mock.timers.tick(1);
+            await fail();
+        }
+        // Another network, or another start of that device, is another chance.
+        pair.phone.tell('connected');
+        await fail();
+        pair.phone.tell('online', OTHER);
+        assert.equal(pair.offer(), null);
+        pair.phone.tell('online', identities.destination.id);
+        assert.ok(pair.offer());
+    });
 
 test('one that lasted for a while starts anew with a short rest', async () => {
     const pair = pairUp();

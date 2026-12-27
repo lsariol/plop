@@ -11,7 +11,10 @@ const LIFETIME = 10 * 60_000;
 const MAX_TRIES = 3;
 const REQUEST_TRIES = 4;
 
-const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const pause = (ms) =>
+    new Promise((resolve) => {
+        setTimeout(resolve, ms);
+    });
 
 /** Dispatches "change" whenever the invitation or the comparison changed. */
 export class Introductions extends EventTarget {
@@ -129,10 +132,15 @@ export class Introductions extends EventTarget {
     async invite() {
         const pairing = newPairing();
         const { code } = await this.account.call('POST', '/pairings', {
-            pairing_id: pairing.id, join_token_hash: b64(await sha256(await joinToken(pairing))),
+            pairing_id: pairing.id,
+            join_token_hash: b64(await sha256(await joinToken(pairing))),
         });
         this.invitation = {
-            ...pairing, code, link: pairingLink(location.origin, pairing, this.account.me), until: Date.now() + LIFETIME, joined: null,
+            ...pairing,
+            code,
+            link: pairingLink(location.origin, pairing, this.account.me),
+            until: Date.now() + LIFETIME,
+            joined: null,
         };
         this.changed();
     }
@@ -150,10 +158,13 @@ export class Introductions extends EventTarget {
         if (invitation.joined && invitation.joined !== device) return;
         await account.refresh();
         const { approval } = message;
-        const isRight = account.device(device)?.keysValid
-            && approval.kind === 'approval' && approval.by === device && approval.subject === account.me
-            && await statementIsValid(account.id, approval)
-            && await pairingMacIsValid(account.id, invitation, account.me, device, message.mac);
+        const isRight =
+            account.device(device)?.keysValid &&
+            approval.kind === 'approval' &&
+            approval.by === device &&
+            approval.subject === account.me &&
+            (await statementIsValid(account.id, approval)) &&
+            (await pairingMacIsValid(account.id, invitation, account.me, device, message.mac));
         if (!isRight) return;
         invitation.joined = device;
         await this.#approve(device, device);
@@ -215,7 +226,7 @@ export class Introductions extends EventTarget {
 
     /** Counts a try with a device, and refuses one too many. */
     async #countTry(peer) {
-        const tries = await database.get('attempts') ?? {};
+        const tries = (await database.get('attempts')) ?? {};
         if ((tries[peer] ?? 0) >= MAX_TRIES) {
             throw new ApiError('too_many_tries', `The numbers were compared ${MAX_TRIES} times already.`);
         }
@@ -223,7 +234,7 @@ export class Introductions extends EventTarget {
     }
 
     async #forgetTries(peer) {
-        const { [peer]: _, ...others } = await database.get('attempts') ?? {};
+        const { [peer]: _, ...others } = (await database.get('attempts')) ?? {};
         await database.set('attempts', others);
     }
 
@@ -242,7 +253,14 @@ export class Introductions extends EventTarget {
         }
         const nonceB = b64(randomBytes(32));
         this.comparison = {
-            device: account.me, peer: from, joining: account.phase === 'waiting', commit, nonceB, digits: null, agreed: false, ended: null,
+            device: account.me,
+            peer: from,
+            joining: account.phase === 'waiting',
+            commit,
+            nonceB,
+            digits: null,
+            agreed: false,
+            ended: null,
         };
         this.changed();
         await this.#send(account.me, { step: 'nonce_b', nonce: nonceB });

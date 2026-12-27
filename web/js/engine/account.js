@@ -25,16 +25,13 @@ const inTurn = (act) => (navigator.locks ? navigator.locks.request(KEYS_LOCK, ac
 
 /** The start of a device's ID, as "3F9A 02C7". The server chooses a device's name, but can't choose this. */
 export function shortId(id) {
-    const hex = Array.from(unb64(id).subarray(0, 4), (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const hex = Array.from(unb64(id).subarray(0, 4), (b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
     return `${hex.slice(0, 4)} ${hex.slice(4)}`;
 }
 
-/**
- * Dispatches "change" whenever something shown may have changed, "connected" each time it's in touch
- * with the server again, "displaced" when another tab took over the connection, "forgotten" when its
- * data was erased, "replaced" when another tab changed its keys, "online" when another device connected, and
- * "transfer", "pairing", "tags" and "signal" for those events.
- */
+/** Tells of itself with "change", "connected", "displaced" (by another tab), "forgotten" (erased), "replaced" (keys), "online" and the server's events. */
 export class Account extends EventTarget {
     phase = 'starting'; // then 'signed-out', 'waiting' or 'ready'
     signedOutWhy = null; // 'expired', 'removed', 'again', 'refused', 'tries' or 'unusable'
@@ -121,7 +118,7 @@ export class Account extends EventTarget {
     async start() {
         const [keys, saved, kept] = await Promise.all(['keys', 'account', 'kept'].map((key) => database.get(key)));
         this.kept = (!saved?.trusted && kept) || null;
-        this.allowsDirect = !await database.get(NO_DIRECT);
+        this.allowsDirect = !(await database.get(NO_DIRECT));
         if (keys) {
             try {
                 this.identity = await openKeys(keys).catch(async () => openKeys(await database.get('keys')));
@@ -136,7 +133,7 @@ export class Account extends EventTarget {
         else if (!this.identity) {
             // A session without keys is of no use. Usually there is none.
             inTurn(async () => {
-                if (!await database.get('keys')) await request('POST', '/auth/logout');
+                if (!(await database.get('keys'))) await request('POST', '/auth/logout');
             }).catch(() => {});
         }
         if (!this.identity || !saved) return this.#enter('signed-out');
@@ -146,7 +143,8 @@ export class Account extends EventTarget {
     async #open(saved) {
         Object.assign(this, { id: saved.id, username: saved.username });
         const [statements, seenKeys, known, notices, devices, info] = await Promise.all(
-            ['statements', 'seenKeys', 'known', 'notices', 'devices', 'info'].map((key) => database.get(key)));
+            ['statements', 'seenKeys', 'known', 'notices', 'devices', 'info'].map((key) => database.get(key)),
+        );
         this.statements = new Map((statements ?? []).map((s) => [statementKey(s), s]));
         this.#seenKeys = seenKeys ?? {};
         this.#known = known;
@@ -174,7 +172,7 @@ export class Account extends EventTarget {
     /** Changes this device's keys, unless another tab did so first: then this one has to start over. */
     #alone(act) {
         return inTurn(async () => {
-            if (!await this.#keysChanged()) return act();
+            if (!(await this.#keysChanged())) return act();
             this.dispatchEvent(new Event('replaced'));
             throw new ApiError('other_tab', 'Plop was set up again in another tab.');
         });
@@ -194,10 +192,7 @@ export class Account extends EventTarget {
 
     // ─── Signing in ───────────────────────────────────────────────────────
 
-    /**
-     * Signs in and registers this device. The fields depend on the way: "password" (username, password),
-     * "invite" (and invite), "reset" (and code), "code" (code) or "link" (id and secret of a QR code).
-     */
+    /** Signs in and registers this device. `way` is "password", "invite", "reset", "code" or "link", and decides which fields it takes. */
     signIn(way, fields, name) {
         return this.#alone(() => this.#signIn(way, fields, name));
     }
@@ -226,15 +221,12 @@ export class Account extends EventTarget {
         await this.#open(await database.get('account'));
     }
 
-    /**
-     * Whether this device was trusted before, but the account has lost or removed it since. It mustn't
-     * go on trusting the devices it knew then, nor be shown old approvals it signed.
-     */
+    /** Whether the account lost or removed this device since it was trusted: then it mustn't go on trusting the devices it knew. */
     async #mustStartOver(device) {
         const saved = await database.get('account');
         if (!saved?.trusted) return false;
         if (device.state === 'pending') return true;
-        const known = await database.get('statements') ?? [];
+        const known = (await database.get('statements')) ?? [];
         return known.length > 0 && (await request('GET', '/devices')).statements.length === 0;
     }
 
@@ -249,7 +241,8 @@ export class Account extends EventTarget {
             try {
                 const { challenge, account_id: account } = await request('POST', '/auth/challenge');
                 const holder = await this.#holder();
-                if (holder && holder.id !== account) { // someone else signs in here
+                if (holder && holder.id !== account) {
+                    // someone else signs in here
                     await this.#askToErase(holder);
                     this.kept = null;
                     await this.#forget();
@@ -258,8 +251,13 @@ export class Account extends EventTarget {
                 this.identity ??= await this.#newIdentity();
                 this.id = account;
                 const { device } = await request('POST', '/devices', {
-                    kind: 'web', platform: platform(), name, capabilities: await capabilities(this),
-                    ...await this.identity.statement(account), challenge, proof: await this.identity.proof(account, challenge),
+                    kind: 'web',
+                    platform: platform(),
+                    name,
+                    capabilities: await capabilities(this),
+                    ...(await this.identity.statement(account)),
+                    challenge,
+                    proof: await this.identity.proof(account, challenge),
                 });
                 return device;
             } catch (err) {
@@ -289,7 +287,7 @@ export class Account extends EventTarget {
 
     /** The account whose things are here, if any. An earlier version may have forgotten whose they are. */
     async #holder() {
-        const known = this.kept ?? await database.get('account');
+        const known = this.kept ?? (await database.get('account'));
         if (known) return known;
         const left = (await database.allReceived()).find((r) => r.state === 'saved' && !r.gone);
         return left && { id: left.account };
@@ -299,7 +297,7 @@ export class Account extends EventTarget {
     async #askToErase(holder) {
         if (!holder || this.#mayErase) return;
         const count = (await database.allReceived()).filter((r) => r.state === 'saved' && !r.gone).length;
-        if (count > 0 && !await this.mayErase({ count, username: holder.username })) {
+        if (count > 0 && !(await this.mayErase({ count, username: holder.username }))) {
             await request('POST', '/auth/logout').catch(() => {});
             throw new ApiError('backed_out', "You're not signed in, and nothing was erased.");
         }
@@ -311,7 +309,10 @@ export class Account extends EventTarget {
         const list = await database.get('tags'); // it's about to be erased
         const tagsOf = list ? withoutList(list) : () => ({});
         for (const { id } of await database.allReceived()) {
-            const left = await database.changeReceived(id, (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true, move: undefined, partMove: undefined, ...tagsOf(r) }));
+            const left = await database.changeReceived(
+                id,
+                (r) => r && (r.state === 'receiving' ? null : { ...r, answered: true, move: undefined, partMove: undefined, ...tagsOf(r) }),
+            );
             if (!left) await removeFiles(id);
         }
     }
@@ -328,10 +329,7 @@ export class Account extends EventTarget {
         await removeAllFiles().catch((err) => console.warn('Received files are left for the next cleanup', err));
     }
 
-    /**
-     * Erases everything this device keeps, its keys last, so that an erasing cut short is done again. What
-     * it received stays if whoever removed it asked for that, or if it had stayed before.
-     */
+    /** Erases everything this device keeps, its keys last, so that an erasing cut short is done again. */
     async #forget(keepsReceived = false) {
         if (keepsReceived) this.kept ??= { id: this.id, username: this.username };
         if (this.kept) await this.#dropUnfinished();
@@ -379,7 +377,7 @@ export class Account extends EventTarget {
     /** Asks whether what stayed here still may: whoever removed this device can change their mind. */
     async askAboutKept() {
         await inTurn(async () => {
-            if (!this.kept || await database.get('keys')) return;
+            if (!this.kept || (await database.get('keys'))) return;
             const answer = await request('GET', '/devices').catch((err) => err);
             if (answer.code !== 'device_revoked' || answer.keepsReceived) return;
             const { features = [] } = await request('GET', '/server');
@@ -462,7 +460,9 @@ export class Account extends EventTarget {
     /** Asks the server how everything stands. Calls made meanwhile share one more round. */
     refresh() {
         this.#loadAgain = true;
-        this.#loading ??= this.#loadUntilCurrent().finally(() => { this.#loading = null; });
+        this.#loading ??= this.#loadUntilCurrent().finally(() => {
+            this.#loading = null;
+        });
         return this.#loading;
     }
 
@@ -537,16 +537,18 @@ export class Account extends EventTarget {
     /** Marks the devices whose keys they signed themselves and are no older than those seen before. */
     async #checkKeys(devices) {
         let news = false;
-        const checked = await Promise.all(devices.map(async (d) => {
-            const seen = this.#seenKeys[d.id];
-            const goesBack = seen && (d.key_no < seen.keyNo || (d.key_no === seen.keyNo && d.enc_pub !== seen.encPub));
-            const keysValid = !goesBack && await keysAreValid(this.id, d);
-            if (keysValid && seen?.keyNo !== d.key_no) {
-                this.#seenKeys[d.id] = { keyNo: d.key_no, encPub: d.enc_pub };
-                news = true;
-            }
-            return { ...d, keysValid };
-        }));
+        const checked = await Promise.all(
+            devices.map(async (d) => {
+                const seen = this.#seenKeys[d.id];
+                const goesBack = seen && (d.key_no < seen.keyNo || (d.key_no === seen.keyNo && d.enc_pub !== seen.encPub));
+                const keysValid = !goesBack && (await keysAreValid(this.id, d));
+                if (keysValid && seen?.keyNo !== d.key_no) {
+                    this.#seenKeys[d.id] = { keyNo: d.key_no, encPub: d.enc_pub };
+                    news = true;
+                }
+                return { ...d, keysValid };
+            }),
+        );
         if (news) await this.#keep({ seenKeys: this.#seenKeys });
         return checked;
     }
@@ -555,7 +557,7 @@ export class Account extends EventTarget {
     async addStatements(statements) {
         let news = false;
         for (const s of statements) {
-            if (this.statements.has(statementKey(s)) || !await statementIsValid(this.id, s)) continue;
+            if (this.statements.has(statementKey(s)) || !(await statementIsValid(this.id, s))) continue;
             this.statements.set(statementKey(s), s);
             news = true;
         }
@@ -590,7 +592,9 @@ export class Account extends EventTarget {
 
     /** The names of the trusted devices that approved a device. */
     approversOf(id) {
-        return this.#signersAbout('approval', id).filter((by) => this.trusted.has(by)).map((by) => this.nameOf(by));
+        return this.#signersAbout('approval', id)
+            .filter((by) => this.trusted.has(by))
+            .map((by) => this.nameOf(by));
     }
 
     // ─── Notices ──────────────────────────────────────────────────────────
@@ -658,18 +662,18 @@ export class Account extends EventTarget {
     /** The devices that would go with a removed one, because only it approved them. */
     lostWith(id) {
         return lostWithout(this.me, [...this.statements.values()], id)
-            .map((lost) => this.device(lost)).filter((d) => d && d.state !== 'revoked');
+            .map((lost) => this.device(lost))
+            .filter((d) => d && d.state !== 'revoked');
     }
 
-    /**
-     * Removes a device, those in `others`, and what else is lost with it but isn't in `keep`. All of them
-     * keep or erase their Inbox. After a lost answer they may be gone already, but still get the last choice.
-     */
+    /** Removes a device, those in `others`, and what is lost with it but isn't in `keep`. Safe to repeat after a lost answer. */
     async removeDevice(id, { keep, others, keepsReceived }) {
         const lost = this.lostWith(id).map((d) => d.id);
         const gone = new Set([...lost.filter((l) => !keep.has(l)), ...others, id]);
-        await this.#declare([...lost.filter((l) => keep.has(l)).map((l) => ['approval', l]), ...[...gone].map((g) => ['revocation', g])],
-            keepsReceived ? { keep_received: true } : {});
+        await this.#declare(
+            [...lost.filter((l) => keep.has(l)).map((l) => ['approval', l]), ...[...gone].map((g) => ['revocation', g])],
+            keepsReceived ? { keep_received: true } : {},
+        );
         await this.refresh();
     }
 

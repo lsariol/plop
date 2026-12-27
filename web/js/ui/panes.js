@@ -59,12 +59,18 @@ export function createPanes({ onShow }) {
         else move(CALM.matches ? 'instant' : 'smooth');
     }
 
-    container.addEventListener('scroll', () => {
-        clearTimeout(settling);
-        settling = setTimeout(settle, SETTLED);
-    }, { passive: true });
+    container.addEventListener(
+        'scroll',
+        () => {
+            clearTimeout(settling);
+            settling = setTimeout(settle, SETTLED);
+        },
+        { passive: true },
+    );
     container.addEventListener('scrollend', settle);
-    container.addEventListener('pointerdown', () => { isMoving = false; });
+    container.addEventListener('pointerdown', () => {
+        isMoving = false;
+    });
     // Turning the phone, or making the window narrower, keeps the pane that was in front.
     new ResizeObserver(() => {
         mark();
@@ -88,7 +94,9 @@ export function createPanes({ onShow }) {
 
     return {
         go,
-        get current() { return current; },
+        get current() {
+            return current;
+        },
         /** Shows the panes or not, or only the Inbox. */
         show(isShown, isAlone = false) {
             show(container, isShown);
@@ -99,7 +107,9 @@ export function createPanes({ onShow }) {
             mark();
             move('instant');
         },
-        get shown() { return !container.hidden; },
+        get shown() {
+            return !container.hidden;
+        },
         isInFront: (name) => container.clientWidth > 0 && (WIDE.matches || name === current),
         /** Marks a tab with how many things wait behind it. */
         setCount(name, count) {

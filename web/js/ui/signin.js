@@ -21,12 +21,18 @@ const LEFT = ['removed', 'unusable'];
 const FORMS = {
     password: { title: 'With your password', button: 'Sign in', label: 'Password', autocomplete: 'current-password' },
     invite: {
-        title: 'Create an account', button: 'Create account', label: 'Password', autocomplete: 'new-password',
+        title: 'Create an account',
+        button: 'Create account',
+        label: 'Password',
+        autocomplete: 'new-password',
         hint: 'You need an invite code from whoever runs this server. The password needs at least 8 characters.',
     },
     reset: {
-        title: 'Forgot your password?', button: 'Set password and sign in', label: 'New password', autocomplete: 'new-password',
-        hint: "If one of your devices is still signed in, choose a new password there, in Settings. If not, ask whoever runs this server for a reset code.",
+        title: 'Forgot your password?',
+        button: 'Set password and sign in',
+        label: 'New password',
+        autocomplete: 'new-password',
+        hint: 'If one of your devices is still signed in, choose a new password there, in Settings. If not, ask whoever runs this server for a reset code.',
     },
 };
 
@@ -76,8 +82,12 @@ export function createSignIn({ account, inbox, showKept }) {
         const fields = { username: $('username').value.trim().toLowerCase(), password: $('password').value };
         if (mode === 'invite') fields.invite = $('invite').value.trim();
         if (mode === 'reset') fields.code = $('resetCode').value.trim();
-        const missing = [['invite', 'invite', 'your invite code'], ['username', 'username', 'your username'], ['code', 'resetCode', 'your reset code'], ['password', 'password', 'a password']]
-            .find(([field]) => fields[field] === '');
+        const missing = [
+            ['invite', 'invite', 'your invite code'],
+            ['username', 'username', 'your username'],
+            ['code', 'resetCode', 'your reset code'],
+            ['password', 'password', 'a password'],
+        ].find(([field]) => fields[field] === '');
         if (missing) {
             setError($('passwordError'), `Enter ${missing[2]}.`);
             return $(missing[1]).focus();
@@ -108,7 +118,9 @@ export function createSignIn({ account, inbox, showKept }) {
     }
 
     function clear() {
-        ['password', 'invite', 'resetCode', 'shortCode'].forEach((id) => { $(id).value = ''; });
+        ['password', 'invite', 'resetCode', 'shortCode'].forEach((id) => {
+            $(id).value = '';
+        });
         setText($('codeButton'), 'Continue');
         setup.forget();
         setMode('password');
@@ -134,7 +146,13 @@ export function createSignIn({ account, inbox, showKept }) {
     }
 
     $('keptShow').addEventListener('click', showKept);
-    account.mayErase = ({ count: n }) => ask("Erase what's here?", `Plop's Inbox on this device still has ${count(n, 'thing', 'things')} from another account. ${n === 1 ? "It's" : "They're"} erased for good if you go on. Files saved outside of Plop stay.`, 'Erase and sign in', true);
+    account.mayErase = ({ count: n }) =>
+        ask(
+            "Erase what's here?",
+            `Plop's Inbox on this device still has ${count(n, 'thing', 'things')} from another account. ${n === 1 ? "It's" : "They're"} erased for good if you go on. Files saved outside of Plop stay.`,
+            'Erase and sign in',
+            true,
+        );
     $('deviceName').value = suggestedName();
     $('codeForm').addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -150,7 +168,11 @@ export function createSignIn({ account, inbox, showKept }) {
         event.preventDefault();
         await busy($('passwordButton'), submitPassword);
     });
-    for (const [id, next] of [['usePassword', 'password'], ['useInvite', 'invite'], ['useReset', 'reset']]) {
+    for (const [id, next] of [
+        ['usePassword', 'password'],
+        ['useInvite', 'invite'],
+        ['useReset', 'reset'],
+    ]) {
         $(id).addEventListener('click', () => {
             setMode(next);
             $(next === 'invite' ? 'invite' : 'username').focus();
@@ -165,8 +187,14 @@ export function createSignIn({ account, inbox, showKept }) {
         show($('signInWhy'), Boolean(why));
         const { length } = inbox.saved;
         show($('keptHere'), Boolean(kept) && length > 0 && !joining);
-        setText($('keptText'), `${count(length, 'thing', 'things')} this device received ${length === 1 ? 'is' : 'are'} still here, and ${length === 1 ? 'comes' : 'come'} back to the Inbox once it's added to its account again.`);
-        const hint = mode === 'reset' ? `${FORMS.reset.hint} ${kept ? 'With it this device starts over.' : "With it this device starts over, and what's in Plop's Inbox here is erased."}` : FORMS[mode].hint;
+        setText(
+            $('keptText'),
+            `${count(length, 'thing', 'things')} this device received ${length === 1 ? 'is' : 'are'} still here, and ${length === 1 ? 'comes' : 'come'} back to the Inbox once it's added to its account again.`,
+        );
+        const hint =
+            mode === 'reset'
+                ? `${FORMS.reset.hint} ${kept ? 'With it this device starts over.' : "With it this device starts over, and what's in Plop's Inbox here is erased."}`
+                : FORMS[mode].hint;
         setText($('passwordHint'), hint ?? '');
         show($('passwordHint'), Boolean(hint));
         // After an expired sign-in the password is what's needed, else a code.
@@ -182,8 +210,12 @@ export function createSignIn({ account, inbox, showKept }) {
         joinWithSetupCode,
         /** Whether something typed here would be lost by loading the page again. */
         get inUse() {
-            return ['password', 'invite', 'resetCode', 'shortCode'].some((id) => $(id).value !== '')
-                || joining || $('codeButton').disabled || $('passwordButton').disabled;
+            return (
+                ['password', 'invite', 'resetCode', 'shortCode'].some((id) => $(id).value !== '') ||
+                joining ||
+                $('codeButton').disabled ||
+                $('passwordButton').disabled
+            );
         },
         render,
     };

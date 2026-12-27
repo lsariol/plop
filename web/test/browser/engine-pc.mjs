@@ -20,11 +20,14 @@ export async function enginePC(name = 'Desk PC') {
     running.add(pc);
     const answers = [];
     createInterface(program.stdout).on('line', (text) => answers.shift().ok(JSON.parse(text)));
-    program.on('exit', () => answers.splice(0).forEach(({ no }) => no(new Error(`the PC's program ended: ${fs.readFileSync('/tmp/engine.log', 'utf8').slice(-1000)}`))));
-    const ask = (order) => new Promise((ok, no) => {
-        answers.push({ ok, no });
-        program.stdin.write(`${JSON.stringify(order)}\n`);
-    });
+    program.on('exit', () =>
+        answers.splice(0).forEach(({ no }) => no(new Error(`the PC's program ended: ${fs.readFileSync('/tmp/engine.log', 'utf8').slice(-1000)}`))),
+    );
+    const ask = (order) =>
+        new Promise((ok, no) => {
+            answers.push({ ok, no });
+            program.stdin.write(`${JSON.stringify(order)}\n`);
+        });
     const run = async (command) => {
         const { reply, problem } = await ask({ run: command });
         if (problem) throw new Error(`the PC: ${problem.message}`);
@@ -36,8 +39,16 @@ export async function enginePC(name = 'Desk PC') {
     /** Waits until a transfer is as wanted. */
     const sees = async (file, what, isSo, patience = 4 * h.PATIENCE) => {
         let last;
-        await until(`the PC's ${file} to be ${what}`, async () => { last = await transfer(file); return last && isSo(last); }, patience)
-            .catch((err) => { throw new Error(`${err.message}; it is ${JSON.stringify(last)}`); });
+        await until(
+            `the PC's ${file} to be ${what}`,
+            async () => {
+                last = await transfer(file);
+                return last && isSo(last);
+            },
+            patience,
+        ).catch((err) => {
+            throw new Error(`${err.message}; it is ${JSON.stringify(last)}`);
+        });
         return last;
     };
     Object.assign(pc, { run, look, transfer, sees });
@@ -56,7 +67,9 @@ export async function enginePC(name = 'Desk PC') {
 /** Ends the PCs that are still running, and what they stored. */
 export async function endAll() {
     for (const { program, folder } of running) {
-        const gone = new Promise((ok) => { program.once('exit', ok); });
+        const gone = new Promise((ok) => {
+            program.once('exit', ok);
+        });
         if (program.exitCode === null && program.signalCode === null) {
             program.kill('SIGKILL');
             await gone;

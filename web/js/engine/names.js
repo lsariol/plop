@@ -1,5 +1,4 @@
-// Names for received files. A sender's names are only suggestions: they never choose a folder, and
-// can't make a file look like another kind.
+// Names for received files. A sender's are only suggestions: they never choose a folder, nor make a file look like another kind.
 
 import { utf8 } from './bytes.js';
 
@@ -40,7 +39,12 @@ function shorten(name) {
 /** Turns a received name into a plain file name. */
 export function safeName(name) {
     const last = name.split(/[/\\]/).findLast((part) => part !== '') ?? '';
-    const short = shorten(last.replace(FORBIDDEN, '_').replace(/[. ]+$/, '').replace(/^ +/, ''));
+    const short = shorten(
+        last
+            .replace(FORBIDDEN, '_')
+            .replace(/[. ]+$/, '')
+            .replace(/^ +/, ''),
+    );
     if (short === '') return 'file';
     return RESERVED.test(short) ? `_${short}` : short;
 }

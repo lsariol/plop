@@ -24,7 +24,9 @@ function memory() {
         try {
             if (!/WebKit|MiniBrowser|--type=/i.test(fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'))) continue;
             sum += Number(fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/RssAnon:\s+(\d+)/)?.[1] ?? 0);
-        } catch { /* it just ended */ }
+        } catch {
+            /* it just ended */
+        }
     }
     return Math.round(sum / 1024);
 }
@@ -34,7 +36,9 @@ async function timed(t, what, send, isThere, route) {
     await h.sleep(3_000);
     const start = memory();
     let most = start;
-    const watch = setInterval(() => { most = Math.max(most, memory()); }, 200);
+    const watch = setInterval(() => {
+        most = Math.max(most, memory());
+    }, 200);
     const begun = performance.now();
     await send();
     await isThere();
@@ -49,14 +53,23 @@ const allow = async (page, isAllowed) => {
 };
 
 async function bothWays(t, { phone, laptop }, mark) {
-    for (const [from, to, name] of [[phone, laptop, 'Laptop'], [laptop, phone, 'iPhone']]) {
+    for (const [from, to, name] of [
+        [phone, laptop, 'Laptop'],
+        [laptop, phone, 'iPhone'],
+    ]) {
         const film = fileOf(`${name}${mark}.bin`, 300 * MB);
         await go(phone, 'activity');
-        await timed(t, `${mark}, to the ${name}`, () => sendTo(from, name, [film]), async () => {
-            await go(from, 'activity').catch(() => {});
-            await shows(from, film.name, /Delivered/);
-            await shows(to, film.name, /Received/);
-        }, () => (mark === 'v0.7.0' ? 'through the server' : routeOf(from, film.name)));
+        await timed(
+            t,
+            `${mark}, to the ${name}`,
+            () => sendTo(from, name, [film]),
+            async () => {
+                await go(from, 'activity').catch(() => {});
+                await shows(from, film.name, /Delivered/);
+                await shows(to, film.name, /Received/);
+            },
+            () => (mark === 'v0.7.0' ? 'through the server' : routeOf(from, film.name)),
+        );
     }
 }
 
@@ -91,8 +104,20 @@ test('300 MB between a phone and a PC', { ...options, skip: options.skip || !has
         const up = fileOf(`up${isDirect}.bin`, 300 * MB);
         const down = fileOf(`down${isDirect}.bin`, 300 * MB);
         const isDelivered = ({ state }) => state === 'delivered';
-        await timed(t, 'to the PC', () => sendTo(phone, 'Desk PC', [up]), () => pc.sees(up.name, 'delivered', isDelivered), async () => JSON.stringify((await pc.transfer(up.name)).route));
+        await timed(
+            t,
+            'to the PC',
+            () => sendTo(phone, 'Desk PC', [up]),
+            () => pc.sees(up.name, 'delivered', isDelivered),
+            async () => JSON.stringify((await pc.transfer(up.name)).route),
+        );
         await go(phone, 'activity');
-        await timed(t, 'from the PC', () => pc.send(me, down), () => pc.sees(down.name, 'delivered', isDelivered), () => routeOf(phone, down.name));
+        await timed(
+            t,
+            'from the PC',
+            () => pc.send(me, down),
+            () => pc.sees(down.name, 'delivered', isDelivered),
+            () => routeOf(phone, down.name),
+        );
     }
 });

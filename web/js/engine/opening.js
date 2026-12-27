@@ -1,9 +1,7 @@
 // Opening and checking what another device sent, by the reasons for which a transfer can fail.
 
 import { b64, equal, fromUtf8, sha256, unb64, utf8 } from './bytes.js';
-import {
-    CODEC_GZIP, CODEC_STORED, MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT, Sealer, fileDigest, openKey, transferIsSigned,
-} from './content.js';
+import { CODEC_GZIP, CODEC_STORED, MAX_FILES, MAX_TAGS, MAX_TAG_LENGTH, MAX_TEXT, Sealer, fileDigest, openKey, transferIsSigned } from './content.js';
 
 const MAX_SEALED_MANIFEST = 1024 * 1024;
 const SMALLEST_CHUNKS = 256 * 1024;
@@ -36,33 +34,44 @@ export function readManifest(value) {
     const { created_at: createdAt, chunk_size: chunkSize } = value;
     const [text, tags, files] = [value.text ?? '', value.tags ?? [], value.files ?? []];
     const manifest = {
-        text, tags, chunk_size: chunkSize,
+        text,
+        tags,
+        chunk_size: chunkSize,
         files: Array.isArray(files) ? files.map((f) => ({ name: f?.name, size: f?.size, type: f?.type ?? '' })) : [],
     };
-    const isRight = Number.isInteger(createdAt)
-        && Number.isInteger(chunkSize) && chunkSize >= SMALLEST_CHUNKS && chunkSize <= LARGEST_CHUNKS && Number.isInteger(Math.log2(chunkSize))
-        && typeof text === 'string' && utf8(text).length <= MAX_TEXT
-        && Array.isArray(tags) && tags.length <= MAX_TAGS
-        && tags.every((tag) => typeof tag === 'string' && tag !== '' && [...tag].length <= MAX_TAG_LENGTH)
-        && Array.isArray(files) && files.length <= MAX_FILES
-        && manifest.files.every((f) => typeof f.name === 'string' && typeof f.type === 'string' && Number.isSafeInteger(f.size) && f.size >= 0)
-        && (text !== '' || files.length > 0)
-        && countChunks(manifest) < MOST_CHUNKS;
+    const isRight =
+        Number.isInteger(createdAt) &&
+        Number.isInteger(chunkSize) &&
+        chunkSize >= SMALLEST_CHUNKS &&
+        chunkSize <= LARGEST_CHUNKS &&
+        Number.isInteger(Math.log2(chunkSize)) &&
+        typeof text === 'string' &&
+        utf8(text).length <= MAX_TEXT &&
+        Array.isArray(tags) &&
+        tags.length <= MAX_TAGS &&
+        tags.every((tag) => typeof tag === 'string' && tag !== '' && [...tag].length <= MAX_TAG_LENGTH) &&
+        Array.isArray(files) &&
+        files.length <= MAX_FILES &&
+        manifest.files.every((f) => typeof f.name === 'string' && typeof f.type === 'string' && Number.isSafeInteger(f.size) && f.size >= 0) &&
+        (text !== '' || files.length > 0) &&
+        countChunks(manifest) < MOST_CHUNKS;
     if (!isRight) throw new Unfit('invalid_manifest');
     return manifest;
 }
 
-/**
- * Checks who sent a transfer, then opens its key and manifest. `sender` is a trusted device whose keys
- * were checked, and `transfer` the server's answer about it.
- */
+/** Checks who sent a transfer, then opens its key and manifest. `sender` must be a trusted device whose keys were checked. */
 export async function openTransfer(account, identity, sender, transfer) {
     const route = {
-        account, transfer: transfer.id, sender: sender.id, destination: identity.id, keyNo: transfer.key_no,
+        account,
+        transfer: transfer.id,
+        sender: sender.id,
+        destination: identity.id,
+        keyNo: transfer.key_no,
     };
     const [sealedKey, sealedManifest, signature] = await orUnfit('invalid_signature', () =>
-        [transfer.sealed_key, transfer.sealed_manifest, transfer.signature].map((part) => unb64(part)));
-    if (!await transferIsSigned(route, unb64(sender.sign_pub, 32), sealedKey, sealedManifest, signature)) throw new Unfit('invalid_signature');
+        [transfer.sealed_key, transfer.sealed_manifest, transfer.signature].map((part) => unb64(part)),
+    );
+    if (!(await transferIsSigned(route, unb64(sender.sign_pub, 32), sealedKey, sealedManifest, signature))) throw new Unfit('invalid_signature');
     if (transfer.key_no !== identity.keyNo) throw new Unfit('cannot_open');
     const contentKey = await orUnfit('cannot_open', () => openKey(route, identity, sealedKey));
     if (sealedManifest.length > MAX_SEALED_MANIFEST) throw new Unfit('invalid_manifest');

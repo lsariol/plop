@@ -10,20 +10,23 @@ const ENDED = {
 };
 
 export function createWaiting({ account, inbox, introductions }) {
-    const run = (button, act) => busy(button, async () => {
-        setError($('waitingError'), null);
-        try {
-            await act();
-        } catch (err) {
-            setError($('waitingError'), problem(err));
-        }
-    });
+    const run = (button, act) =>
+        busy(button, async () => {
+            setError($('waitingError'), null);
+            try {
+                await act();
+            } catch (err) {
+                setError($('waitingError'), problem(err));
+            }
+        });
 
     $('waitingMatch').addEventListener('click', () => run($('waitingMatch'), () => introductions.agree()));
     $('waitingDiffer').addEventListener('click', () => run($('waitingDiffer'), () => introductions.refuse(account.me)));
-    $('waitingStop').addEventListener('click', () => run($('waitingStop'), async () => {
-        if (await ask('Stop adding this device?', 'You can sign in again whenever you like.', 'Stop')) await account.leave();
-    }));
+    $('waitingStop').addEventListener('click', () =>
+        run($('waitingStop'), async () => {
+            if (await ask('Stop adding this device?', 'You can sign in again whenever you like.', 'Stop')) await account.leave();
+        }),
+    );
 
     function text(name) {
         const { comparison, scan } = introductions;
@@ -45,7 +48,10 @@ export function createWaiting({ account, inbox, introductions }) {
             setText($('waitingId'), account.own ? deviceText(account.own) : '');
             const { length } = account.kept ? inbox.saved : [];
             show($('waitingKept'), length > 0);
-            setText($('waitingKept'), `${count(length, 'thing', 'things')} this device received ${length === 1 ? 'comes' : 'come'} back to the Inbox once it's approved.`);
+            setText(
+                $('waitingKept'),
+                `${count(length, 'thing', 'things')} this device received ${length === 1 ? 'comes' : 'come'} back to the Inbox once it's approved.`,
+            );
             const digits = !comparison?.ended && comparison?.digits;
             show($('waitingDigits'), Boolean(digits));
             setText($('waitingNumber'), digits || '');

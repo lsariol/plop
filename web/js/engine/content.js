@@ -130,7 +130,7 @@ async function seemsWorthIt(data) {
 
 /** Puts the codec in front of a piece, compressed if it's worth it. */
 export async function encodePiece(data, compress) {
-    if (compress && await seemsWorthIt(data)) {
+    if (compress && (await seemsWorthIt(data))) {
         const smaller = await gzip(data);
         if (smaller.length < data.length * 0.95) return concat(new Uint8Array([CODEC_GZIP]), smaller);
     }
@@ -139,8 +139,10 @@ export async function encodePiece(data, compress) {
 
 export const isCompressed = (coded) => coded[0] !== CODEC_STORED;
 
-const PACKED_TYPES = /^(image\/(?!svg|bmp|tiff)|video\/|audio\/(?!wav|x-wav|aiff)|application\/(zip|gzip|x-7z|x-rar|vnd\.rar|vnd\.openxmlformats|epub|java-archive))/;
-const PACKED_NAMES = /\.(jpe?g|png|gif|webp|avif|hei[cf]|mp4|m4[av]|mov|mkv|webm|avi|mp3|aac|ogg|opus|flac|zip|gz|tgz|7z|rar|xz|zst|bz2|docx|xlsx|pptx|epub|jar|apk|ipa|dmg|msi)$/i;
+const PACKED_TYPES =
+    /^(image\/(?!svg|bmp|tiff)|video\/|audio\/(?!wav|x-wav|aiff)|application\/(zip|gzip|x-7z|x-rar|vnd\.rar|vnd\.openxmlformats|epub|java-archive))/;
+const PACKED_NAMES =
+    /\.(jpe?g|png|gif|webp|avif|hei[cf]|mp4|m4[av]|mov|mkv|webm|avi|mp3|aac|ogg|opus|flac|zip|gz|tgz|7z|rar|xz|zst|bz2|docx|xlsx|pptx|epub|jar|apk|ipa|dmg|msi)$/i;
 
 /** Whether trying to compress a file is worth the work: photos, videos and archives already are. */
 export const worthCompressing = (file) => !PACKED_TYPES.test(file.type) && !PACKED_NAMES.test(file.name);

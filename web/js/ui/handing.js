@@ -22,7 +22,12 @@ const FOR_PHOTOS = /\.(jpe?g|png|gif|hei[cf]|webp|mp4|m4v|mov)$/i;
 const EXPLAINED = 'plop-explained-saving';
 
 const isForPhotos = (file) => FOR_PHOTOS.test(file.name) && file.type !== 'application/octet-stream';
-const things = (files) => (files.every(isPicture) ? count(files.length, 'photo', 'photos') : files.every(isVideo) ? count(files.length, 'video', 'videos') : count(files.length, 'file', 'files'));
+const things = (files) =>
+    files.every(isPicture)
+        ? count(files.length, 'photo', 'photos')
+        : files.every(isVideo)
+          ? count(files.length, 'video', 'videos')
+          : count(files.length, 'file', 'files');
 
 /** What an iPhone's share sheet calls saving these to Photos. For several kinds at once that isn't certain. */
 function namedInSheet(files) {
@@ -40,13 +45,15 @@ export function createHanding({ onReady }) {
     async function hold({ id, files }) {
         const before = held.get(id) ?? [];
         held.set(id, null);
-        const found = await Promise.all(files.map(async (f) => {
-            try {
-                return [f.number, new File([await fileOf(id, f.number)], f.name, { type: safeType(f) })];
-            } catch {
-                return [f.number, 'gone'];
-            }
-        }));
+        const found = await Promise.all(
+            files.map(async (f) => {
+                try {
+                    return [f.number, new File([await fileOf(id, f.number)], f.name, { type: safeType(f) })];
+                } catch {
+                    return [f.number, 'gone'];
+                }
+            }),
+        );
         held.set(id, new Map([...before, ...found]));
         onReady();
     }
@@ -82,21 +89,32 @@ export function createHanding({ onReady }) {
     async function explain(kind, what) {
         const known = (local.get(EXPLAINED) ?? '').split(' ');
         if (known.includes(kind)) return true;
-        if (!await ask(`Next, tap ${what}`, '', 'OK')) return false;
+        if (!(await ask(`Next, tap ${what}`, '', 'OK'))) return false;
         local.set(EXPLAINED, [...known, kind].join(' ').trim());
         return true;
     }
 
     /** Saving by the share sheet: on an iPhone or iPad nothing else can, and nowhere else into another app. */
     async function saveBySheet(kind, what, data, done) {
-        if (!await explain(kind, what) || !await share(data)) return { text: 'Nothing was saved.', isDone: false };
+        if (!(await explain(kind, what)) || !(await share(data))) return { text: 'Nothing was saved.', isDone: false };
         return { text: done, isDone: true };
     }
 
     async function download(files) {
-        if (DOWNLOADS_TRAP && !await ask('Save this file?', "Your iPhone can't share it, only save it. It may show a page without a way back: then close Plop and open it again. Your Inbox stays as it is.", 'Save')) return null;
+        if (
+            DOWNLOADS_TRAP &&
+            !(await ask(
+                'Save this file?',
+                "Your iPhone can't share it, only save it. It may show a page without a way back: then close Plop and open it again. Your Inbox stays as it is.",
+                'Save',
+            ))
+        )
+            return null;
         for (const [i, file] of files.entries()) {
-            if (i > 0) await new Promise((resolve) => { setTimeout(resolve, BETWEEN_SAVES); });
+            if (i > 0)
+                await new Promise((resolve) => {
+                    setTimeout(resolve, BETWEEN_SAVES);
+                });
             const link = document.createElement('a');
             link.href = URL.createObjectURL(file);
             link.download = file.name;
@@ -124,7 +142,8 @@ export function createHanding({ onReady }) {
         const ways = [];
         const add = (name, kind, some, named) => {
             if (canShare(some)) ways.push({ key: kind, name, act: () => saveBySheet(kind, `“${named}”`, { files: some }, wentWell(things(some))) });
-            else if (some.length === 1) ways.push({ key: kind, name: 'Save to Files', label: `Save to Files: ${some[0].name}`, act: () => download(some) }); // several downloads at once get lost
+            else if (some.length === 1)
+                ways.push({ key: kind, name: 'Save to Files', label: `Save to Files: ${some[0].name}`, act: () => download(some) }); // several downloads at once get lost
             else ways.push({ key: kind, name, isTooMuch: true });
         };
         if (visual.length > 0) add('Save to Photos', 'photos', visual, namedInSheet(visual));
@@ -132,23 +151,26 @@ export function createHanding({ onReady }) {
         return ways;
     }
 
-    /**
-     * What can be done with some picks, best first: {name, act}, or {name, isTooMuch} for what would work with
-     * fewer. A `key` tells those with the same name apart. `act` has to run straight from a tap. It returns what to say afterwards, or null for nothing.
-     */
+    /** What can be done with some picks, best first. `act` has to run straight from a tap, and returns what to say afterwards, or null. */
     function ways(picks) {
         const files = filesOf(picks) ?? [];
-        const text = picks.map((pick) => pick.text).filter(Boolean).join('\n\n');
+        const text = picks
+            .map((pick) => pick.text)
+            .filter(Boolean)
+            .join('\n\n');
         const onlyText = picks.every((pick) => pick.files.length === 0);
         const all = [];
-        if (files.length > 0) all.push(...isApple() ? sheetWays(files) : [{ name: 'Download', act: () => download(files) }]);
+        if (files.length > 0) all.push(...(isApple() ? sheetWays(files) : [{ name: 'Download', act: () => download(files) }]));
         if (text) all.push({ name: onlyText ? 'Copy' : 'Copy text', act: () => copyText(text) });
         if (files.length === 1 && !text && isPicture(files[0]) && 'ClipboardItem' in window) all.push({ name: 'Copy', act: () => copyPicture(files[0]) });
         if (text && onlyText && isPhone() && navigator.share) {
             all.push({ name: 'Save to Notes', act: () => saveBySheet('notes', isApple() ? '“Notes”' : 'your notes app', { text }, wentWell('The text')) });
         }
         if (!isApple() && canShare(files)) {
-            all.push({ name: 'Share', act: async () => (await share({ files }) ? { text: wentWell(things(files)), isDone: true } : { text: 'Nothing was shared.', isDone: false }) });
+            all.push({
+                name: 'Share',
+                act: async () => ((await share({ files })) ? { text: wentWell(things(files)), isDone: true } : { text: 'Nothing was shared.', isDone: false }),
+            });
         }
         return all;
     }

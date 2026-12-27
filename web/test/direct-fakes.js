@@ -36,7 +36,7 @@ const LONGEST = 30_000;
 /** Lets everything happen that's under way until something is so. It ends, since otherwise a failed test would go on forever. */
 export async function until(isSo) {
     const begun = performance.now();
-    while (!await isSo()) {
+    while (!(await isSo())) {
         if (performance.now() - begun > LONGEST) throw new Error('What the test waited for never happened.');
         await new Promise(setImmediate);
     }
@@ -142,8 +142,16 @@ export class FakeConnection {
 
     describe(setup) {
         const prints = this.prints ?? [`sha-256 ${this.print}`];
-        return ['v=0', 's=-', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', `a=ice-ufrag:${this.name}`,
-            ...prints.map((print) => `a=fingerprint:${print}`), `a=setup:${setup}`, 'a=mid:0', ''].join('\r\n');
+        return [
+            'v=0',
+            's=-',
+            'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+            `a=ice-ufrag:${this.name}`,
+            ...prints.map((print) => `a=fingerprint:${print}`),
+            `a=setup:${setup}`,
+            'a=mid:0',
+            '',
+        ].join('\r\n');
     }
 
     createDataChannel(label, options) {
@@ -152,8 +160,12 @@ export class FakeConnection {
         return channel;
     }
 
-    async createOffer() { return { type: 'offer', sdp: this.describe('actpass') }; }
-    async createAnswer() { return { type: 'answer', sdp: this.describe('active') }; }
+    async createOffer() {
+        return { type: 'offer', sdp: this.describe('actpass') };
+    }
+    async createAnswer() {
+        return { type: 'answer', sdp: this.describe('active') };
+    }
 
     async setLocalDescription() {
         this.isDescribed = true;
@@ -204,7 +216,9 @@ export class FakeConnection {
     close() {
         const wasConnected = ['connected', 'disconnected'].includes(this.connectionState);
         this.connectionState = 'closed';
-        this.channels.forEach((channel) => { channel.readyState = 'closed'; });
+        this.channels.forEach((channel) => {
+            channel.readyState = 'closed';
+        });
         if (wasConnected) later(() => this.other.channels.forEach((channel) => channel.shut()));
     }
 }
@@ -227,14 +241,15 @@ export const noted = (attempt) => {
 /** Two devices, and a server between them that `meddle` can make dishonest: it gets each signal and returns those to pass on. */
 export function twoDevices() {
     const pair = { signals: [], meddle: (signal) => [signal] };
-    const routeOf = (identity, other) => new DirectRoute({
-        account: { id: ACCOUNT, identity },
-        signal: (event) => {
-            const signal = JSON.parse(JSON.stringify(event));
-            pair.signals.push(signal);
-            later(() => pair.meddle(signal).forEach((passed) => pair[other].take(passed)));
-        },
-    });
+    const routeOf = (identity, other) =>
+        new DirectRoute({
+            account: { id: ACCOUNT, identity },
+            signal: (event) => {
+                const signal = JSON.parse(JSON.stringify(event));
+                pair.signals.push(signal);
+                later(() => pair.meddle(signal).forEach((passed) => pair[other].take(passed)));
+            },
+        });
     pair.sender = routeOf(phone, 'destination');
     pair.destination = routeOf(pc, 'sender');
     pair.claimed = new Set();
@@ -244,18 +259,28 @@ export function twoDevices() {
     /** Answers the offer that waits, and stores every chunk at once unless told otherwise. */
     pair.answer = (options = {}) => {
         const arrived = new Map();
-        const attempt = noted(pair.destination.answer({
-            transfer: TRANSFER, sender: deviceOf(phone), pieces: piecesFor(20), have: [], isTrusted: () => true, claimSession,
-            onChunk: (chunk, sealed) => {
-                arrived.set(chunk, sealed);
-                attempt.got(chunk);
-            },
-            ...options,
-        }));
+        const attempt = noted(
+            pair.destination.answer({
+                transfer: TRANSFER,
+                sender: deviceOf(phone),
+                pieces: piecesFor(20),
+                have: [],
+                isTrusted: () => true,
+                claimSession,
+                onChunk: (chunk, sealed) => {
+                    arrived.set(chunk, sealed);
+                    attempt.got(chunk);
+                },
+                ...options,
+            }),
+        );
         if (attempt) attempt.arrived = arrived;
         return attempt;
     };
-    pair.offered = () => new Promise((resolve) => { pair.destination.addEventListener('offer', resolve, { once: true }); });
+    pair.offered = () =>
+        new Promise((resolve) => {
+            pair.destination.addEventListener('offer', resolve, { once: true });
+        });
     /** Opens a connection between the two. */
     pair.open = async (toSend, toReceive) => {
         const offered = pair.offered();
@@ -272,7 +297,14 @@ export function twoDevices() {
 function accountOf(identity, peer) {
     const account = new EventTarget();
     Object.assign(account, {
-        id: ACCOUNT, identity, phase: 'ready', connected: true, features: ['direct'], stun: [], allowsDirect: true, trusted: new Set([peer.id]),
+        id: ACCOUNT,
+        identity,
+        phase: 'ready',
+        connected: true,
+        features: ['direct'],
+        stun: [],
+        allowsDirect: true,
+        trusted: new Set([peer.id]),
         devices: [{ ...deviceOf(peer), online: true, keysValid: true, capabilities: { direct: true } }],
         device: (id) => account.devices.find((d) => d.id === id),
         tell: (type, detail) => account.dispatchEvent(new CustomEvent(type, { detail })),
@@ -288,24 +320,38 @@ function accountOf(identity, peer) {
 export function pairUp() {
     const [phone, pc] = [accountOf(identities.sender, identities.destination), accountOf(identities.destination, identities.sender)];
     const pair = { phone, pc, signals: [], isLost: false };
-    for (const [account, other] of [[phone, pc], [pc, phone]]) {
-        account.events = { send: (event) => {
-            const signal = JSON.parse(JSON.stringify(event));
-            pair.signals.push(signal);
-            if (!pair.isLost) queueMicrotask(() => other.tell('signal', signal));
-        } };
+    for (const [account, other] of [
+        [phone, pc],
+        [pc, phone],
+    ]) {
+        account.events = {
+            send: (event) => {
+                const signal = JSON.parse(JSON.stringify(event));
+                pair.signals.push(signal);
+                if (!pair.isLost) queueMicrotask(() => other.tell('signal', signal));
+            },
+        };
     }
     pair.up = new Connections(phone);
     pair.down = new Connections(pc);
     pair.offer = (transfer = TRANSFER, options = {}) => noted(pair.up.offer({ ...options, transfer, destination: identities.destination.id, chunks: 20 }));
     const claimed = new Set();
-    pair.answer = (transfer = TRANSFER) => noted(pair.down.answer({
-        transfer, sender: identities.sender.id, pieces: piecesFor(20), have: [], onChunk: () => {},
-        claimSession: async (session) => !claimed.has(session) && Boolean(claimed.add(session)),
-    }));
+    pair.answer = (transfer = TRANSFER) =>
+        noted(
+            pair.down.answer({
+                transfer,
+                sender: identities.sender.id,
+                pieces: piecesFor(20),
+                have: [],
+                onChunk: () => {},
+                claimSession: async (session) => !claimed.has(session) && Boolean(claimed.add(session)),
+            }),
+        );
     /** Opens a connection. */
     pair.open = async (transfer = TRANSFER) => {
-        const offered = new Promise((resolve) => { pair.down.addEventListener('offer', resolve, { once: true }); });
+        const offered = new Promise((resolve) => {
+            pair.down.addEventListener('offer', resolve, { once: true });
+        });
         const sending = pair.offer(transfer);
         assert.deepEqual((await offered).detail, { transfer, from: identities.sender.id });
         const receiving = pair.answer(transfer);

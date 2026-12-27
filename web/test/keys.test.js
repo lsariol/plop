@@ -17,5 +17,5 @@ test('wrapped keys open too, and stay unreadable', async () => {
 });
 
 test('keys the browser lost are refused', async () => {
-    await assert.rejects(openKeys({ ...await makeKeys(), encKey: null }));
+    await assert.rejects(openKeys({ ...(await makeKeys()), encKey: null }));
 });

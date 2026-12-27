@@ -1,5 +1,4 @@
-// What a notification says about something that waits for this device. Used by the service worker, which
-// only looks: it never saves or acknowledges anything.
+// What a notification says about something that waits for this device. It only looks, and never saves or acknowledges anything.
 
 import * as database from './database.js';
 import { request } from './api.js';
@@ -12,7 +11,8 @@ import { trustedBy } from './trust.js';
 /** Such as {what: "Photo", from: "Desk"}, or null when the sender isn't trusted here or the person wants no such details. */
 export async function describeArrival(id) {
     const [keys, account, devices, statements, hidden] = await Promise.all(
-        ['keys', 'account', 'devices', 'statements', 'hidePreviews'].map((key) => database.get(key)));
+        ['keys', 'account', 'devices', 'statements', 'hidePreviews'].map((key) => database.get(key)),
+    );
     if (hidden || !keys || !account?.trusted) return null;
     const [identity, transfer] = await Promise.all([openKeys(keys), request('GET', `/transfers/${id}`)]);
     const sender = devices?.find((d) => d.id === transfer.sender_id);

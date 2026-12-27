@@ -7,7 +7,9 @@ import { ownId, until } from './receive.mjs';
 const { kind } = h;
 before(() => h.setup());
 after(h.teardown);
-beforeEach(() => { h.complaints.length = 0; });
+beforeEach(() => {
+    h.complaints.length = 0;
+});
 afterEach(async () => {
     h.restore();
     Object.assign(h.line, { rate: 0, down_rate: 0, onChunk: null, onAny: null });
@@ -24,8 +26,11 @@ function memory() {
     let sum = 0;
     for (const pid of fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p))) {
         try {
-            if (counted.test(fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'))) sum += Number(fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/RssAnon:\s+(\d+)/)?.[1] ?? 0);
-        } catch { /* it ended */ }
+            if (counted.test(fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8')))
+                sum += Number(fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/RssAnon:\s+(\d+)/)?.[1] ?? 0);
+        } catch {
+            /* it ended */
+        }
     }
     return Math.round(sum / 1000);
 }
@@ -37,11 +42,21 @@ test('300 MB, with a reload and a cut in the middle, in little memory', { timeou
     const start = memory();
     let most = 0;
     let watching = true;
-    t.after(() => { watching = false; });
-    const watch = (async () => { while (watching) { most = Math.max(most, memory()); await h.sleep(300); } })();
+    t.after(() => {
+        watching = false;
+    });
+    const watch = (async () => {
+        while (watching) {
+            most = Math.max(most, memory());
+            await h.sleep(300);
+        }
+    })();
     h.line.down_rate = 30e6;
     const fetched = [];
-    h.line.onAny = (req) => { if (req.method === 'GET' && /\/chunks\/\d+$/.test(req.url)) fetched.push(req.url); return false; };
+    h.line.onAny = (req) => {
+        if (req.method === 'GET' && /\/chunks\/\d+$/.test(req.url)) fetched.push(req.url);
+        return false;
+    };
     const at = Date.now();
     const sending = send(home, me, { files: [{ name: 'film.mp4', type: 'video/mp4', size: 300 * 1048576 }], contents: [{ seed: 4 }] });
     await h.pane(page, 'activity');
@@ -81,7 +96,9 @@ test('the storage fills up while a file is written', { skip: kind !== 'chromium'
     const me = await ownId(home);
     const cdp = await page.context().newCDPSession(page);
     // The browser believes there is room until it isn't.
-    await page.addInitScript(() => { StorageManager.prototype.estimate = async () => ({ quota: 10e9, usage: 0 }); });
+    await page.addInitScript(() => {
+        StorageManager.prototype.estimate = async () => ({ quota: 10e9, usage: 0 });
+    });
     await page.reload();
     await page.locator('.destination .online').waitFor();
     await cdp.send('Storage.overrideQuotaForOrigin', { origin: h.ORIGIN, quotaSize: 20e6 });
@@ -100,7 +117,10 @@ test('Relay: what arrived is reported, so the server frees its room while it goe
     const page = await h.joined(home);
     const me = await ownId(home);
     const reports = [];
-    h.line.onAny = (req) => { if (req.url.endsWith('/received')) reports.push(req.url); return false; };
+    h.line.onAny = (req) => {
+        if (req.url.endsWith('/received')) reports.push(req.url);
+        return false;
+    };
     // More than Relay holds at once: it only fits if this device reports what it has.
     const id = await send(home, me, { files: [{ name: 'big.bin', size: 120 * 1048576 }], contents: [{ seed: 9 }] });
     await until('the receipt', () => valid(home, id), 60_000);

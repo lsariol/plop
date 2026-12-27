@@ -1,5 +1,4 @@
-// The page a QR code opens. On an iPhone it shows how to put Plop on the home screen, because the
-// app there can't see what was set up in the browser: the icon takes the setup code along.
+// The page a QR code opens. The app on an iPhone's home screen can't see the browser's data, so its icon takes the setup code along.
 
 import { isInstalled, platform } from '../engine/platform.js';
 import { $, el, setText, show } from './dom.js';
@@ -17,12 +16,18 @@ function showIPhone(code) {
     addManifest(code ? 'manifest-setup.json' : 'manifest.json');
     show($('iphoneSteps'), true);
     show($('iphoneTime'), Boolean(code));
-    setText($('missingHint'), code
-        ? 'No “Add to Home Screen”? Open this page in Safari: scan the QR code with the Camera app.'
-        : 'No “Add to Home Screen”? Open this page in Safari.');
-    setText($('lastStep'), code
-        ? 'It signs in by itself.'
-        : 'There, type the code from your PC, or sign in with your password. To skip that, scan the QR code in Plop on your PC instead.');
+    setText(
+        $('missingHint'),
+        code
+            ? 'No “Add to Home Screen”? Open this page in Safari: scan the QR code with the Camera app.'
+            : 'No “Add to Home Screen”? Open this page in Safari.',
+    );
+    setText(
+        $('lastStep'),
+        code
+            ? 'It signs in by itself.'
+            : 'There, type the code from your PC, or sign in with your password. To skip that, scan the QR code in Plop on your PC instead.',
+    );
 }
 
 function showAndroid() {

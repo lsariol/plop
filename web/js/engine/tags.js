@@ -1,6 +1,4 @@
-// The account's tags: the same list on every device, which this one can also change without a connection.
-// What's in the Inbox and what was sent keep the IDs of their tags (`tagIds`). Beside them are the names
-// (`tags`), which are all there is before the list is known, and after this device was removed.
+// The account's tags, which can also change without a connection. Things keep their tags' IDs (`tagIds`) and, for when there's no list, names (`tags`).
 
 import * as database from './database.js';
 import { ApiError } from './api.js';
@@ -36,7 +34,9 @@ export class Tags extends EventTarget {
     constructor({ account, inbox, outbox }) {
         super();
         Object.assign(this, { account, inbox, outbox });
-        account.addEventListener('connected', () => { this.#due = true; });
+        account.addEventListener('connected', () => {
+            this.#due = true;
+        });
         account.addEventListener('change', () => this.#onAccount());
         account.addEventListener('forgotten', () => this.#take(null));
         account.addEventListener('tags', ({ detail: { revision } }) => {
@@ -52,29 +52,49 @@ export class Tags extends EventTarget {
     // ─── The list ─────────────────────────────────────────────────────────
 
     /** Every tag, by name. */
-    get list() { return this.#view.list; }
+    get list() {
+        return this.#view.list;
+    }
 
     /** Those shown ready to tap where something is sent. */
-    get quick() { return this.#view.quick; }
+    get quick() {
+        return this.#view.quick;
+    }
 
     /** Changes the server refused, for the person to know. */
-    get refused() { return this.#state?.refused ?? []; }
+    get refused() {
+        return this.#state?.refused ?? [];
+    }
 
     /** Whether the server's list was here at least once. */
-    get isKnown() { return this.#view.isKnown; }
+    get isKnown() {
+        return this.#view.isKnown;
+    }
 
-    find(name) { return this.#view.find(cleanName(name)); }
+    find(name) {
+        return this.#view.find(cleanName(name));
+    }
 
-    suggest(typed) { return this.#view.suggest(cleanName(typed)); }
+    suggest(typed) {
+        return this.#view.suggest(cleanName(typed));
+    }
 
     /** The tag an ID stands for, null if it's gone, or undefined while nobody knows. */
-    current(id) { return this.#view.current(id) ?? (this.isKnown ? null : undefined); }
+    current(id) {
+        return this.#view.current(id) ?? (this.isKnown ? null : undefined);
+    }
 
     /** The tags of something received or sent. Those that aren't in the list, as far as it's known, have only a name. */
-    of(record) { return this.#view.of(record); }
+    of(record) {
+        return this.#view.of(record);
+    }
 
     /** Their names as they are now: as many as can be sent on with a thing. */
-    namesOf(record) { return this.of(record).slice(0, MAX_TAGS).map(({ name }) => name); }
+    namesOf(record) {
+        return this.of(record)
+            .slice(0, MAX_TAGS)
+            .map(({ name }) => name);
+    }
 
     // ─── Changing it ──────────────────────────────────────────────────────
 
@@ -104,28 +124,39 @@ export class Tags extends EventTarget {
 
     /** Gives everything that has a tag another one instead. */
     merge(id, into) {
-        return this.#edit((state) => { state.changes.push({ key: newId(), op: 'merge', id, into }); });
+        return this.#edit((state) => {
+            state.changes.push({ key: newId(), op: 'merge', id, into });
+        });
     }
 
     delete(id) {
-        return this.#edit((state) => { state.changes.push({ key: newId(), op: 'delete', id }); });
+        return this.#edit((state) => {
+            state.changes.push({ key: newId(), op: 'delete', id });
+        });
     }
 
     dismiss(refusal) {
-        return this.#edit((state) => { state.refused = state.refused.filter(({ key }) => key !== refusal.key); });
+        return this.#edit((state) => {
+            state.refused = state.refused.filter(({ key }) => key !== refusal.key);
+        });
     }
 
     /** The IDs of the tags with these names. Those that don't exist yet are made. Without room for more, a name is only noted. */
     async #idsOf(names) {
-        const ids = await this.#edit((state) => names.map(cleanName).filter(Boolean).map((name) => {
-            const view = new TagView(state);
-            const same = view.find(name) ?? view.findUnlisted(name);
-            if (same) return [nameKey(name), same.id];
-            if (hasRoom(state, view)) return [nameKey(name), this.#make(state, view, name)];
-            const id = newId();
-            state.unlisted[id] = { name };
-            return [nameKey(name), id];
-        }));
+        const ids = await this.#edit((state) =>
+            names
+                .map(cleanName)
+                .filter(Boolean)
+                .map((name) => {
+                    const view = new TagView(state);
+                    const same = view.find(name) ?? view.findUnlisted(name);
+                    if (same) return [nameKey(name), same.id];
+                    if (hasRoom(state, view)) return [nameKey(name), this.#make(state, view, name)];
+                    const id = newId();
+                    state.unlisted[id] = { name };
+                    return [nameKey(name), id];
+                }),
+        );
         return new Map(ids);
     }
 
@@ -169,16 +200,18 @@ export class Tags extends EventTarget {
     #tidy() {
         this.#tidyAgain = true;
         if (this.#tidyLater) return;
-        this.#tidying ??= this.#tidyUntilDone().catch((err) => {
-            if (err.code !== 'signed_out') console.warn('Tags could not be looked after', err);
-            this.#tidyLater = setTimeout(() => {
-                this.#tidyLater = null;
-                this.#tidy();
-            }, TRY_AGAIN);
-        }).finally(() => {
-            this.#tidying = null;
-            if (this.#tidyAgain) this.#tidy();
-        });
+        this.#tidying ??= this.#tidyUntilDone()
+            .catch((err) => {
+                if (err.code !== 'signed_out') console.warn('Tags could not be looked after', err);
+                this.#tidyLater = setTimeout(() => {
+                    this.#tidyLater = null;
+                    this.#tidy();
+                }, TRY_AGAIN);
+            })
+            .finally(() => {
+                this.#tidying = null;
+                if (this.#tidyAgain) this.#tidy();
+            });
     }
 
     async #tidyUntilDone() {
@@ -200,7 +233,10 @@ export class Tags extends EventTarget {
         if (items.length + sends.length === 0) return;
         const named = await this.#idsOf([...new Set([...items, ...sends.map(({ record }) => record)].flatMap(({ tags }) => tags))]);
         const idsOf = ({ tags }) => [...new Set(tags.map((name) => named.get(nameKey(cleanName(name)))).filter(Boolean))];
-        const adopted = await this.inbox.changeSaved(items.map(({ id }) => id), (r) => (isNew(r) ? this.#withTags(r, idsOf(r)) : undefined));
+        const adopted = await this.inbox.changeSaved(
+            items.map(({ id }) => id),
+            (r) => (isNew(r) ? this.#withTags(r, idsOf(r)) : undefined),
+        );
         for (const send of sends) await this.outbox.setTags(send, idsOf(send.record));
         if (adopted.length > 0) await this.#write((state) => adopted.forEach(({ tagIds, at }) => addUses(state, tagIds, at)));
     }
@@ -248,7 +284,9 @@ export class Tags extends EventTarget {
     /** Lets the person change the list, and hands that to the server when it can. */
     async #edit(act) {
         let result;
-        await this.#write((state) => { result = act(state, new TagView(state)); });
+        await this.#write((state) => {
+            result = act(state, new TagView(state));
+        });
         this.sync();
         return result;
     }
@@ -282,7 +320,11 @@ export class Tags extends EventTarget {
 
     #onAccount() {
         const { id, phase } = this.account;
-        if (phase === 'ready' && this.#state?.account !== id) this.#load().then(() => this.#onAccount(), (err) => console.warn('The tags could not be read', err));
+        if (phase === 'ready' && this.#state?.account !== id)
+            this.#load().then(
+                () => this.#onAccount(),
+                (err) => console.warn('The tags could not be read', err),
+            );
         else if (this.#due) this.sync();
     }
 
@@ -318,7 +360,10 @@ export class Tags extends EventTarget {
         if (!(err instanceof ApiError)) throw err;
         this.#again = false;
         if (err.temporary) this.#syncIn(Math.max(TRY_AGAIN, err.retryAfter));
-        if (err.retryAfter > 0) await this.#write((state) => { state.notBefore = Date.now() + err.retryAfter; });
+        if (err.retryAfter > 0)
+            await this.#write((state) => {
+                state.notBefore = Date.now() + err.retryAfter;
+            });
     }
 
     #syncIn(ms) {
@@ -326,10 +371,7 @@ export class Tags extends EventTarget {
         this.#later = setTimeout(() => this.sync(), ms);
     }
 
-    /**
-     * Asks before it sends, so it notices a server that was set back to a backup. Another tab may have changed
-     * what's stored, or sent some of it, so that's read each time.
-     */
+    /** Asks before it sends, to notice a server set back to a backup. Another tab may have changed what's stored, so that's read each time. */
     async #exchange() {
         const { account } = this;
         await this.#load();
@@ -337,7 +379,7 @@ export class Tags extends EventTarget {
         const wait = (this.#state.notBefore ?? 0) - Date.now();
         if (wait > 0 && wait <= LONGEST_WAIT) return this.#syncIn(wait);
         await this.#ask();
-        for (let sent; (sent = nextChanges(this.#state?.changes ?? [])).length > 0;) {
+        for (let sent; (sent = nextChanges(this.#state?.changes ?? [])).length > 0; ) {
             const { results } = await account.call('POST', '/tags', { changes: sent.map(({ key, ...change }) => change) });
             this.#due = true;
             await this.#write((state) => takeResults(state, sent, results));

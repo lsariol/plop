@@ -12,7 +12,7 @@ const CHUNK_TIME = 5 * 60_000;
 let ownName;
 
 /** This app's name and release, which the server writes into the page. */
-export const clientName = () => ownName ??= `web/${document.querySelector('meta[name="plop-version"]').content}`;
+export const clientName = () => (ownName ??= `web/${document.querySelector('meta[name="plop-version"]').content}`);
 
 /** Workers have no page to read the name from, so they're told. */
 export function setClientName(name) {
@@ -50,7 +50,9 @@ function errorFrom(status, retryAfter, text) {
     let error;
     try {
         ({ error } = JSON.parse(text));
-    } catch { /* a page from something in between, such as Cloudflare */ }
+    } catch {
+        /* a page from something in between, such as Cloudflare */
+    }
     const wait = waitOf(retryAfter);
     if (!error?.code) return new ApiError('unavailable', 'The server is unavailable.', { status, retryAfter: wait });
     return new ApiError(error.code, error.message, { status, retryAfter: wait, missing: error.missing, keepsReceived: error.keep_received === true });
@@ -63,8 +65,11 @@ export async function request(method, path, body) {
     let response, text;
     try {
         response = await fetch(BASE + path, {
-            method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-            cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT),
+            method,
+            headers,
+            body: body === undefined ? undefined : JSON.stringify(body),
+            cache: 'no-store',
+            signal: AbortSignal.timeout(TIMEOUT),
         });
         text = await response.text();
     } catch {
@@ -150,7 +155,9 @@ export async function getChunk(transfer, n, most, { signal, onProgress }) {
     moving();
     try {
         const response = await fetch(`${BASE}/transfers/${transfer}/chunks/${n}`, {
-            headers: { 'Plop-Client': clientName() }, cache: 'no-store', signal: stop.signal,
+            headers: { 'Plop-Client': clientName() },
+            cache: 'no-store',
+            signal: stop.signal,
         });
         if (!response.ok) throw errorFrom(response.status, response.headers.get('Retry-After'), await response.text());
         const sealed = await readBody(response, most, (length, whole) => {

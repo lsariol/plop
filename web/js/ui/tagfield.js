@@ -61,13 +61,26 @@ export function createTagField({ tags, chips, input, suggestions, onChange }) {
         const isNew = typed && !input.value.includes(',') && !tags.find(typed) && !isChosen({ name: typed });
         const options = [...found.map((tag) => ({ key: `= ${tag.id}`, ...tag })), ...(isNew ? [{ key: '+', name: typed, isNew }] : [])];
         active = Math.min(active, options.length - 1);
-        updateList(suggestions, options, ({ key }) => key,
-            (option) => el('li', { role: 'option', id: `${suggestions.id}${option.key === '+' ? 'New' : option.id}`, onclick: ({ currentTarget }) => pick(currentTarget.dataset.name) },
-                option.isNew ? icon('add') : dot(option.color), el('span', {})),
+        updateList(
+            suggestions,
+            options,
+            ({ key }) => key,
+            (option) =>
+                el(
+                    'li',
+                    {
+                        role: 'option',
+                        id: `${suggestions.id}${option.key === '+' ? 'New' : option.id}`,
+                        onclick: ({ currentTarget }) => pick(currentTarget.dataset.name),
+                    },
+                    option.isNew ? icon('add') : dot(option.color),
+                    el('span', {}),
+                ),
             (row, option) => {
                 row.dataset.name = option.name;
                 setText(row.lastChild, option.isNew ? `New tag “${option.name}”` : option.name);
-            });
+            },
+        );
         [...suggestions.children].forEach((row, i) => row.setAttribute('aria-selected', i === active));
         show(suggestions, options.length > 0);
         input.setAttribute('aria-expanded', options.length > 0);
@@ -79,7 +92,10 @@ export function createTagField({ tags, chips, input, suggestions, onChange }) {
         settle();
         const { quick } = tags;
         const shown = [...quick, ...chosen.filter(({ name }) => !quick.some((tag) => nameKey(tag.name) === nameKey(name)))];
-        updateList(chips, shown, ({ name }) => nameKey(name),
+        updateList(
+            chips,
+            shown,
+            ({ name }) => nameKey(name),
             () => el('li', {}, el('button', { type: 'button', className: 'tag' })),
             ({ firstChild: chip }, tag) => {
                 const look = `${tag.name} ${tag.color ?? ''}`;
@@ -89,7 +105,8 @@ export function createTagField({ tags, chips, input, suggestions, onChange }) {
                     chip.onclick = () => toggle({ id: tag.id, name: tag.name }, chip);
                 }
                 chip.setAttribute('aria-pressed', isChosen(tag));
-            });
+            },
+        );
         renderSuggestions();
     }
 
@@ -118,8 +135,7 @@ export function createTagField({ tags, chips, input, suggestions, onChange }) {
         }
     });
     input.addEventListener('blur', commit);
-    // A tap would first leave the input. That takes what's typed so far as a tag and closes the suggestions,
-    // which moves a button away from under the finger. So the input is left only once the tap has arrived.
+    // The input is left only once the tap has arrived: closing the suggestions first would move the button away from under the finger.
     input.form.addEventListener('mousedown', (event) => {
         if (document.activeElement === input && event.target.closest('button, label, .suggestions')) event.preventDefault();
     });
@@ -130,7 +146,9 @@ export function createTagField({ tags, chips, input, suggestions, onChange }) {
     return {
         commit,
         render,
-        get value() { return chosen.map(({ id, name }) => ({ id, name })); },
+        get value() {
+            return chosen.map(({ id, name }) => ({ id, name }));
+        },
         set value(list) {
             chosen = list.map(({ id, name }) => ({ id, name }));
             input.value = '';

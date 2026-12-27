@@ -13,7 +13,7 @@ test('new keys can be stored, read back and used', async () => {
     const identity = await openKeys(stored);
     assert.equal(identity.signKey.extractable, false);
     assert.equal(identity.encKey.extractable, false);
-    assert.ok(await keysAreValid(account, { id: identity.id, ...await identity.statement(account) }));
+    assert.ok(await keysAreValid(account, { id: identity.id, ...(await identity.statement(account)) }));
     await assert.rejects(openKeys({ ...stored, signKey: null }));
     await assert.rejects(openKeys({ ...stored, encPub: randomBytes(32) }));
 });
