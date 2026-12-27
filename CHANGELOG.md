@@ -29,6 +29,7 @@ Large files go straight between your devices when they can reach each other, and
 - "Try now" also works while the server has asked to wait.
 - A file the browser removed no longer keeps the rest from being saved.
 - The sign-in form no longer moves under the finger after a device was removed.
+- A browser that was removed or signed out while something was coming in no longer keeps part of it.
 
 ## v0.7.0 (2026-12-24)
 
