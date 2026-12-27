@@ -18,7 +18,7 @@ const fileIcon = (file) => (/^(image|video)\//.test(file.type) ? 'picture' : 'fi
 /** Said before something is sent that's more than the server keeps. Null if it isn't. */
 export function goesStraight(account, device, files) {
     if (!canGoDirectly(account, device) || !needsDirect(account, bytesToSend(files))) return null;
-    return `Your server can keep ${size(limitsOf(account, device).kept)}. This is larger, so it goes straight to “${device.name}”, once both devices are connected. Keep Plop open until then.`;
+    return `Your server can keep ${size(limitsOf(account, device).kept)}. This is larger, so it goes straight to “${device.name}”, once both devices are connected. Keep Plop open until it's sent.`;
 }
 
 export function createComposer({ account, outbox, tags, isInFront }) {

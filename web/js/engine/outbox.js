@@ -38,6 +38,8 @@ const addressOf = ({ transfer, destination, destinationName, keyNo, destSignPub,
 
 /** Whether trouble with the server goes away by itself, or once the person signs in again. */
 const passes = (err) => err.temporary || err.name === 'AbortError' || ['signed_out', 'client_too_old'].includes(err.code);
+/** The same for a send: once some of it is there, a full server is no reason to give that up. */
+const sendPasses = (err, send) => passes(err) || (err.code === 'quota_full' && send.transfer?.done.size > 0);
 
 const lockName = (key) => `plop-send-${key}`;
 
@@ -103,6 +105,15 @@ class Send {
 
     /** Whether it's stuck until there's a direct connection. */
     get waitsForDirect() { return this.stage === 'waiting' && !this.trouble && this.step === 'moving' && this.needsDirect; }
+
+    /** Why there's no use in waiting for a direct connection any longer, if so. It may take as long as things wait on the server. */
+    get hopeless() {
+        const { account, record } = this;
+        const device = account.device(record.destination);
+        if (device && !device.capabilities?.direct) return 'direct_off';
+        const holds = account.info?.policy.hold_seconds;
+        return holds && Date.now() - record.at >= holds * 1000 ? 'no_direct' : null;
+    }
 
     /** Whether it moves on a line so slow that its pieces barely make it. */
     get isSlow() { return this.stage === 'moving' && !this.isDirect && lane.isSlow; }
@@ -188,7 +199,7 @@ class Send {
     setDone(chunks) {
         const { transfer } = this;
         transfer.done = new Set([...chunks, ...transfer.confirmed]);
-        for (const chunk of transfer.done) transfer.unsure.delete(chunk);
+        for (const chunk of transfer.done) if (transfer.unsure.delete(chunk)) transfer.confirmed.add(chunk);
         this.#count();
     }
 
@@ -395,12 +406,12 @@ export class Outbox extends EventTarget {
         this.wake();
     }
 
-    /** Asks about everything that waits to be delivered: the event that says so can get lost. */
+    /** Asks about everything that only waits: the event that says it's over can get lost. The rest finds out with its next piece. */
     async askAll() {
         if (this.account.phase !== 'ready' || Date.now() - this.#asked < JUST_ASKED) return;
         this.#asked = Date.now();
         for (const send of this.sends) {
-            if (send.state === 'ready') await this.#ask(send);
+            if (send.state === 'ready' || send.waitsForDirect) await this.#ask(send);
         }
     }
 
@@ -522,7 +533,7 @@ export class Outbox extends EventTarget {
                     if (send.state !== 'sending') return;
                     if (!send.transfer) continue;
                 }
-                if (!passes(err)) {
+                if (!sendPasses(err, send)) {
                     if (!(err instanceof ApiError)) console.error(err);
                     return this.#fail(send, err instanceof ApiError ? err.code : 'fault');
                 }
@@ -559,6 +570,11 @@ export class Outbox extends EventTarget {
             const { stored, received } = await account.call('GET', `${path}/chunks`);
             signal.throwIfAborted();
             send.setDone(chunksIn([...stored, ...received]));
+            if (send.needsDirect) { // nothing else would tell that it's over
+                await this.#ask(send);
+                signal.throwIfAborted();
+                if (send.state !== 'sending') return;
+            }
         } else {
             await account.call('POST', '/transfers', transfer.request);
             transfer.created = true;

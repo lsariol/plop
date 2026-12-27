@@ -1,6 +1,5 @@
 // The list of what this device sent and received, and how each of them stands.
 
-import { canGoDirectly } from '../engine/destinations.js';
 import { titleOf } from '../engine/summary.js';
 import { $, announce, ask, busy, el, icon, refocus, setText, show, updateList } from './dom.js';
 import { count, moment, names, problem, size, speed, timeLeft, when } from './words.js';
@@ -17,7 +16,7 @@ const HELD_UP = 'Something is holding it up. Plop keeps trying.';
 const SLOW = 'The connection is slow.';
 const OUTDATED = 'Plop on that device is too old. Update it there, then send it again.';
 
-export const FAILED = {
+const FAILED = {
     changed: 'A file changed or moved. Choose it again.',
     unreadable: "A file can't be read any more. Choose it again.",
     closed: 'Plop was closed before everything was sent.',
@@ -37,6 +36,13 @@ export const FAILED = {
         .map((reason) => [reason, 'It arrived damaged and was thrown away. Send it again.'])),
 };
 
+/** Why something didn't get to a device, and what to do about it. */
+export function failedWords(reason, name) {
+    if (reason === 'no_direct') return `There was no direct connection to ${name} in time, and your server can't keep this much. Send it again once both devices are connected.`;
+    if (reason === 'direct_off') return `${name} takes no direct connections any more, and your server can't keep this much. Allow them there, or send it in parts.`;
+    return FAILED[reason] ?? `Something went wrong on ${name} or on the way.`;
+}
+
 const DAMAGED = ['invalid_signature', 'cannot_open', 'invalid_manifest', 'invalid_chunk', 'wrong_size', 'invalid_trailer', 'digest_mismatch'];
 
 const NOT_RECEIVED = {
@@ -52,16 +58,15 @@ const STAGES = { preparing: 'Preparing', waiting: 'Waiting', connecting: 'Connec
 const HELD = {
     unreachable: 'No connection', cut_short: 'The connection was too slow', signed_out: 'Signed out', storage_full: 'No room on this device', storage_failed: "This device's storage didn't answer",
     digest_mismatch: 'A part arrived damaged', untrusted: "The sender wasn't trusted", rate_limited: 'Too many requests at once', buffer_full: 'The server had no room for more',
-    unavailable: "The server wasn't available", internal: 'Something went wrong on the server',
+    quota_full: 'The server was full', unavailable: "The server wasn't available", internal: 'Something went wrong on the server',
 };
 /** What's in the way of something that waits. */
-const obstacle = (trouble) => ({ unreachable: OFFLINE, cut_short: `${SLOW} Plop keeps trying.` })[trouble] ?? HELD_UP;
+const obstacle = (trouble) => ({ unreachable: OFFLINE, cut_short: `${SLOW} Plop keeps trying.`, quota_full: 'The server is full. Plop keeps trying.' })[trouble] ?? HELD_UP;
 const NEXT = 'It waits for its turn.';
 /** About something that's more than the server keeps. */
-function waitsForDirect(name, account, device) {
+function waitsForDirect(name, account) {
     if (!account.allowsDirect) return `This is too large for your server. Turn on direct connections in Settings, or send it in smaller parts.`;
-    if (!canGoDirectly(account, device)) return `This is too large for your server, and ${name} doesn't take direct connections now.`;
-    return `Waits for a direct connection to ${name}. Keep Plop open here and there.`;
+    return `Waits for a direct connection to ${name}. Keep Plop open on both devices.`;
 }
 
 const percent = (part) => `${Math.floor(part * 100)}%`;
@@ -92,7 +97,7 @@ function describeWhereItWent(send, account, outbox) {
             if (send.trouble === 'signed_out') return ['Waiting', "It goes on when you're signed in again.", 'sending doubtful'];
             if (send.trouble) return ['Waiting', obstacle(send.trouble), 'sending doubtful'];
             if (send.stage === 'paused') return ['Paused', isNotBegun(send) ? onceResumed(name) : `${route}. ${percent(send.progress)} is sent.`, 'sending'];
-            if (send.waitsForDirect) return ['Waiting', waitsForDirect(name, account, account.device(destination)), 'sending'];
+            if (send.waitsForDirect) return ['Waiting', waitsForDirect(name, account), 'sending'];
             if (send.stage === 'waiting') return ['Waiting', send.holdup === 'buffer_full' ? `${name} has to get some of it first. It goes on by itself.` : send.holdup ? obstacle(send.holdup) : NEXT, 'sending'];
             return [percent(send.progress), send.isSlow ? `${route}. ${SLOW}` : route, 'sending'];
         case 'ready': {
@@ -110,7 +115,7 @@ function describeWhereItWent(send, account, outbox) {
             if (reason === 'forgotten') return ['Not confirmed', `Whether ${name} has it couldn't be checked.`, 'doubtful'];
             return ["Didn't send", `${name} didn't come online in time.`, 'failed'];
         default:
-            return ["Didn't send", FAILED[reason] ?? `Something went wrong on ${name} or on the way.`, 'failed'];
+            return ["Didn't send", failedWords(reason, name), 'failed'];
     }
 }
 
@@ -133,7 +138,7 @@ function describeReceived(item, account, inbox) {
             if (trouble === 'displaced') return ['Waiting', 'Plop is open in another tab, which receives it.'];
             if (trouble) return ['Waiting', obstacle(trouble), 'doubtful'];
             if (stage === 'waiting_for_device' && needsDirect) {
-                return ['Waiting', account.allowsDirect ? `Waits for a direct connection to ${name}, since it's too large for your server. Keep Plop open here and there.` : 'This is too large for your server. Turn on direct connections in Settings to get it.'];
+                return ['Waiting', account.allowsDirect ? `Waits for a direct connection to ${name}, since it's too large for your server. Keep Plop open on both devices.` : 'This is too large for your server. Turn on direct connections in Settings to get it.'];
             }
             if (stage === 'waiting_for_device') return ['Waiting', `${name} is still sending it.`];
             if (stage === 'waiting') return ['Waiting', NEXT];
