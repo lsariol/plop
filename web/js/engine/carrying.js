@@ -162,11 +162,11 @@ export class Carrying {
 
     // ─── Straight to the destination ──────────────────────────────────────
 
-    /** Offers a connection if there may be one and it's worth it. It always is while the server takes nothing. */
+    /** Offers a connection if there may be one and it's worth it. It always is while the server takes nothing, or was full before. */
     #connect() {
         const { send, transfer, connections, destination } = this;
         const left = send.size * (1 - send.progress);
-        const isWorthIt = send.needsDirect || this.#refusal || (left > SMALL && !this.#isEnding && !connections.isSlow(destination));
+        const isWorthIt = send.needsDirect || this.#refusal || transfer.problem === 'quota_full' || (left > SMALL && !this.#isEnding && !connections.isSlow(destination));
         if (send.size <= SMALL || this.#opening || this.#link || !isWorthIt || this.#isComplete || this.#stop.aborted) return;
         const link = connections.offer({
             transfer: transfer.id, destination, chunks: transfer.pieces.length, needsDirect: send.needsDirect,

@@ -39,7 +39,7 @@ const addressOf = ({ transfer, destination, destinationName, keyNo, destSignPub,
 /** Whether trouble with the server goes away by itself, or once the person signs in again. */
 const passes = (err) => err.temporary || err.name === 'AbortError' || ['signed_out', 'client_too_old'].includes(err.code);
 /** The same for a send: once some of it is there, a full server is no reason to give that up. */
-const sendPasses = (err, send) => passes(err) || (err.code === 'quota_full' && send.transfer?.done.size > 0);
+const sendPasses = (err, send) => passes(err) || (err.code === 'quota_full' && send.transfer?.done.size + send.transfer?.unsure.size > 0);
 
 const lockName = (key) => `plop-send-${key}`;
 

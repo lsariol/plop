@@ -117,10 +117,11 @@ test('it hears that when it is resumed, too', async () => {
     assert.equal(world.send.state, 'sending');
 });
 
-test('with a full server, what arrived directly stays when the connection breaks, and the rest follows', async () => {
+for (const confirmed of [6, 0]) test(`with a full server, what arrived directly stays when the connection breaks, though only ${confirmed} pieces were confirmed`, async () => {
     const world = await setUp({ keeps: 100e6, isThere: true });
-    world.confirms = 6;
-    await passUntil(() => world.send.transfer?.confirmed.size === 6);
+    world.confirms = confirmed;
+    await passUntil(() => world.send.transfer?.confirmed.size === confirmed && world.arrived.size === 10);
+    world.arrived.delete(9);
     world.link.drop();
     await passUntil(() => world.send.trouble === 'quota_full');
     assert.equal(world.send.stage, 'waiting');
