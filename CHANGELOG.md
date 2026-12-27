@@ -2,7 +2,7 @@
 
 All notable changes to Plop. Versions follow [semantic versioning](https://semver.org).
 
-## v0.9.0 (2026-12-25)
+## v0.9.0 (2026-12-27)
 
 Large files go straight between your devices when they can reach each other, and transfers can be paused, resumed and sent to another device. The web app saves what arrived where it belongs. On a PC, this takes [Plop for Windows](https://github.com/lsariol/plop-desktop) v0.5.0. There was no v0.8.0.
 
