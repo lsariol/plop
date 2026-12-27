@@ -6,6 +6,8 @@ import { DirectRoute, canConnect } from './direct.js';
 /** After a connection couldn't be opened, or broke, its device is left alone for longer each time: most likely it isn't possible at all. If it was ended there, one is. */
 const FIRST_REST = 10_000;
 const LONGEST_REST = 10 * 60_000;
+/** The longest for what can only go directly. */
+const LONGEST_WAITING = 2 * 60_000;
 /** One that declined may be able to later: it was busy, paused or full. */
 const LONGEST_AFTER_DECLINE = 60_000;
 /** One that lasted this long shows that it's possible. */
@@ -18,7 +20,7 @@ export class Connections extends EventTarget {
     #route;
     #sending = null;
     #receiving = null;
-    #rests = new Map(); // by device, how long it's left alone and until when
+    #rests = new Map(); // by device, how long it's left alone and since when
     #slow = new Map(); // by device, until when the server is taken for faster
 
     constructor(account) {
@@ -60,9 +62,13 @@ export class Connections extends EventTarget {
         this.#slow.set(device, Date.now() + SLOW);
     }
 
-    /** Offers a transfer's destination a connection, as an attempt of the direct route. Returns null if there can't be one now. */
-    offer({ transfer, destination, ...options }) {
-        const rests = this.#rests.get(destination)?.until > Date.now();
+    /**
+     * Offers a transfer's destination a connection, as an attempt of the direct route. Returns null if there can't be
+     * one now. `needsDirect` says that the transfer has no other way.
+     */
+    offer({ transfer, destination, needsDirect = false, ...options }) {
+        const { pause = 0, since: restsSince } = this.#rests.get(destination) ?? {};
+        const rests = Date.now() < restsSince + Math.min(pause, needsDirect ? LONGEST_WAITING : Infinity);
         if (this.#sending || rests || this.#route.isBusy(transfer) || !this.canReach(destination)) return null;
         const attempt = this.#route.offer({
             ...options, transfer, destination: this.account.device(destination), stun: this.account.stun, isTrusted: () => this.#isTrusted(destination),
@@ -82,7 +88,7 @@ export class Connections extends EventTarget {
     #rest(device, { wasPossible, longest }) {
         const before = wasPossible ? undefined : this.#rests.get(device);
         const pause = before ? Math.min(before.pause * 2, longest) : FIRST_REST;
-        this.#rests.set(device, { pause, until: Date.now() + pause });
+        this.#rests.set(device, { pause, since: Date.now() });
     }
 
     /**

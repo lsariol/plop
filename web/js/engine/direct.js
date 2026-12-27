@@ -63,7 +63,7 @@ class Attempt {
     #heard = 0; // messages
     #before = { heard: 0, left: 0 }; // at the last look
     #silent = 0; // looks in a row at which the other device seemed gone
-    #stalled = 0; // looks in a row at which it seemed to do nothing
+    #stalled = 0; // and at which it seemed to do nothing
     handed = 0; // bytes given to the browser
 
     constructor({ ids, device, stun = [], isTrusted, signal, onOver, opensWithin = OPENS_WITHIN, onProgress = () => {} }) {
@@ -246,6 +246,9 @@ class Attempt {
 
     /** Whether the other device has something to do. */
     get waits() { return false; }
+
+    /** Looks in a row, one a second, at which nothing moved though the other device has something to do. */
+    get stalled() { return this.#stalled; }
 
     /** Bytes that left. */
     get left() { return this.handed - (this.channel?.bufferedAmount ?? 0); }

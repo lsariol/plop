@@ -277,7 +277,7 @@ export function pairUp() {
     }
     pair.up = new Connections(phone);
     pair.down = new Connections(pc);
-    pair.offer = (transfer = TRANSFER) => noted(pair.up.offer({ transfer, destination: identities.destination.id, chunks: 20 }));
+    pair.offer = (transfer = TRANSFER, options = {}) => noted(pair.up.offer({ ...options, transfer, destination: identities.destination.id, chunks: 20 }));
     const claimed = new Set();
     pair.answer = (transfer = TRANSFER) => noted(pair.down.answer({
         transfer, sender: identities.sender.id, pieces: piecesFor(20), have: [], onChunk: () => {},

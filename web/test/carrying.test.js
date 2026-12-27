@@ -34,7 +34,7 @@ function setUp({ size = PIECES * MB, have = [] } = {}) {
     const pair = pairUp();
     const pieces = piecesFor(PIECES, MB);
     /** The server takes what's uploaded at once, unless it `holds` it, or says `no`. */
-    const world = { pair, pieces, holds: false, no: null, stored: new Set(have), uploads: [], held: [], received: new Set(), direct: [], confirms: true, unconfirmed: [], doesAnswer: true, asked: 0 };
+    const world = { pair, pieces, holds: false, no: null, stored: new Set(have), uploads: [], held: [], received: new Set(), direct: [], confirms: true, unconfirmed: [], doesAnswer: true, asked: 0, lane: new Lane(4), told: new Set() };
     const send = world.send = {
         size, working: 0, moved: { server: 0, direct: 0 }, isDirect: false, record: { destination: identities.destination.id }, sealed: [], stops: [],
         transfer: { id: TRANSFER, pieces, done: new Set(have), confirmed: new Set(), unsure: new Map(), tried: new Map() },
@@ -49,7 +49,7 @@ function setUp({ size = PIECES * MB, have = [] } = {}) {
         async upload(piece, signal) {
             await this.seal(piece, signal);
             world.uploads.push(piece.chunk);
-            if (world.no) throw new ApiError(world.no, 'No.');
+            if (world.no) throw new ApiError(world.no, 'No.', { retryAfter: world.retryAfter });
             if (world.holds) {
                 await new Promise((resolve, reject) => {
                     world.held.push(resolve);
@@ -72,19 +72,26 @@ function setUp({ size = PIECES * MB, have = [] } = {}) {
     const account = { call: async () => {
         world.asked++;
         if (world.no) throw new ApiError(world.no, 'No.');
+        world.received.forEach((chunk) => world.told.add(chunk));
         return { stored: ranges(world.stored), received: ranges(world.received) };
     } };
     const claimed = new Set();
     pair.down.addEventListener('offer', () => {
         if (!world.doesAnswer) return;
+        world.received.forEach((chunk) => world.told.add(chunk));
         const receiving = noted(pair.down.answer({
             transfer: TRANSFER, sender: identities.sender.id, pieces, have: [...world.stored, ...world.received],
             claimSession: async (session) => !claimed.has(session) && Boolean(claimed.add(session)),
             onChunk: (chunk) => {
                 world.direct.push(chunk);
                 world.received.add(chunk);
-                if (world.confirms) receiving.got(chunk);
-                else world.unconfirmed.push(() => receiving.got(chunk));
+                const confirm = () => {
+                    if (!world.received.has(chunk)) return; // it was lost
+                    world.told.add(chunk);
+                    receiving.got(chunk);
+                };
+                if (world.confirms) confirm();
+                else world.unconfirmed.push(confirm);
             },
         }));
         world.receiving = receiving;
@@ -95,8 +102,11 @@ function setUp({ size = PIECES * MB, have = [] } = {}) {
     const connections = { isSlow: (id) => up.isSlow(id), wasSlow: (id) => up.wasSlow(id), offer: (options) => { world.sending = noted(up.offer(options)); return world.sending; } };
     world.begin = () => {
         world.carrying = new Carrying({
-            send, account, connections, lane: new Lane(4), signal: stop.signal, onProgress: () => {}, onChange: () => {},
-            rest: (ms) => new Promise((resolve) => { setTimeout(() => resolve(false), ms); }),
+            send, account, connections, lane: world.lane, signal: stop.signal, onProgress: () => {}, onChange: () => {},
+            rest: (ms, end) => new Promise((resolve) => {
+                setTimeout(() => resolve(false), ms);
+                end.addEventListener('abort', () => resolve(false));
+            }),
         }).run();
         world.carrying.catch(() => {});
         return world.carrying;
@@ -312,8 +322,13 @@ test('waiting for the last confirmations is no slowness', async () => {
     world.pair.phone.tell('connected');
     const left = world.pieces.length - world.stored.size;
     assert.ok(left > 16);
-    Object.defineProperty(world, 'confirms', { get: () => world.direct.length < left });
-    for (let i = 0; i < 25; i++) await pass(1);
+    Object.defineProperty(world, 'confirms', { get: () => world.direct.length <= left - 7 });
+    await until(async () => { await pass(1); return world.direct.length === left; });
+    for (let i = 0; i < 6; i++) {
+        await pass(4);
+        world.unconfirmed.shift()();
+    }
+    await settle();
     assert.equal(world.send.transfer.done.size, world.pieces.length - 1);
     assert.equal(world.pair.up.isSlow(identities.destination.id), false);
     assert.equal(world.send.isDirect, true);
@@ -322,7 +337,40 @@ test('waiting for the last confirmations is no slowness', async () => {
     assert.equal(world.isWhole(), true);
 });
 
-test('more than the server keeps never goes there, and waits for a connection as long as it takes', async () => {
+test('a send is over as soon as all of it arrived directly, also while others have every place to the server', async () => {
+    const world = setUp();
+    await Promise.all([1, 2, 3, 4].map(() => world.lane.slots.take(1, { rank: 1 })));
+    await world.begin();
+    assert.deepEqual([world.uploads.length, world.direct.length], [0, PIECES]);
+});
+
+test('and while the server asked for a pause', async () => {
+    const world = setUp();
+    Object.assign(world, { no: 'rate_limited', retryAfter: 60_000 });
+    const begun = Date.now();
+    world.begin();
+    let isOver = false;
+    world.carrying.then(() => { isOver = true; });
+    await until(async () => { await pass(1); return isOver; });
+    assert.ok(Date.now() - begun < 10_000, `it took ${Date.now() - begun} ms`);
+});
+
+test('the last pieces go through the server once nothing got through directly for a few seconds', async () => {
+    const world = setUp();
+    world.holds = true;
+    Object.defineProperty(world, 'confirms', { get: () => {
+        world.sending.channel.isStuck = world.direct.length === PIECES - 3;
+        world.holds = false;
+        return true;
+    } });
+    world.begin();
+    await until(() => world.sending?.channel?.isStuck);
+    const seconds = await serve(world, 0, 60);
+    assert.ok(seconds <= 15, `it took ${seconds} seconds`);
+    assert.deepEqual([world.stored.size, world.received.size], [3, PIECES - 3]);
+});
+
+test('more than the server keeps never goes there, and waits for a connection', async () => {
     const world = setUp();
     Object.assign(world, { doesAnswer: false });
     world.send.needsDirect = true;
@@ -334,10 +382,10 @@ test('more than the server keeps never goes there, and waits for a connection as
     world.pair.phone.tell('online', identities.destination.id);
     await pass(600);
     const offers = world.pair.signals.filter(({ kind }) => kind === 'offer').length;
-    assert.ok(offers >= 3 && offers <= 8, `${offers} offers in ten minutes`);
+    assert.ok(offers >= 3 && offers <= 9, `${offers} offers in ten minutes`);
     Object.assign(world, { doesAnswer: true, confirms: false });
     world.pair.phone.tell('online', identities.destination.id);
-    await until(async () => { await pass(1); return world.send.isDirect; });
+    await until(async () => { await pass(1); return world.unconfirmed.length >= 5; });
     for (let i = 0; i < 5; i++) world.unconfirmed.shift()();
     await settle();
     world.receiving.drop();
@@ -378,7 +426,7 @@ test('whatever breaks and whenever, every piece ends up somewhere, and nothing c
             () => world.receiving?.drop(), () => world.receiving?.close(), () => { world.holds = !world.holds; }, () => world.held.splice(0).forEach((goOn) => goOn()),
             () => { world.confirms = !world.confirms; }, () => world.unconfirmed.splice(0, random(9)).forEach((confirm) => confirm()),
             () => { world.doesAnswer = !world.doesAnswer; }, () => world.pair.phone.tell('online', identities.destination.id), () => mock.timers.tick(1000 * random(4)),
-            () => { const { value } = world.received.values().next(); if (!world.send.transfer.confirmed.has(value)) world.received.delete(value); },
+            () => world.received.delete([...world.received].find((chunk) => !world.told.has(chunk))), // it was lost before anyone heard of it
         ];
         for (let i = 0; i < 40 && !isDone; i++) {
             happenings[random(happenings.length)]();

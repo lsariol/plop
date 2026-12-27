@@ -94,20 +94,21 @@ test('a connection ends at once when the device is no longer trusted, or this on
     }
 });
 
-test('a device that can not be reached is left alone, for longer each time', async () => {
+for (const needsDirect of [false, true]) test(`a device that can not be reached is left alone, for longer each time${needsDirect ? ', but two minutes at most if there is no other way' : ''}`, async () => {
     const pair = pairUp();
     pair.isLost = true;
+    const offer = () => pair.offer(TRANSFER, { needsDirect });
     const fail = async () => {
-        const sending = pair.offer();
+        const sending = offer();
         await settle();
         mock.timers.tick(5_000);
         assert.equal((await sending.over).why, 'not_opened');
         await settle();
     };
     await fail();
-    for (const rest of [10, 20, 40, 80, 160, 320, 600, 600]) {
+    for (const rest of needsDirect ? [10, 20, 40, 80, 120, 120, 120] : [10, 20, 40, 80, 160, 320, 600, 600]) {
         mock.timers.tick(rest * 1000 - 1);
-        assert.equal(pair.offer(), null, `after ${rest} seconds`);
+        assert.equal(offer(), null, `after ${rest} seconds`);
         mock.timers.tick(1);
         await fail();
     }

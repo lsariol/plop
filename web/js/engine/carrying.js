@@ -1,6 +1,7 @@
 // Bringing a send's pieces to where they go: to the server from the start, and straight to the destination once
 // there's a connection, for as long as that's the better way.
 
+import { ApiError } from './api.js';
 import { mostSealed } from './content.js';
 import { RouteChoice } from './route-choice.js';
 import { SMALL, rankOf } from './slots.js';
@@ -14,6 +15,8 @@ const FIRST_WAIT = 1_000;
 const LONGEST_WAIT = 30_000;
 /** A destination tells the server at least this often what arrived directly. */
 const REPORTS = 3_000;
+/** For so many seconds nothing of the last pieces may move directly, before they go through the server. */
+const LAST_PIECES = 5;
 
 /** Why a round stops though the send goes on: it was paused, goes to another device, or was stuck. */
 export const AGAIN = new DOMException('It starts over.', 'AbortError');
@@ -39,6 +42,7 @@ export class Carrying {
     #restsUntil = 0;
     #problem = new AbortController();
     #stop; // whether the round is over, for whatever reason
+    #complete = new AbortController(); // once every piece is there
     #isEnding = false; // the server does the rest, so no other connection is worth it
     #ending = 0; // looks in a row at which only a slow connection still had something to do
     #mayAsk = false; // about pieces that were lost with a connection
@@ -98,6 +102,7 @@ export class Carrying {
         this.transfer.unsure.delete(piece.chunk);
         this.send.arrived(piece, way);
         this.onProgress();
+        if (this.#isComplete) this.#complete.abort();
         this.#wake();
     }
 
@@ -109,8 +114,10 @@ export class Carrying {
 
     async #upload() {
         const { send, lane, rank } = this;
+        const over = anyOf(this.#stop, this.#complete.signal);
         while (await this.#until(() => this.#mayUpload)) {
-            const give = await lane.slots.take(1, { rank, signal: this.#stop });
+            const give = await lane.slots.take(1, { rank, signal: over }).catch(() => null);
+            if (!give) return;
             const piece = this.#mayUpload ? this.#missing.shift() : null;
             const stop = new AbortController();
             send.working++;
@@ -131,7 +138,7 @@ export class Carrying {
             }
             if (this.#restsUntil <= Date.now()) continue;
             this.onChange();
-            if (await this.rest(this.#restsUntil - Date.now(), this.#stop)) this.#restsUntil = 0;
+            if (await this.rest(this.#restsUntil - Date.now(), over)) this.#restsUntil = 0;
         }
     }
 
@@ -162,7 +169,7 @@ export class Carrying {
         const isWorthIt = send.needsDirect || this.#refusal || (left > SMALL && !this.#isEnding && !connections.isSlow(destination));
         if (send.size <= SMALL || this.#opening || this.#link || !isWorthIt || this.#isComplete || this.#stop.aborted) return;
         const link = connections.offer({
-            transfer: transfer.id, destination, chunks: transfer.pieces.length,
+            transfer: transfer.id, destination, chunks: transfer.pieces.length, needsDirect: send.needsDirect,
             onConfirmed: (chunk) => this.#arrived(transfer.pieces[chunk], 'direct'),
             onProgress: (chunk, bytes, total) => {
                 if (this.#link !== link) return;
@@ -276,7 +283,9 @@ export class Carrying {
 
     /** Compares the two ways, and tries again what didn't work before. */
     #look() {
-        if (!this.send.needsDirect) this.#compare();
+        const { send } = this;
+        if (!send.needsDirect) this.#compare();
+        else if (send.hopeless && !this.#link) return this.#problem.abort(new ApiError(send.hopeless, "There's no direct connection."));
         if (this.#refusal?.until <= Date.now()) {
             this.#refusal = null;
             this.#choice.serverIsBack();
@@ -293,13 +302,18 @@ export class Carrying {
         if (this.#choice.way === 'direct' && !hasMore && this.#carried === 0) this.#choice.pause(); // confirmations may take a while
         else this.#choice.look({ moved: { server: send.moved.server, direct: link?.left ?? 0 }, isMoving, left: send.size * (1 - send.progress) });
         if (!link) return;
+        if (!hasMore && link.stalled >= LAST_PIECES && !this.#refusal) return this.#finishThroughServer();
         // The slower way isn't waited for: the server takes the pieces that are still with it.
         this.#ending = this.#choice.way === 'server' && !hasMore ? this.#ending + 1 : 0;
         const isLeft = this.#choice.gaveUpDirect && !isMoving.direct;
         if (this.#choice.gaveUpDirect && (isLeft || this.#ending > 0)) connections.wasSlow(destination);
         else if (this.#ending < 2) return;
+        this.#finishThroughServer();
+    }
+
+    #finishThroughServer() {
         this.#isEnding = true;
-        link.close();
+        this.#link.close();
     }
 
     #leave() {
