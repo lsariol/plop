@@ -132,6 +132,7 @@ export class Run {
     untold = new Set(); // chunks that came directly, which the server hasn't heard of
     telling = null; // a timer for that
     fault = null; // why nothing more can be stored here
+    needsDirect = false; // whether it's more than the server keeps, so that it only comes directly
     pace = new Pace();
     damaged = new Map(); // by chunk that came in damaged, how long it rests and until when
     moved = 0; // when some last came in
@@ -733,7 +734,7 @@ export class Inbox extends EventTarget {
         const total = manifest.files.reduce((sum, f) => sum + f.size, 0);
         await this.#makeRoom(total - run.progress);
         run.toKeep.clear();
-        Object.assign(run, { here, fault: null, answer: total > SMALL ? () => this.#connect(id, run, here, sender) : null });
+        Object.assign(run, { here, fault: null, needsDirect: needsDirect(this.account, bytesToSend(manifest.files)), answer: total > SMALL ? () => this.#connect(id, run, here, sender) : null });
         run.answer?.();
         try {
             while (!await this.#fetchFromServer(id, run, here));
@@ -761,6 +762,7 @@ export class Inbox extends EventTarget {
 
     async #fetch(id, run, here) {
         const { pieces } = run;
+        let foundNothing = false;
         while (pieces.length > 0) {
             run.attempt.signal.throwIfAborted();
             if (run.fault) throw run.fault;
@@ -780,9 +782,12 @@ export class Inbox extends EventTarget {
                 throw new Waiting('digest_mismatch', {}, Math.min(...there.map((p) => run.damaged.get(p.chunk).until)) - Date.now());
             }
             if (ready.length === 0) {
+                if (foundNothing) await this.#askServer(id, run);
+                foundNothing = true;
                 await this.#forNews(run);
                 continue;
             }
+            foundNothing = false;
             this.#isGoingOn(run);
             run.step = 'moving';
             run.pace.reset();
@@ -924,7 +929,7 @@ export class Inbox extends EventTarget {
 
     /** Opens and writes a chunk that came directly. */
     async #takeIn(id, run, here, link, chunk, sealed) {
-        if (run.fetchedHere.has(chunk)) return; // it's confirmed once it's safe
+        if (run.fetchedHere.has(chunk)) return void run.arriving.delete(chunk); // it's confirmed once it's safe
         const give = await this.#direct.take();
         try {
             if (run.here !== here) return;
@@ -935,8 +940,8 @@ export class Inbox extends EventTarget {
             run.keeping ??= this.#keepAll(id, run, here).finally(() => { run.keeping = null; });
         } catch (err) {
             if (run.here !== here) return;
-            // If the sender sealed it wrong, the server's copy tells.
-            if (err instanceof Unfit) console.warn('direct: a chunk that came directly is of no use', err);
+            // If the sender sealed it wrong, the server's copy tells, unless there can't be one.
+            if (err instanceof Unfit && !run.needsDirect) console.warn('direct: a chunk that came directly is of no use', err);
             else run.fault = err;
             link.close();
         } finally {
@@ -992,17 +997,23 @@ export class Inbox extends EventTarget {
     /** Waits for the sender to finish. */
     async #trailer(id, run) {
         for (;;) {
-            const { state, sealed_trailer: sealedTrailer } = await this.account.call('GET', `/transfers/${id}`);
-            if (ENDED.includes(state)) {
-                run.interrupt();
-                run.attempt.signal.throwIfAborted();
-            }
+            const { state, sealed_trailer: sealedTrailer } = await this.#askServer(id, run);
             if (state === 'ready' && sealedTrailer) {
                 this.#isGoingOn(run);
                 return sealedTrailer;
             }
             await this.#forNews(run);
         }
+    }
+
+    /** Returns how a transfer stands. If it's over, its run starts over, which takes note of how it ended. */
+    async #askServer(id, run) {
+        const transfer = await this.account.call('GET', `/transfers/${id}`);
+        if (ENDED.includes(transfer.state)) {
+            run.interrupt();
+            run.attempt.signal.throwIfAborted();
+        }
+        return transfer;
     }
 
     /** Waits for the sender's next step, and lets other transfers go on meanwhile. */
